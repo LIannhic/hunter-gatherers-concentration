@@ -204,6 +204,17 @@ if revealCmd.CanExecute() {
   
 - **Loader**: Configuration depuis JSON (avec fallback par défaut)
 
+- **Persistence & ConfigStore**: Persistance séparée des parties et de la configuration générale
+  - **Dépôt des Sauvegardes (`Repository`)** :
+    - Desktop (`JsonRepository`) : Fichiers `./saves/slot_1.json` à `slot_3.json`.
+    - Web (`WebRepository`) : Clés `LocalStorage` `hgc_save_slot_1` .. `3`.
+  - **Stockage de Configuration Général (`ConfigStore`)** :
+    - Desktop (`JsonConfigStore`) : Fichier `./config.json`.
+    - Web (`WebConfigStore`) : Clé `LocalStorage` `hgc_user_config`.
+    - Persiste les préférences globales (`UserConfig`), dont `TitleButtonsRevealed` (boutons de l'écran titre).
+    - Permet de conserver les réglages utilisateur indépendamment de la suppression des emplacements de sauvegarde de partie.
+
+
 ### Paramètres de Difficulté Étendus
 
 La structure `DifficultySettings` (dans `domain/meta/difficulty.go`) inclut désormais :

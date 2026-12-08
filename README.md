@@ -43,6 +43,14 @@ L'écran titre propose deux modes de jeu principaux :
 - **ADVENTURE (Aventure)** : L'expédition normale à travers le réseau de zones du plan onirique avec gestion de l'inventaire, des portails et de la méta-progression.
 - **ARCADE (ex-Playtest)** : Une incursion rapide et condensée sur une grille unique 6x6 sans navigation inter-zones.
 
+#### Tuile Interactive de l'Écran Titre
+L'écran titre intègre au centre une tuile de démonstration interactive :
+- **Bascule 3D Indéfinie** : Le joueur peut cliquer sur la tuile pour la faire tourner indéfiniment (Face cachée ↔ Face révélée) avec la même animation et physique 3D que sur le plateau de jeu.
+- **Survol Réactif 3D** : Le survol de la tuile réagit en temps réel à la position de la souris avec l'effet de levier 3D, l'extrusion de tranche et les tranches lumineuses (`drawSlices`) identiques aux tuiles en jeu.
+- **Renouvellement Aléatoire** : À chaque réaffichage de l'écran titre, une entité différente est piochée aléatoirement dans le pool complet des 19 entités du jeu (créatures, ressources, pièges, portail).
+- **Illusion de Transparence (Dos Miroir)** : La face arrière affiche l'icône de l'entité inversée horizontalement (`Scale X = -1`), créant une illusion parfaite de transparence à travers une dalle en cristal/verre.
+
+
 ### Mode Arcade (ex-Playtest)
 
 Le mode **Arcade** est un mode d'incursion rapide qui utilise une grille unique de type **BiomeDefault** (6x6) sans zone de départ/arrivée ni portail portable. Il permet d'expérimenter les mécaniques du jeu dans une session intense.
@@ -654,12 +662,22 @@ go build -ldflags="-s -w -X 'github.com/LIannhic/hunter-gatherers-concentration/
 Rename-Item ./cmd/game/rsrc.syso.bak rsrc.syso
 ```
 
-### Sauvegardes et Cloud
+### Sauvegardes et Persistance
 
-Le jeu supporte la persistance des données :
-- **Desktop** : Les sauvegardes sont stockées dans le dossier `./saves` au format JSON.
-- **Web (WASM)** : Les sauvegardes utilisent le `LocalStorage` du navigateur.
+Le jeu prend en charge la persistance des données avec une séparation stricte entre les sauvegardes de partie et la configuration générale :
+
+#### 1. Sauvegardes de Partie (Slots 1 à 3)
+- **Desktop** : Les sauvegardes sont stockées dans le dossier `./saves/slot_1.json` .. `slot_3.json` au format JSON.
+- **Web (WASM)** : Les sauvegardes utilisent le `LocalStorage` du navigateur (`hgc_save_slot_1` .. `3`).
 - **Game Jolt (Social)** : Intégration automatique des sessions et des scores (XP Totale) lorsque le jeu est hébergé sur Game Jolt.
+
+#### 2. Configuration Générale du Jeu (`UserConfig` / `ConfigStore`)
+Distincte des parties jouées, la configuration générale conserve les préférences globales du joueur :
+- **Desktop** : Stockée dans le fichier `./config.json` (à côté du dossier `./saves`).
+- **Web (WASM)** : Stockée dans le `LocalStorage` (`hgc_user_config`).
+- **Paramètres conservés** : `title_buttons_revealed` (état de révélation des boutons d'action sur l'écran titre).
+- **Indépendance** : La suppression des sauvegardes de partie ne réinitialise pas la configuration générale, et inversement.
+
 
 ### Contrôles
 
