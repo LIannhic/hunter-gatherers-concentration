@@ -25,17 +25,20 @@ type TrackRenderer struct {
 	tileSize    float64
 
 	// Cache de frame pour éviter les allocations et itérations multiples
-	lastTurn     int
-	lastGridID   string
-	underTracks  []*entity.Track
-	normalTracks []*entity.Track
-	overTracks   []*entity.Track
+	lastWorld        *domain.World
+	lastTurn         int
+	lastGridID       string
+	lastTrackVersion uint64
+	underTracks      []*entity.Track
+	normalTracks     []*entity.Track
+	overTracks       []*entity.Track
 }
 
 func NewTrackRenderer(tileSize float64) *TrackRenderer {
 	return &TrackRenderer{
 		spriteCache:  make(map[string]*ebiten.Image),
 		tileSize:     tileSize,
+		lastTurn:     -1,
 		underTracks:  make([]*entity.Track, 0),
 		normalTracks: make([]*entity.Track, 0),
 		overTracks:   make([]*entity.Track, 0),
@@ -44,10 +47,13 @@ func NewTrackRenderer(tileSize float64) *TrackRenderer {
 
 // PrepareFrame pré-filtre les traces par couche pour la frame actuelle
 func (tr *TrackRenderer) PrepareFrame(world *domain.World) {
-	// On ne recalcule que si le tour ou la grille a changé
-	// Note: On pourrait aussi utiliser un flag dirty du Manager si on veut être parfait,
-	// mais le recalcul une fois par frame est déjà une énorme optimisation.
-	if tr.lastTurn == world.Turn && tr.lastGridID == world.CurrentGridID {
+	if world == nil || world.Entities == nil {
+		return
+	}
+
+	// On recalcule si le monde, le tour, la grille ou les traces enregistrées ont changé
+	trackVersion := world.Entities.GetTypeVersion(entity.TypeTrack)
+	if tr.lastWorld == world && tr.lastTurn == world.Turn && tr.lastGridID == world.CurrentGridID && tr.lastTrackVersion == trackVersion {
 		return
 	}
 
@@ -78,8 +84,10 @@ func (tr *TrackRenderer) PrepareFrame(world *domain.World) {
 		}
 	}
 
+	tr.lastWorld = world
 	tr.lastTurn = world.Turn
 	tr.lastGridID = world.CurrentGridID
+	tr.lastTrackVersion = trackVersion
 }
 
 // getOrCreateSprite retourne le sprite d'une trace, en le générant si nécessaire
@@ -198,13 +206,10 @@ func (tr *TrackRenderer) RenderAttackThreats(screen *ebiten.Image, world *domain
 			op.GeoM.Rotate(angle)
 			op.GeoM.Translate(midX, midY)
 
-			// Gestion de l'alpha (fondu)
-			t := float64(aa.CurrentTick) / float64(aa.DurationTicks)
-			alpha := 1.0
-			if t > 0.5 {
-				alpha = (1.0 - t) * 2.0
-			}
-			op.ColorScale.ScaleAlpha(float32(alpha))
+			// L'opacité reste à 1.0 pendant toute l'animation d'attaque pour assurer
+			// une continuité visuelle fluide. Le fade n'est plus appliqué ici car
+			// la trace persistante au sol prend le relais après l'animation.
+			op.ColorScale.ScaleAlpha(1.0)
 
 			screen.DrawImage(sprite, op)
 		}
