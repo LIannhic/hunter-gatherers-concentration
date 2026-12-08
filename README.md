@@ -49,6 +49,8 @@ L'écran titre intègre au centre une tuile de démonstration interactive :
 - **Survol Réactif 3D** : Le survol de la tuile réagit en temps réel à la position de la souris avec l'effet de levier 3D, l'extrusion de tranche et les tranches lumineuses (`drawSlices`) identiques aux tuiles en jeu.
 - **Renouvellement Aléatoire** : À chaque réaffichage de l'écran titre, une entité différente est piochée aléatoirement dans le pool complet des 19 entités du jeu (créatures, ressources, pièges, portail).
 - **Illusion de Transparence (Dos Miroir)** : La face arrière affiche l'icône de l'entité inversée horizontalement (`Scale X = -1`), créant une illusion parfaite de transparence à travers une dalle en cristal/verre.
+- **Déverrouillage Progressif des Boutons** : Au tout premier lancement, les boutons du menu principal sont totalement **invisibles** (0% d'opacité) et **non-cliquables**. Manipuler la tuile 4 fois (4 flips complets) révèle progressivement les boutons (+25% d'opacité par flip). Au terme du 4e flip, les boutons deviennent pleinement cliquables et cet état est conservé définitivement dans la configuration générale (`config.json` / LocalStorage).
+
 
 
 ### Mode Arcade (ex-Playtest)

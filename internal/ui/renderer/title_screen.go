@@ -66,8 +66,8 @@ const titleRevealFlips = 4
 // d'animation, cf. titleRevealCurve).
 const titleRevealGain = 0.25
 
-// titleRevealStart est l'opacité de départ au premier lancement : 1%.
-const titleRevealStart = 0.01
+// titleRevealStart est l'opacité de départ au premier lancement : 0% (totalement invisible).
+const titleRevealStart = 0.0
 
 // titleRevealMidGain est le surplus d'opacité atteint à 75% du flip au-dessus
 // de la base. Inférieur au gain net (+0.25), la courbe reste croissante et ne
