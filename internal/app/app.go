@@ -45,6 +45,11 @@ type Application struct {
 	Config      *loader.GameConfig
 	Persistence *usecase.PersistenceManager
 
+	// ConfigStore & UserConfig : configuration GÉNÉRALE du jeu (distincte des
+	// sauvegardes de slots) — ./config.json (desktop) / localStorage (WASM).
+	ConfigStore persistence.ConfigStore
+	UserConfig  *persistence.UserConfig
+
 	// UI
 	Renderer       *renderer.BoardRenderer
 	EffectRenderer *renderer.EffectRenderer
@@ -109,6 +114,8 @@ func NewApplication() (*Application, error) {
 	app.Renderer = renderer.NewBoardRenderer(app.Assets)
 	app.EffectRenderer, _ = renderer.NewEffectRenderer()
 	app.TitleScreen = renderer.NewTitleScreen()
+	app.TitleScreen.SelectRandomTile(app.Assets)
+	app.setupUserConfig()
 	app.SaveMenu = renderer.NewSaveMenu()
 	app.Input = input.NewHandler(app.World, app.AssocEngine)
 	app.HUD = hud.NewHUD(app.World)
@@ -236,6 +243,43 @@ func (app *Application) checkSaves() {
 		app.TitleScreen.ButtonText = "CONTINUE"
 	} else {
 		app.TitleScreen.ButtonText = "ADVENTURE"
+	}
+}
+
+// setupUserConfig charge la configuration GÉNÉRALE et la câble à l'écran
+// titre : état persisté -> opacité/clics des boutons, callback de révélation
+// -> persistance (une seule écriture).
+func (app *Application) setupUserConfig() {
+	if isWasm() {
+		app.ConfigStore = infraPersistence.NewWebConfigStore()
+	} else {
+		app.ConfigStore = infraPersistence.NewJsonConfigStore("./config.json")
+	}
+
+	cfg, err := app.ConfigStore.Load()
+	if err != nil || cfg == nil {
+		// Fichier absent/corrompu : repli sur les valeurs par défaut sans
+		// bloquer le démarrage.
+		fmt.Printf("[CONFIG] Config non chargée (%v), valeurs par défaut\n", err)
+		cfg = &persistence.UserConfig{}
+	}
+	app.UserConfig = cfg
+
+	// Si déjà validé : opacité 1.0 et boutons cliquables dès l'ouverture
+	// (SetButtonsRevealed assigne revealFlips ET buttonsRevealed ensemble).
+	app.TitleScreen.SetButtonsRevealed(cfg.TitleButtonsRevealed)
+	if !cfg.TitleButtonsRevealed {
+		fmt.Println("[CONFIG] Boutons non révélés : 4 flips nécessaires")
+	}
+
+	// Déclenché UNE SEULE fois, au terme du 4e flip.
+	app.TitleScreen.OnButtonsRevealed = func() {
+		app.UserConfig.TitleButtonsRevealed = true
+		if err := app.ConfigStore.Save(app.UserConfig); err != nil {
+			fmt.Printf("[CONFIG] Échec de sauvegarde de la config : %v\n", err)
+			return
+		}
+		fmt.Println("[CONFIG] Boutons de l'écran titre révélés (config.json)")
 	}
 }
 
@@ -670,8 +714,14 @@ func (app *Application) updateMenu() error {
 		return nil
 	}
 
+	mx, my := ebiten.CursorPosition()
+	app.TitleScreen.Update(mx, my, app.Renderer)
+
 	if app.Input.IsJustPressed() {
 		x, y := app.Input.GetInteractionPosition()
+		if app.TitleScreen.HandleClick(x, y) {
+			return nil
+		}
 		if app.TitleScreen.IsStartButtonClicked(x, y) {
 			if app.hasSaves {
 				// Charge le dernier slot joué
@@ -1041,6 +1091,7 @@ func (app *Application) ReturnToMenu() {
 	oldState := app.State
 	app.State = domain.StateMenu
 	app.checkSaves()
+	app.TitleScreen.SelectRandomTile(app.Assets)
 
 	app.World.EventBus.Publish(domain.NewPhaseChangedEvent(oldState, app.State))
 	fmt.Printf("[STATE] Transition: %s -> %s\n", oldState, app.State)
@@ -1124,10 +1175,16 @@ func (app *Application) Draw(screen *ebiten.Image) {
 
 // drawMenu affiche l'écran d'accueil principal.
 func (app *Application) drawMenu(screen *ebiten.Image) {
-	app.TitleScreen.Render(screen, app.hasSaves)
+	app.TitleScreen.Render(screen, app.hasSaves, app.Renderer)
 
 	if app.hasSaves {
-		textutil.Draw(screen, "[ CHANGE PROFILE ]", 640-textutil.MeasureWidth("[ CHANGE PROFILE ]")/2, 405, color.RGBA{150, 150, 255, 255})
+		// Même alpha que les boutons : masqué tant qu'ils ne sont pas révélés.
+		// color.NRGBA (alpha direct) : color.RGBA serait lu comme de l'alpha
+		// prémultiplié par Ebitengine et l'alpha n'aurait aucun effet visuel.
+		a := uint8(app.TitleScreen.ButtonAlpha()*255 + 0.5)
+		if a > 0 {
+			textutil.Draw(screen, "[ CHANGE PROFILE ]", 640-textutil.MeasureWidth("[ CHANGE PROFILE ]")/2, 405, color.NRGBA{R: 150, G: 150, B: 255, A: a})
+		}
 	}
 
 	if app.SaveMenu.IsVisible() {
