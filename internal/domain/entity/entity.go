@@ -670,11 +670,12 @@ func (e *BaseEntity) GetCategory() string {
 
 // Manager gère toutes les entités
 type Manager struct {
-	entities    map[ID]Entity
-	byType      map[Type]map[ID]Entity
-	byPos       map[Position]ID
-	cacheByType map[Type][]Entity
-	dirtyTypes  map[Type]bool
+	entities     map[ID]Entity
+	byType       map[Type]map[ID]Entity
+	byPos        map[Position]ID
+	cacheByType  map[Type][]Entity
+	dirtyTypes   map[Type]bool
+	typeVersions map[Type]uint64
 	// Cache pour GetAllActive()
 	activeCache []Entity
 	dirtyActive bool
@@ -682,11 +683,12 @@ type Manager struct {
 
 func NewManager() *Manager {
 	return &Manager{
-		entities:    make(map[ID]Entity),
-		byType:      make(map[Type]map[ID]Entity),
-		byPos:       make(map[Position]ID),
-		cacheByType: make(map[Type][]Entity),
-		dirtyTypes:  make(map[Type]bool),
+		entities:     make(map[ID]Entity),
+		byType:       make(map[Type]map[ID]Entity),
+		byPos:        make(map[Position]ID),
+		cacheByType:  make(map[Type][]Entity),
+		dirtyTypes:   make(map[Type]bool),
+		typeVersions: make(map[Type]uint64),
 	}
 }
 
@@ -704,6 +706,10 @@ func (m *Manager) Register(e Entity) {
 	// Invalide le cache pour ce type
 	m.dirtyTypes[e.GetType()] = true
 	m.dirtyActive = true
+	if m.typeVersions == nil {
+		m.typeVersions = make(map[Type]uint64)
+	}
+	m.typeVersions[e.GetType()]++
 }
 
 func (m *Manager) Remove(id ID) {
@@ -718,6 +724,15 @@ func (m *Manager) Remove(id ID) {
 	// Invalide le cache pour ce type
 	m.dirtyTypes[e.GetType()] = true
 	m.dirtyActive = true
+	if m.typeVersions == nil {
+		m.typeVersions = make(map[Type]uint64)
+	}
+	m.typeVersions[e.GetType()]++
+}
+
+// GetTypeVersion retourne le numéro de version des modifications pour un type d'entité donné.
+func (m *Manager) GetTypeVersion(t Type) uint64 {
+	return m.typeVersions[t]
 }
 
 func (m *Manager) Get(id ID) (Entity, bool) {

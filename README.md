@@ -167,7 +167,7 @@ L'attaque ne se déclenche plus systématiquement à la révélation. Elle est d
    - Si le joueur est menacé : **10 dégâts physiques** (sauf *Grâce* active).
    - Effets visuels spécifiques à l'espèce (Blur Shadowstalker, Bulle Lumifly).
    - Événement `CreatureAttacked` publié pour l'animation.
-- **Visualisation des Dégâts** : Une attaque réussie remplace l'indicateur blanc par un demi-cercle rouge intense, synchronisé avec le mouvement brusque.
+- **Visualisation des Dégâts** : Une attaque réussie remplace l'indicateur blanc par une marque rouge intense synchronisée avec le mouvement brusque, puis laisse une trace d'impact persistante au sol pendant 3 tours.
 - **Esquive** : En choisissant de "tirer" la tuile depuis un angle mort de la créature, le joueur peut éviter l'attaque lors de la révélation.
 
 ### Compte à rebours temps réel (Turn Timer)

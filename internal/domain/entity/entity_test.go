@@ -165,3 +165,38 @@ func TestGetByType(t *testing.T) {
 		t.Errorf("Expected 1 creature, got %d", len(creatures))
 	}
 }
+
+func TestGetTypeVersion(t *testing.T) {
+	mgr := NewManager()
+
+	if v := mgr.GetTypeVersion(TypeTrack); v != 0 {
+		t.Fatalf("Expected initial track version 0, got %d", v)
+	}
+
+	// Registering another entity type should not change TypeTrack version
+	res := NewBaseEntity(TypeResource)
+	res.SetPosition(Position{X: 0, Y: 0})
+	mgr.Register(&res)
+	if v := mgr.GetTypeVersion(TypeTrack); v != 0 {
+		t.Errorf("Expected track version 0 after registering resource, got %d", v)
+	}
+
+	// Registering a track increments TypeTrack version
+	track := NewTrack("intent_beam", 2, Position{X: 1, Y: 1}, Position{X: 1, Y: 0})
+	mgr.Register(track)
+	if v := mgr.GetTypeVersion(TypeTrack); v != 1 {
+		t.Errorf("Expected track version 1 after registering track, got %d", v)
+	}
+
+	// Removing a non-existent ID does not change version
+	mgr.Remove("non_existent")
+	if v := mgr.GetTypeVersion(TypeTrack); v != 1 {
+		t.Errorf("Expected track version 1 after removing unknown ID, got %d", v)
+	}
+
+	// Removing the track increments TypeTrack version again
+	mgr.Remove(track.GetID())
+	if v := mgr.GetTypeVersion(TypeTrack); v != 2 {
+		t.Errorf("Expected track version 2 after removing track, got %d", v)
+	}
+}

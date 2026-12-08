@@ -83,7 +83,7 @@ Le domaine utilise une architecture **Entity-Component-System (ECS)** amélioré
   - **Creature** : Possède une `ThreatZone` définissant ses angles d'attaque (Forward, Backward, Left, Right). Supporte **8 directions cardinales et ordinales** transformées par son orientation unifiée (intrinsèque + D4).
 
 - **Manager** : Centralise la gestion des entités.
-  - **Mise en cache** : Utilise un cache (`cacheByType` + `dirtyTypes`) pour `GetByType` afin d'éviter les tris et allocations inutiles à chaque appel. Le cache est invalidé uniquement lors d'un `Register` ou `Remove`.
+  - **Mise en cache et versionnement** : Utilise un cache (`cacheByType` + `dirtyTypes`) pour `GetByType` afin d'éviter les tris et allocations inutiles à chaque appel, ainsi qu'un compteur par type (`typeVersions`, lu via `GetTypeVersion`). Les deux sont mis à jour lors d'un `Register` ou `Remove`.
 
 - **Board/Grid** : Gère la géométrie du plateau
   - Chaque tuile contient une référence optionnelle à une entité.
@@ -437,6 +437,7 @@ Système de traces visuelles laissées par les créatures lors de leurs déplace
 #### Gestion
 
 - **Entité `Track`** : Champs `OffsetX`, `OffsetY`, `Angle` pour positionnement précis aux bords des cases.
+- **Trace d'impact d'attaque** : À la fin d'une animation d'attaque réussie (`AnimationEnded` avec `animation_type == "attack"` et `hit_target`), `World.initListeners` enregistre immédiatement une trace persistante `"intent_beam"` (durée 3 tours) vers le bord du joueur.
 - **FIFO max 2** : `footstepTrackIDs []string` dans Handler — l'ancienne est supprimée quand on dépasse 2.
 - **Nettoyage tour** : `ClearFootsteps()` appelé dans `OnTurnEnd` callback.
 - **Indicateur de position** : `DrawPlayerPosition()` — affiche la position réelle du joueur (grid pos + ancrage) comme indicateur persistant au bord du plateau.
@@ -455,7 +456,7 @@ Le jeu utilise une résolution logique fixe de **1280x720**. L'interface est div
 
 Séparation des responsabilités :
 - **Renderer**: Dessine le plateau central avec espacement dynamique.
-  - **Optimisation des Traces** : `PrepareFrame` pré-filtre une seule fois par frame les traces par couche (Under, Normal, Over) et par grille. Évite le scan complet des entités lors des appels de rendu stratifiés.
+  - **Optimisation des Traces** : `PrepareFrame` (`track_renderer.go`) pré-filtre et met en cache les traces par couche (`Under`, `Normal`, `Over`) et par grille. Le cache est automatiquement recalculé dès que le monde, le tour, la grille active ou `Entities.GetTypeVersion(entity.TypeTrack)` change, assurant le rendu immédiat des traces créées ou supprimées en cours de tour (ex: `"intent_beam"` dès la fin d'une attaque, `footprints`).
   - **Gestion de la Profondeur** : Les zones de messages sont rendues en premier pour être couvertes par les fenêtres modales (Z-indexing logique).
   - **Système de Calques (Depth Illusion)** : Utilise trois strates conceptuelles (**Under**, **Normal**, **Over**).
   - **Calcul Dynamique** : Utilise `getTileCenter` pour aligner parfaitement les strates et les traces dans les interstices, supportant la rotation globale et les variations d'espacement (3x3 à 6x6).
@@ -786,6 +787,7 @@ L'attaque ne se produit **pas** à la révélation, mais à la **fin de l'animat
 1. Vérifie si le joueur est dans la `ThreatZone` (même logique périphérique qu'avant).
 2. Publie `CreatureAttacked` (payload: `hit_target` = position joueur si menacé, nil sinon) → Renderer lance l'animation de lunge.
 3. Si joueur menacé et pas de *Grâce* : `TakeDamage(10, "physical")` + `PlayerDamaged` event + effets visuels (Blur Shadowstalker, Bulle Lumifly, Vertige Fleeing Sprite).
+4. À la fin du lunge (`AnimationEnded`, type=`"attack"`, `hit_target` présent), `World.initListeners` crée la trace persistante `"intent_beam"` (3 tours) pour prolonger le retour visuel au sol.
 
 #### Difficulté
 `MaxSafeReveals` et `AggressionMult` dans `DifficultySettings` contrôlent la tolérance et l'intensité globale.
