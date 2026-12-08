@@ -166,7 +166,7 @@ func (w *World) initListeners() {
 				creaturePos := ent.GetPosition()
 				outwardDir := w.Player.GetAnchor().GetOutwardDirection()
 				edgePos := creaturePos.Add(outwardDir.ToVector())
-				track := entity.NewTrack("intent_beam", 2, creaturePos, edgePos)
+				track := entity.NewTrack("intent_beam", 3, creaturePos, edgePos)
 				track.SetGridID(ent.GetGridID())
 				w.Entities.Register(track)
 			}

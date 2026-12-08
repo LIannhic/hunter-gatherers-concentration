@@ -91,6 +91,11 @@ func (e *Engine) Reset() {
 
 // Update fait progresser le tour de jeu
 func (e *Engine) Update() {
+	// d'abord on traite les événements (AnimationEnded, etc.) afin que
+	// les nouvelles traces créées par exemple soient prises en compte
+	// avant le décrément des durées par les systèmes
+	e.world.EventBus.ProcessQueue()
+
 	for _, sys := range e.systems {
 		sys.Update(e.world)
 	}
