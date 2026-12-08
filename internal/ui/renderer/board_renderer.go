@@ -2413,3 +2413,149 @@ func (r *BoardRenderer) drawTiltedFrame(target *ebiten.Image, v []ebiten.Vertex,
 		vector.StrokeLine(target, p1.DstX, p1.DstY, p2.DstX, p2.DstY, 2, clr, true)
 	}
 }
+
+// applyTitleTileUVs projette la transformation D4 persistante sur les sommets de
+// la tuile de l'écran titre : la face reçoit la transformation, le dos reçoit la
+// même transformation miroirée horizontalement (1-u) — exactement la règle de
+// renderSingleTileIDAt. Extracted pour être testable sans lecture de pixels.
+func (r *BoardRenderer) applyTitleTileUVs(v []ebiten.Vertex, trans entity.Transformation) {
+	uvCoords := GetTransformationGeometry(trans)
+	for i := 0; i < 4; i++ {
+		v[i].SrcX = uvCoords[i][0] * ui.FaceSize
+		v[i].SrcY = uvCoords[i][1] * ui.FaceSize
+		v[4+i].SrcX = (1.0 - uvCoords[i][0]) * ui.FaceSize
+		v[4+i].SrcY = uvCoords[i][1] * ui.FaceSize
+	}
+}
+
+// RenderTitleScreenTile dessine la tuile interactive de l'écran titre en réutilisant
+// la géométrie 3D, l'inclinaison au survol (hover) et les animations de flip du plateau.
+// trans est la transformation D4 persistante de la tuile (cf. TitleScreenTile.Transform) :
+// elle est appliquée à la face comme en jeu (renderSingleTileIDAt), ce qui conserve
+// l'orientation d'une animation de flip à l'autre.
+func (r *BoardRenderer) RenderTitleScreenTile(screen *ebiten.Image, x, y float64, entityID string, isRevealed bool, trans entity.Transformation, frontImg, backImg *ebiten.Image, anim *FlipAnimation) {
+	if frontImg == nil || backImg == nil {
+		return
+	}
+
+	tx, ty := float32(x), float32(y)
+	cx, cy := tx+ui.FaceSize/2, ty+ui.FaceSize/2
+	thicknessColor := color.RGBA{100, 180, 255, 180}
+
+	// 1. Si une animation de flip 3D est en cours
+	if anim != nil && anim.IsActive() {
+		tp := float32(smoothProgress(anim.Progress))
+		// TileState = état FINAL (sémantique identique à renderFlippingTile) :
+		// si l'état final est Hidden, la tuile était révélée au départ -> on la referme.
+		isHiding := anim.TileState&entity.Hidden != 0
+
+		g := r.createGeometry()
+		r.initVerts(g.V)
+
+		// Éléments d'élévation et d'écrasement 3D identiques à renderFlippingTile
+		elevation := 1.0 + float32(math.Sin(float64(tp)*math.Pi))*0.40
+		scaleAnim := 1.0 - 2.0*tp
+
+		for i := 0; i < 4; i++ {
+			var vx, vy float32
+			switch i {
+			case 0:
+				vx, vy = tx, ty
+			case 1:
+				vx, vy = tx+ui.FaceSize, ty
+			case 2:
+				vx, vy = tx+ui.FaceSize, ty+ui.FaceSize
+			case 3:
+				vx, vy = tx, ty+ui.FaceSize
+			}
+
+			relX := vx - cx
+			relY := vy - cy
+
+			switch anim.FlipDirection {
+			case entity.FlipLeft, entity.FlipRight:
+				vx = cx + relX*scaleAnim
+			case entity.FlipTop, entity.FlipBottom:
+				vy = cy + relY*scaleAnim
+			case entity.FlipTopRight, entity.FlipBottomLeft:
+				u := (relX + relY) * 0.5
+				v := (relX - relY) * 0.5
+				v *= scaleAnim
+				vx = cx + u + v
+				vy = cy + u - v
+			case entity.FlipTopLeft, entity.FlipBottomRight:
+				u := (relX - relY) * 0.5
+				v := (relX + relY) * 0.5
+				v *= scaleAnim
+				vx = cx + u + v
+				vy = cy - u + v
+			default:
+				vx = cx + relX*scaleAnim
+			}
+
+			g.V[i].DstX = cx + (vx-cx)*elevation
+			g.V[i].DstY = cy + (vy-cy)*elevation
+		}
+
+		var currentFace, currentBack *ebiten.Image
+		if isHiding {
+			currentFace = frontImg
+			currentBack = backImg
+		} else {
+			currentFace = backImg
+			currentBack = frontImg
+		}
+
+		trans := anim.StartTransform
+		uvCoords := GetTransformationGeometry(trans)
+		for i := 0; i < 4; i++ {
+			g.V[i].SrcX = uvCoords[i][0] * ui.FaceSize
+			g.V[i].SrcY = uvCoords[i][1] * ui.FaceSize
+		}
+
+		r.extrude(g.V, anim.FlipDirection, false, 0, tp, thicknessColor)
+		r.ApplyBoardRotation(g.V, cx, cy)
+
+		frontFacing := scaleAnim > 0
+		if frontFacing {
+			r.drawGeometryPart(screen, g.V, g.I[6:12], currentBack)
+			r.drawGeometryPart(screen, g.V, g.I[:6], currentFace)
+		} else {
+			r.drawGeometryPart(screen, g.V, g.I[:6], currentFace)
+			r.drawGeometryPart(screen, g.V, g.I[6:12], currentBack)
+		}
+
+		r.drawSlices(screen, g, anim.FlipDirection, r.assets.GetImage("white"))
+		return
+	}
+
+	// 2. Mode repos avec inclinaison 3D au survol (Hover Tilt Lever)
+	geo := r.generateIdleGeometry(tx, ty, entityID, thicknessColor)
+
+	var faceTileImg, backTileImg *ebiten.Image
+	if isRevealed {
+		faceTileImg = frontImg
+		backTileImg = backImg
+	} else {
+		faceTileImg = backImg
+		backTileImg = frontImg
+	}
+
+	// UVs de la transformation D4 persistante (orientation conservée entre les flips)
+	r.applyTitleTileUVs(geo.V, trans)
+
+	r.drawGeometryPart(screen, geo.V, geo.I[6:12], backTileImg)
+	r.drawGeometryPart(screen, geo.V, geo.I[:6], faceTileImg)
+
+	hover, hasHover := r.hoverStates[entityID]
+	bounce, hasBounce := r.bounceStates[entityID]
+	if (hasHover && hover.Progress > 0) || (hasBounce && bounce.ImpactT < 1.0) {
+		hDir := entity.FlipTop
+		if hasHover {
+			hDir = hover.Dir
+		} else if hasBounce {
+			hDir = bounce.Dir
+		}
+		r.drawSlices(screen, geo, hDir, r.assets.GetImage("white"))
+	}
+}

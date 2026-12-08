@@ -3,11 +3,31 @@ package renderer
 
 import (
 	"image/color"
+	"math/rand"
+	"time"
 
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/entity"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/infrastructure/assets"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/textutil"
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/vector"
 )
+
+// TitleScreenTile représente la tuile interactive transparente sur l'écran titre
+type TitleScreenTile struct {
+	rect       Rect
+	EntityType string // "creature", "resource", "trap", "structure"
+	EntityName string // Ex: "lumifly", "dreamberry", "portal"
+	IsRevealed bool
+	Anim       *FlipAnimation
+	FrontImage *ebiten.Image
+	BackImage  *ebiten.Image
+
+	// Transformation D4 persistante entre les flips (identique à entity.GetTransformation
+	// sur le plateau : chaque clic compose sa dessus via FlipDirection.ToTransformation).
+	Transform entity.Transformation
+}
 
 // TitleScreen gère l'affichage de l'écran titre
 type TitleScreen struct {
@@ -17,7 +37,46 @@ type TitleScreen struct {
 	playtestButtonRect Rect
 	profileButtonRect  Rect
 	ButtonText         string // Texte dynamique du bouton
+
+	// Tuile interactive de l'écran titre
+	tile *TitleScreenTile
+
+	lastPickedName string
+	randSource     *rand.Rand
+
+	// --- Apparition progressive des boutons (premier lancement) ---
+	//
+	// revealFlips compte les flips de la tuile terminés vers la révélation
+	// des boutons (0..titleRevealFlips). En session uniquement : la relance
+	// avant le 4e flip repart à 0 (seul un booléen est persisté, cf. UserConfig).
+	revealFlips int
+	// buttonsRevealed reflète l'état persisté : true -> opacité 1.0 et
+	// boutons cliquables dès l'ouverture.
+	buttonsRevealed bool
+	// OnButtonsRevealed est appelé UNE SEULE fois, au passage à
+	// titleRevealFlips. Câblé par app.go pour persister la config.
+	OnButtonsRevealed func()
 }
+
+// titleRevealFlips est le nombre de flips complets requis pour révéler
+// définitivement les boutons (4 basculements).
+const titleRevealFlips = 4
+
+// titleRevealGain est le gain net d'opacité par flip (+0.25 atteint en fin
+// d'animation, cf. titleRevealCurve).
+const titleRevealGain = 0.25
+
+// titleRevealStart est l'opacité de départ au premier lancement : 1%.
+const titleRevealStart = 0.01
+
+// titleRevealMidGain est le surplus d'opacité atteint à 75% du flip au-dessus
+// de la base. Inférieur au gain net (+0.25), la courbe reste croissante et ne
+// dépasse jamais 1.0.
+const titleRevealMidGain = 0.10
+
+// titleRevealMidAt est le point de bascule de pente (75% du flip) : montée
+// rapide jusqu'à base+titleRevealMidGain, puis plus douce jusqu'au base suivant.
+const titleRevealMidAt = 0.75
 
 // Rect représente un rectangle
 type Rect struct {
@@ -30,7 +89,8 @@ func (r Rect) Contains(x, y int) bool {
 
 // NewTitleScreen crée un nouvel écran titre
 func NewTitleScreen() *TitleScreen {
-	return &TitleScreen{
+	tileSize := int(ui.FaceSize) // 80px
+	ts := &TitleScreen{
 		width:  1280,
 		height: 720,
 		buttonRect: Rect{
@@ -52,11 +112,327 @@ func NewTitleScreen() *TitleScreen {
 			H: 50,
 		},
 		ButtonText: "ADVENTURE", // Default text
+		randSource: rand.New(rand.NewSource(time.Now().UnixNano())),
+	}
+
+	ts.tile = &TitleScreenTile{
+		rect: Rect{
+			X: 1280/2 - tileSize/2, // Centré horizontalement (X: 600)
+			Y: 215,                 // Entre sous-titre (Y=190) et boutons (Y=300)
+			W: tileSize,
+			H: tileSize,
+		},
+	}
+
+	return ts
+}
+
+// GetTileRect retourne la zone de collision de la tuile interactive
+func (t *TitleScreen) GetTileRect() Rect {
+	if t.tile == nil {
+		return Rect{}
+	}
+	return t.tile.rect
+}
+
+// poolEntry décrit une entité tirable au hasard sur l'écran titre.
+type poolEntry struct {
+	entityType string
+	name       string
+}
+
+// titleScreenPool est la liste des entités tirables sur l'écran titre.
+//
+// NB : le piège est volontairement EXCLU de ce tirage (voir le test
+// TestTitleScreenTilePoolExcludesTrap).
+var titleScreenPool = []poolEntry{
+	// Créatures
+	{"creature", "lumifly"},
+	{"creature", "shadowstalker"},
+	{"creature", "fleeing_sprite"},
+	{"creature", "flutterwing"},
+	{"creature", "stonewarden"},
+	{"creature", "moss_monkey"},
+	{"creature", "specter"},
+	{"creature", "burrower"},
+	{"creature", "echo_hound"},
+
+	// Ressources
+	{"resource", "dreamberry"},
+	{"resource", "moonstone"},
+	{"resource", "whispering_herb"},
+	{"resource", "crystal_shard"},
+	{"resource", "moss_truffle"},
+	{"resource", "void_bloom"},
+	{"resource", "sand_core"},
+	{"resource", "echo_crystal"},
+
+	// Structure
+	{"structure", "portal"},
+}
+
+// SelectRandomTile choisit une entité au hasard et génère SA texture,
+// utilisée à la fois comme face et comme dos.
+//
+// Les deux faces sont IDENTIQUES (même pointeur) : sinon le basculement de
+// texture annulerait le miroir UV et un flip gauche/droite ne changerait rien.
+func (t *TitleScreen) SelectRandomTile(assetsManager *assets.Manager) {
+	if t.tile == nil {
+		return
+	}
+
+	pool := titleScreenPool
+
+	// Filtrage pour éviter de tirer la même entité deux fois de suite
+	idx := t.randSource.Intn(len(pool))
+	if pool[idx].name == t.lastPickedName && len(pool) > 1 {
+		idx = (idx + 1) % len(pool)
+	}
+
+	entry := pool[idx]
+	t.lastPickedName = entry.name
+	t.tile.EntityType = entry.entityType
+	t.tile.EntityName = entry.name
+	t.tile.IsRevealed = false
+	t.tile.Anim = nil
+	t.tile.Transform = entity.TransIdentity // Reset de l'orientation à la sélection d'une nouvelle tuile
+
+	// Texture unique partagée par le recto et le verso : icône non miroirée
+	// (asset tel que livré, référentiel TEX), reflet ancré en haut-gauche TEX.
+	tileSize := int(ui.FaceSize) // 80x80
+	baseBg := assetsManager.GetTileImage("revealed", "default")
+	if baseBg == nil {
+		baseBg = ebiten.NewImage(tileSize, tileSize)
+		baseBg.Fill(color.RGBA{45, 55, 75, 255})
+	}
+
+	img := ebiten.NewImage(tileSize, tileSize)
+	img.DrawImage(baseBg, nil)
+
+	icon := t.getIconForEntity(assetsManager, entry.entityType, entry.name)
+	if icon != nil {
+		iw, ih := icon.Size()
+		op := &ebiten.DrawImageOptions{}
+		op.GeoM.Translate(-float64(iw)/2, -float64(ih)/2)
+		scale := (ui.FaceSize * 0.72) / float64(iw)
+		op.GeoM.Scale(scale, scale)
+		op.GeoM.Translate(float64(tileSize)/2, float64(tileSize)/2)
+		img.DrawImage(icon, op)
+	}
+
+	// Reflet spéculaire en angle droit, ancré en haut-gauche TEX (10,10).
+	drawTitleGlare(img)
+
+	// Dos et face : la même image.
+	t.tile.FrontImage = img
+	t.tile.BackImage = img
+}
+
+// titleGlareSegments retourne les deux segments (x0, y0, x1, y1) du reflet
+// spéculaire en angle droit, ancré en haut-gauche TEX (10,10).
+//
+// Le reflet est cuit dans l'unique texture partagée par le recto et le verso
+// (cf. SelectRandomTile) : il subit donc la transformation D4 et suit la
+// déformation pendant le flip.
+func titleGlareSegments() [2][4]float32 {
+	const (
+		anchor float32 = 10
+		length float32 = 20
+	)
+
+	return [2][4]float32{
+		{anchor, anchor, anchor + length, anchor}, // branche horizontale
+		{anchor, anchor, anchor, anchor + length}, // branche verticale
 	}
 }
 
+// drawTitleGlare dessine le reflet spéculaire (angle droit) sur une texture.
+func drawTitleGlare(img *ebiten.Image) {
+	for _, s := range titleGlareSegments() {
+		vector.StrokeLine(img, s[0], s[1], s[2], s[3], 2, color.RGBA{255, 255, 255, 120}, true)
+	}
+}
+
+func (t *TitleScreen) getIconForEntity(assetsManager *assets.Manager, entityType, name string) *ebiten.Image {
+	if assetsManager == nil {
+		return nil
+	}
+	switch entityType {
+	case "creature":
+		return assetsManager.GetCreatureIcon(name)
+	case "resource":
+		return assetsManager.GetResourceIcon(name, "")
+	case "trap":
+		return assetsManager.GetImage("tile_trap_default")
+	case "structure":
+		return assetsManager.GetTileImage("portal", "default")
+	}
+	return nil
+}
+
+// Update met à jour le survol (3D tilt lever) et l'animation de flip
+func (t *TitleScreen) Update(mouseX, mouseY int, renderer *BoardRenderer) {
+	if t.tile == nil {
+		return
+	}
+
+	activeMap := make(map[string]bool)
+	if t.tile.rect.Contains(mouseX, mouseY) {
+		activeMap["title_screen_tile"] = true
+		localX := mouseX - t.tile.rect.X
+		localY := mouseY - t.tile.rect.Y
+		dir := entity.CalculateFlipDirection(t.tile.rect.W, localX, localY)
+		if renderer != nil {
+			renderer.NotifyHover("title_screen_tile", dir)
+		}
+	}
+
+	if renderer != nil {
+		renderer.DecayHoverStates(activeMap)
+	}
+
+	if t.tile.Anim != nil && t.tile.Anim.IsActive() {
+		// Avance au même rythme que les flips du plateau (flipDuration)
+		t.tile.Anim.Progress += 1.0 / (60.0 * flipDuration)
+		if t.tile.Anim.Progress >= 1.0 {
+			// Persistance de la transformation, comme ent.SetTransformation(anim.EndTransform)
+			// en jeu (board_renderer.go UpdateAnimations) : l'orientation se conserve
+			// d'un flip à l'autre.
+			t.tile.Transform = t.tile.Anim.EndTransform
+			t.tile.Anim = nil
+			t.tile.IsRevealed = !t.tile.IsRevealed
+			t.onFlipCompleted()
+		}
+	}
+}
+
+// onFlipCompleted fait progresser la révélation des boutons après un flip
+// complet de la tuile. Le déclenchement du callback n'a lieu qu'une seule fois
+// (passage à titleRevealFlips), pour ne persister qu'un booléen minimal.
+func (t *TitleScreen) onFlipCompleted() {
+	if t.buttonsRevealed {
+		return
+	}
+	if t.revealFlips < titleRevealFlips {
+		t.revealFlips++
+	}
+	if t.revealFlips >= titleRevealFlips && !t.buttonsRevealed {
+		t.buttonsRevealed = true
+		if t.OnButtonsRevealed != nil {
+			t.OnButtonsRevealed()
+		}
+	}
+}
+
+// SetButtonsRevealed restaure l'état persisté au démarrage. Quand true, les
+// deux états sont assignés ENSEMBLE : revealFlips pour les clics et
+// buttonsRevealed pour l'opacité — sans cela, les boutons seraient affichés
+// à 1.0 mais non cliquables au 2e lancement.
+func (t *TitleScreen) SetButtonsRevealed(v bool) {
+	if v {
+		t.revealFlips = titleRevealFlips
+		t.buttonsRevealed = true
+	}
+}
+
+// titleRevealCurve calcule l'opacité pendant une animation de flip.
+//
+// Deux segments joués pendant l'animation (aucun saut à la fin) :
+// montée rapide de base vers base+titleRevealMidGain sur [0 ; titleRevealMidAt],
+// puis montée plus douce vers target (le base suivant) sur la fin.
+//
+// Exemple (1er flip) : 1% -> 11% à 75% du flip -> 25% à la fin, puis 25% stable.
+func titleRevealCurve(base, target, progress float64) float64 {
+	if progress <= titleRevealMidAt {
+		return base + titleRevealMidGain*(progress/titleRevealMidAt)
+	}
+	mid := base + titleRevealMidGain
+	rest := (progress - titleRevealMidAt) / (1.0 - titleRevealMidAt)
+	return mid + (target-mid)*rest
+}
+
+// ButtonAlpha retourne l'opacité effective (0.0..1.0) des boutons.
+//
+// Base = revealFlips × 0.25 (plancher 1% au départ), cible = base suivant,
+// courbe jouée entièrement pendant l'animation (cf. titleRevealCurve) :
+// 1% -> 11% -> 25%, 25% -> 35% -> 50%, 50% -> 60% -> 75%, 75% -> 85% -> 100%.
+func (t *TitleScreen) ButtonAlpha() float64 {
+	if t.buttonsRevealed {
+		return 1.0
+	}
+
+	base := float64(t.revealFlips) * titleRevealGain
+	if base < titleRevealStart {
+		base = titleRevealStart // Valeur de départ au 1er lancement : 1%
+	}
+	// Cible = base suivant : la courbe finit exactement sur la valeur que
+	// ButtonAlpha() retournera après l'incrément de revealFlips.
+	target := float64(t.revealFlips+1) * titleRevealGain
+	if target > 1.0 {
+		target = 1.0
+	}
+
+	alpha := base
+	if t.tile != nil && t.tile.Anim != nil && t.tile.Anim.IsActive() {
+		alpha = titleRevealCurve(base, target, t.tile.Anim.Progress)
+	}
+	if alpha > 1.0 {
+		return 1.0 // Sécurité : la courbe (midGain 0.10 < gain 0.25) ne dépasse pas 1.0
+	}
+	return alpha
+}
+
+// buttonsInteractive indique si les boutons sont cliquables : seulement une
+// fois le 4e flip TERMINÉ. Pendant la queue du 4e flip, l'opacité approche
+// déjà 1.0 mais le clic reste ignoré jusqu'à la fin de l'animation.
+func (t *TitleScreen) buttonsInteractive() bool {
+	return t.revealFlips >= titleRevealFlips
+}
+
+// HandleClick gère le déclenchement du flip 3D du jeu lors d'un clic
+func (t *TitleScreen) HandleClick(x, y int) bool {
+	if t.tile == nil {
+		return false
+	}
+
+	if t.tile.rect.Contains(x, y) {
+		if t.tile.Anim == nil {
+			localX := x - t.tile.rect.X
+			localY := y - t.tile.rect.Y
+			dir := entity.CalculateFlipDirection(t.tile.rect.W, localX, localY)
+
+			// TileState = état FINAL de la tuile (sémantique identique au plateau)
+			// Actuellement révélée -> le flip la recache ; actuellement cachée -> le flip la révèle.
+			tileState := entity.Revealed
+			if t.tile.IsRevealed {
+				tileState = entity.Hidden
+			}
+
+			// Transformation D4 persistante, comme World.FlipTile : la tuile
+			// démarre depuis son orientation d'avant-clic (les miroirs étant
+			// des involutions) et se termine sur la composition.
+			applyTrans := dir.ToTransformation()
+			endTrans := entity.Compose(t.tile.Transform, applyTrans)
+			startTrans := entity.Compose(endTrans, applyTrans)
+
+			t.tile.Anim = &FlipAnimation{
+				EntityID:       "title_screen_tile",
+				GridID:         "title_screen",
+				Progress:       0.0,
+				Speed:          1.0 / (60.0 * flipDuration), // Durée identique à flipDuration du plateau
+				FlipDirection:  dir,
+				TileState:      tileState,
+				StartTransform: startTrans,
+				EndTransform:   endTrans,
+			}
+		}
+		return true
+	}
+	return false
+}
+
 // Render dessine l'écran titre
-func (t *TitleScreen) Render(screen *ebiten.Image, hasSaves bool) {
+func (t *TitleScreen) Render(screen *ebiten.Image, hasSaves bool, renderer *BoardRenderer) {
 	// Fond noir
 	screen.Fill(color.Black)
 
@@ -69,6 +445,11 @@ func (t *TitleScreen) Render(screen *ebiten.Image, hasSaves bool) {
 	subtitle := "Memory Game"
 	subX := t.width/2 - textutil.MeasureWidth(subtitle)/2
 	textutil.Draw(screen, subtitle, subX, 190, color.RGBA{150, 150, 255, 255})
+
+	// Rendu de la tuile via le moteur 3D du plateau de jeu
+	if renderer != nil && t.tile != nil {
+		renderer.RenderTitleScreenTile(screen, float64(t.tile.rect.X), float64(t.tile.rect.Y), "title_screen_tile", t.tile.IsRevealed, t.tile.Transform, t.tile.FrontImage, t.tile.BackImage, t.tile.Anim)
+	}
 
 	// Bouton principal
 	t.drawButton(screen)
@@ -87,8 +468,77 @@ func (t *TitleScreen) Render(screen *ebiten.Image, hasSaves bool) {
 	textutil.Draw(screen, hint, hintX, 500, color.RGBA{100, 100, 100, 255})
 }
 
+// buttonAlphaByte convertit ButtonAlpha() (0.0..1.0) en composante alpha
+// 0..255 pour les couleurs des boutons.
+func (t *TitleScreen) buttonAlphaByte() uint8 {
+	return uint8(t.ButtonAlpha()*255 + 0.5)
+}
+
+// strokeAlpha retourne l'opacité (0.0..1.0) des BORDURES des boutons.
+//
+// Même courbe que le fond (titleRevealCurve) mais sans plancher : la bordure
+// part de 0%, monte jusqu'au gain du flip en cours (25/50/75%), puis RETOMBE
+// À 0% en fin d'animation — sauf le 4e flip, qui la monte à 100% et la y
+// maintient (révélation définitive, idem au 2e lancement).
+func (t *TitleScreen) strokeAlpha() float64 {
+	if t.buttonsRevealed {
+		return 1.0
+	}
+	if t.tile == nil || t.tile.Anim == nil || !t.tile.Anim.IsActive() {
+		return 0.0 // Au repos : bordure invisible (sauf après révélation)
+	}
+	// Cible = gain net du flip en cours, identique à celle du fond
+	target := float64(t.revealFlips+1) * titleRevealGain
+	if target > 1.0 {
+		target = 1.0
+	}
+	return titleRevealCurve(0, target, t.tile.Anim.Progress)
+}
+
+// strokeAlphaByte convertit strokeAlpha() (0.0..1.0) en composante alpha
+// 0..255 pour la bordure des boutons.
+func (t *TitleScreen) strokeAlphaByte() uint8 {
+	return uint8(t.strokeAlpha()*255 + 0.5)
+}
+
+// adventureColors, arcadeColors et profileColors retournent le fond, la
+// bordure et le texte des trois boutons : fond/texte en fillA, bordure en
+// strokeA (sa propre logique, cf. strokeAlpha).
+//
+// color.NRGBA (alpha DIRECT) et non color.RGBA : Ebitengine travaille en
+// alpha prémultiplié et color.RGBA.RGBA() ne multiplie pas par l'alpha — le
+// RGB resterait à pleine valeur quel que soit a (voir le test
+// TestTitleScreenButtonColorsPremultiplied).
+func adventureColors(fillA, strokeA uint8) (fill, stroke, text color.Color) {
+	return color.NRGBA{R: 30, G: 50, B: 30, A: fillA},
+		color.NRGBA{R: 100, G: 180, B: 100, A: strokeA},
+		color.NRGBA{R: 255, G: 255, B: 255, A: fillA}
+}
+
+// arcadeColors retourne les couleurs du bouton ARCADE (teinte rougeâtre).
+func arcadeColors(fillA, strokeA uint8) (fill, stroke, text color.Color) {
+	return color.NRGBA{R: 50, G: 30, B: 30, A: fillA},
+		color.NRGBA{R: 180, G: 100, B: 100, A: strokeA},
+		color.NRGBA{R: 255, G: 255, B: 255, A: fillA}
+}
+
+// profileColors retourne les couleurs du bouton PROFILES (teinte bleutée).
+func profileColors(fillA, strokeA uint8) (fill, stroke, text color.Color) {
+	return color.NRGBA{R: 40, G: 40, B: 60, A: fillA},
+		color.NRGBA{R: 100, G: 100, B: 180, A: strokeA},
+		color.NRGBA{R: 255, G: 255, B: 255, A: fillA}
+}
+
 // drawButton dessine le bouton principal
 func (t *TitleScreen) drawButton(screen *ebiten.Image) {
+	fillA := t.buttonAlphaByte()
+	strokeA := t.strokeAlphaByte()
+	if fillA == 0 && strokeA == 0 {
+		return // Garde-fou : le plancher de 1% (titleRevealStart) rend cet état quasiment jamais atteint
+	}
+
+	fill, stroke, text := adventureColors(fillA, strokeA)
+
 	// Fond du bouton
 	vector.FillRect(
 		screen,
@@ -96,7 +546,7 @@ func (t *TitleScreen) drawButton(screen *ebiten.Image) {
 		float32(t.buttonRect.Y),
 		float32(t.buttonRect.W),
 		float32(t.buttonRect.H),
-		color.RGBA{30, 50, 30, 255},
+		fill,
 		true,
 	)
 
@@ -108,7 +558,7 @@ func (t *TitleScreen) drawButton(screen *ebiten.Image) {
 		float32(t.buttonRect.W),
 		float32(t.buttonRect.H),
 		2,
-		color.RGBA{100, 180, 100, 255},
+		stroke,
 		true,
 	)
 
@@ -119,26 +569,37 @@ func (t *TitleScreen) drawButton(screen *ebiten.Image) {
 	}
 	btnX := t.buttonRect.X + t.buttonRect.W/2 - textutil.MeasureWidth(btnText)/2
 	btnY := t.buttonRect.Y + t.buttonRect.H/2 + 4
-	textutil.Draw(screen, btnText, btnX, btnY, color.White)
+	textutil.Draw(screen, btnText, btnX, btnY, text)
 }
 
-// IsStartButtonClicked vérifie si le bouton démarrer a été cliqué
+// IsStartButtonClicked vérifie si le bouton démarrer a été cliqué.
+// Le clic n'est accepté qu'une fois les boutons révélés (4e flip terminé).
 func (t *TitleScreen) IsStartButtonClicked(x, y int) bool {
-	return t.buttonRect.Contains(x, y)
+	return t.buttonsInteractive() && t.buttonRect.Contains(x, y)
 }
 
-// IsPlaytestButtonClicked vérifie si le bouton playtest a été cliqué
+// IsPlaytestButtonClicked vérifie si le bouton playtest a été cliqué.
+// Le clic n'est accepté qu'une fois les boutons révélés (4e flip terminé).
 func (t *TitleScreen) IsPlaytestButtonClicked(x, y int) bool {
-	return t.playtestButtonRect.Contains(x, y)
+	return t.buttonsInteractive() && t.playtestButtonRect.Contains(x, y)
 }
 
-// IsProfileButtonClicked vérifie si le bouton profil a été cliqué
+// IsProfileButtonClicked vérifie si le bouton profil a été cliqué.
+// Le clic n'est accepté qu'une fois les boutons révélés (4e flip terminé).
 func (t *TitleScreen) IsProfileButtonClicked(x, y int) bool {
-	return t.profileButtonRect.Contains(x, y)
+	return t.buttonsInteractive() && t.profileButtonRect.Contains(x, y)
 }
 
 // drawPlaytestButton dessine le bouton de playtest
 func (t *TitleScreen) drawPlaytestButton(screen *ebiten.Image) {
+	fillA := t.buttonAlphaByte()
+	strokeA := t.strokeAlphaByte()
+	if fillA == 0 && strokeA == 0 {
+		return
+	}
+
+	fill, stroke, text := arcadeColors(fillA, strokeA)
+
 	// Fond du bouton
 	vector.FillRect(
 		screen,
@@ -146,7 +607,7 @@ func (t *TitleScreen) drawPlaytestButton(screen *ebiten.Image) {
 		float32(t.playtestButtonRect.Y),
 		float32(t.playtestButtonRect.W),
 		float32(t.playtestButtonRect.H),
-		color.RGBA{50, 30, 30, 255}, // Teinte rougeâtre pour test
+		fill,
 		true,
 	)
 
@@ -158,7 +619,7 @@ func (t *TitleScreen) drawPlaytestButton(screen *ebiten.Image) {
 		float32(t.playtestButtonRect.W),
 		float32(t.playtestButtonRect.H),
 		2,
-		color.RGBA{180, 100, 100, 255},
+		stroke,
 		true,
 	)
 
@@ -166,11 +627,19 @@ func (t *TitleScreen) drawPlaytestButton(screen *ebiten.Image) {
 	btnText := "ARCADE"
 	btnX := t.playtestButtonRect.X + t.playtestButtonRect.W/2 - textutil.MeasureWidth(btnText)/2
 	btnY := t.playtestButtonRect.Y + t.playtestButtonRect.H/2 + 4
-	textutil.Draw(screen, btnText, btnX, btnY, color.White)
+	textutil.Draw(screen, btnText, btnX, btnY, text)
 }
 
 // drawProfileButton dessine le bouton de changement de profil
 func (t *TitleScreen) drawProfileButton(screen *ebiten.Image) {
+	fillA := t.buttonAlphaByte()
+	strokeA := t.strokeAlphaByte()
+	if fillA == 0 && strokeA == 0 {
+		return
+	}
+
+	fill, stroke, text := profileColors(fillA, strokeA)
+
 	// Fond du bouton
 	vector.FillRect(
 		screen,
@@ -178,7 +647,7 @@ func (t *TitleScreen) drawProfileButton(screen *ebiten.Image) {
 		float32(t.profileButtonRect.Y),
 		float32(t.profileButtonRect.W),
 		float32(t.profileButtonRect.H),
-		color.RGBA{40, 40, 60, 255}, // Teinte bleutée
+		fill,
 		true,
 	)
 
@@ -190,7 +659,7 @@ func (t *TitleScreen) drawProfileButton(screen *ebiten.Image) {
 		float32(t.profileButtonRect.W),
 		float32(t.profileButtonRect.H),
 		2,
-		color.RGBA{100, 100, 180, 255},
+		stroke,
 		true,
 	)
 
@@ -198,7 +667,7 @@ func (t *TitleScreen) drawProfileButton(screen *ebiten.Image) {
 	btnText := "PROFILES"
 	btnX := t.profileButtonRect.X + t.profileButtonRect.W/2 - textutil.MeasureWidth(btnText)/2
 	btnY := t.profileButtonRect.Y + t.profileButtonRect.H/2 + 4
-	textutil.Draw(screen, btnText, btnX, btnY, color.White)
+	textutil.Draw(screen, btnText, btnX, btnY, text)
 }
 
 // Layout retourne la taille de l'écran titre
