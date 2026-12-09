@@ -74,9 +74,11 @@ type mockWorldState struct {
 	validMoves     map[entity.Position]bool
 }
 
-func (m *mockWorldState) GetPlayerPosition() entity.Position {
-	return m.playerPos
+func (m *mockWorldState) GetPlayerPosition() *entity.Position {
+	return &m.playerPos
 }
+
+func (m *mockWorldState) HasPlayerPosition() bool { return true }
 
 func (m *mockWorldState) GetNearbyCreatures(pos entity.Position, radius int) []*Creature {
 	return nil

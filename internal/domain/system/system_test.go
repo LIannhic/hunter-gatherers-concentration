@@ -295,7 +295,7 @@ func TestToxicitySystem(t *testing.T) {
 	w.GridOrder = []string{"test"}
 	w.CurrentGridID = "test"
 	w.PlayerID = "player_1"
-	w.playerPosition = entity.Position{X: 2, Y: 2}
+	w.playerPosition = &entity.Position{X: 2, Y: 2}
 
 	sys := &ToxicitySystem{}
 

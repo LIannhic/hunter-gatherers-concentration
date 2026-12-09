@@ -120,7 +120,8 @@ type AI interface {
 
 // WorldState interface pour que l'IA puisse observer le monde
 type WorldState interface {
-	GetPlayerPosition() entity.Position
+	GetPlayerPosition() *entity.Position // nil si position indéterminée (joueur sur le tapis sans tuile retournée)
+	HasPlayerPosition() bool
 	IsPlayerOnBoard() bool
 	GetNearbyCreatures(pos entity.Position, radius int) []*Creature
 	GetResources(pos entity.Position, radius int) []string
@@ -192,6 +193,9 @@ func (ai *SimpleAI) Decide(c *Creature, world WorldState) Action {
 		if !world.IsPlayerOnBoard() {
 			return Action{Type: "idle"}
 		}
+		if !world.HasPlayerPosition() {
+			return randomMove(world, c.GetPosition())
+		}
 		playerPos := world.GetPlayerPosition()
 		creaturePos := c.GetPosition()
 
@@ -214,6 +218,9 @@ func (ai *SimpleAI) Decide(c *Creature, world WorldState) Action {
 	case "hunting":
 		if !world.IsPlayerOnBoard() {
 			return Action{Type: "idle"}
+		}
+		if !world.HasPlayerPosition() {
+			return randomMove(world, c.GetPosition())
 		}
 		playerPos := world.GetPlayerPosition()
 		creaturePos := c.GetPosition()
