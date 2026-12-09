@@ -361,6 +361,26 @@ func (w *World) GenerateLayout(id string) {
 	w.CurrentGridID = w.DreamPlane.StartZoneID
 	w.UpdateDiscovery()
 
+	// Zone de départ ouverte par défaut : les plateaux de navigation sont
+	// accessibles immédiatement sans étape d'ouverture préalable.
+	startGrid, ok := w.Grids[w.CurrentGridID]
+	if ok {
+		startGrid.NavigationForcedOpen = true
+		// Les sorties de la zone de départ sont révélées et appairées d'emblée
+		// pour que le joueur puisse changer de tapis en un seul clic.
+		for d := entity.DirNorth; d <= entity.DirWest; d++ {
+			startGrid.ExitsState[d] = [2]entity.TileState{
+				entity.Revealed | entity.Matched,
+				entity.Revealed | entity.Matched,
+			}
+		}
+		fmt.Printf("[NAVIGATION] Zone de départ %s ouverte par défaut\n", w.CurrentGridID)
+
+		// Publie l'événement d'ouverture pour déclencher l'animation de déscellage
+		// des plateaux de navigation sur la zone de départ.
+		w.EventBus.PublishImmediate(event.NewNavigationOpenedEvent(w.CurrentGridID))
+	}
+
 	// Place le joueur au centre de la zone de départ
 	if grid, ok := w.Grids[w.CurrentGridID]; ok {
 		w.SetPlayerPosition(entity.Position{X: grid.Width / 2, Y: grid.Height / 2})
@@ -413,6 +433,15 @@ func (w *World) GeneratePlaytestLayout(id string) {
 	w.GridOrder = append(w.GridOrder, grid.ID)
 	w.CurrentGridID = grid.ID
 	w.UpdateDiscovery()
+
+	// Zone de départ ouverte par défaut (même en playtest)
+	grid.NavigationForcedOpen = true
+	for d := entity.DirNorth; d <= entity.DirWest; d++ {
+		grid.ExitsState[d] = [2]entity.TileState{
+			entity.Revealed | entity.Matched,
+			entity.Revealed | entity.Matched,
+		}
+	}
 
 	w.SpawnPairs(grid.ID, 1)
 
