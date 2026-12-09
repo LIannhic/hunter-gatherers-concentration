@@ -139,6 +139,11 @@ func (m *Manager) generateAllAssets() {
 
 		// Tuile de sortie (navigation)
 		m.images["tile_exit_"+themeName] = generateTileExit(size, theme)
+
+		// Variantes de couleur pour l'animation de pulsation des demi-flèches
+		m.images["tile_exit_green_"+themeName] = generateTileExitColor(size, theme, color.RGBA{100, 220, 120, 255})   // Vert vif
+		m.images["tile_exit_blue_"+themeName] = generateTileExitColor(size, theme, color.RGBA{100, 180, 240, 255})    // Bleu lumineux
+		m.images["tile_exit_amber_"+themeName] = generateTileExitColor(size, theme, color.RGBA{240, 180, 80, 255})    // Ambre/jaune
 	}
 
 	// Tuiles par défaut (sans suffixe de thème)
