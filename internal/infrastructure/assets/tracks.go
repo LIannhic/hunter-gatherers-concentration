@@ -391,6 +391,10 @@ func GenerateTrackAsset(kind string, size int) *ebiten.Image {
 		return generateBrokenGrassTrack(size, BrokenGrassPalette)
 	case "footprints":
 		return generateFootprintTrack(size, FootprintsPalette)
+	case "nav_footprints":
+		// Empreinte de navigation : réutilise le sprite d'empreinte de pas,
+		// l'orientation et le placement sont gérés côté renderer.
+		return generateFootprintTrack(size, FootprintsPalette)
 	case "intent_beam":
 		return generateIntentBeam(size, IntentBeamPalette)
 	case "intent_beam_white":

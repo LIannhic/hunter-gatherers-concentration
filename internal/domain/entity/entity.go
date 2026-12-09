@@ -847,13 +847,14 @@ func (t Transformation) String() string {
 
 type Track struct {
 	BaseEntity
-	Kind     string   // "mud", "claws", "broken_grass", etc.
-	Duration int      // Nombre de tours restants avant disparition
-	FromPos  Position // Case de départ (équivaut à e.Pos)
-	ToPos    Position // Case d'arrivée du monstre
-	OffsetX  float64  // Décalage X depuis le centre de la tuile (pour positionnement sur le bord)
-	OffsetY  float64  // Décalage Y depuis le centre de la tuile
-	Angle    float64  // Angle de rotation en radians (pour orienter vers le centre)
+	Kind        string   // "mud", "claws", "broken_grass", "footprints", "nav_footprints", etc.
+	Duration    int      // Nombre de tours restants avant disparition
+	FromPos     Position // Case de départ (équivaut à e.Pos)
+	ToPos       Position // Case d'arrivée du monstre
+	OffsetX     float64  // Décalage X depuis le centre de la tuile (pour positionnement sur le bord)
+	OffsetY     float64  // Décalage Y depuis le centre de la tuile
+	Angle       float64  // Angle de rotation en radians (0 = orteils vers la droite, sens horaire, Y vers le bas)
+	CreatedTurn int      // Tour de création du track (pour distinguer frais / tour précédent au rendu)
 }
 
 func NewTrack(kind string, duration int, from, to Position) *Track {

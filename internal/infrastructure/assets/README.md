@@ -116,11 +116,12 @@ Les silhouettes sont des versions simplifiées des icônes, utilisées pour les 
 
 ### 4. Traces et Indices (`tracks.go`)
 
-Les créatures marquent le terrain via des entités de traces :
+Les créatures et le joueur marquent le terrain via des entités de traces :
 - `mud` : Boue (Calque Under)
 - `claws` : Griffures (Calque Over)
 - `broken_grass` : Herbe brisée (Calque Under)
-- `footprints` : Empreintes (Calque Normal)
+- `footprints` : Empreintes du joueur (Calque Normal)
+- `nav_footprints` : Empreintes de navigation (Calque Over) — réutilise le sprite `footprints`, placement et orientation gérés côté renderer
 - `intent_beam` : Rayon d'intention d'attaque (Calque Over)
 
 ### 5. Structures (`structures.go`)
