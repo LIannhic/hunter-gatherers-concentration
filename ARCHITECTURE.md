@@ -457,6 +457,61 @@ La position du joueur sur le plateau de jeu est désormais **optionnelle** (`*en
 - **Nettoyage tour** : `ClearFootsteps()` appelé dans `OnTurnEnd` callback.
 - **Indicateur de position** : `DrawPlayerPosition()` — dessine l'empreinte de position du joueur UNIQUEMENT si `HasPlayerPosition()` est vrai (position déterminée sur le plateau).
 
+### Navigation entre les zones (plateaux de navigation)
+
+Le jeu supporte la navigation entre plusieurs tapis de jeu (zones) via des **plateaux de navigation** composés chacun de 2 tuiles (domino), disposés sur les 4 bords du playmat (Nord, Sud, Est, Ouest).
+
+#### Flux de navigation (2 clics depuis une voie fermée)
+
+| Clic | État | Action |
+|------|------|--------|
+| 1 | Voie fermée (tuiles cachées) | Retour simultané des 2 tuiles du plateau + match immédiat → voie ouverte |
+| 2 | Voie ouverte (tuiles appairées) | Changement de tapis de jeu |
+
+#### Zone de départ ouverte par défaut
+
+Sur le tapis de jeu de commencement (`StartZoneID`), les plateaux de navigation sont ouverts par défaut (`NavigationForcedOpen = true` + `ExitsState[dir] = Revealed|Matched` pour les 4 directions). Le joueur peut quitter cette zone immédiatement en un seul clic, sans étape d'ouverture préalable.
+
+#### Signaux visuels (sans texte)
+
+Pour aider le joueur à identifier les plateaux de navigation navigables :
+
+| Signal | Quand | Description |
+|--------|-------|-------------|
+| **Inclinaison au survol (tilt)** | Curseur sur une tuile de sortie | La tuile s'incline légèrement en 3D (levier), activé dès que `IsNavigationOpen()` est vrai |
+| **Bordure englobante** | Curseur sur l'une des 2 tuiles | Cadre coloré autour des 2 tuiles réunies (domino), pas seulement une tuile isolée |
+| **Halo pulsant** | Voie ouverte | Cercle doux qui pulsation autour du centre du plateau de navigation |
+| **Variation de couleur des flèches** | Voie ouverte | La demi-flèche change de couleur (vert → bleu → ambre) en cycle via `navPulseTime` |
+| **Assombrissement de la zone** | Zone de départ + voie ouverte | Overlay sombre sur le reste du tapis pour mettre en retrait le non-essentiel |
+
+#### États des tuiles de sortie
+
+Chaque sortie a 2 tuiles avec des états `TileState` (`Hidden`, `Revealed`, `Matched`, `Blocked`). Les états possibles :
+- `Hidden\|Blocked` : Scellée, non accessible
+- `Revealed` : Révélée, en attente de sa paire
+- `Revealed\|Matched` : Appairée, voie ouverte, navigable
+
+#### Animations d'ouverture
+
+Lorsqu'une voie est ouverte (sur la zone de départ ou après match), l'événement `NavigationOpened` est publié et déclenche `triggerSealingAnimation(gridID, dir, false)` dans le handler, qui anime le basculement des 2 tuiles de la sortie vers l'état ouvert avec un effet de flip 3D.
+
+#### Orientation des demi-flèches
+
+L'asset de base (`generateTileExit`) est une demi-flèche "haut-droit" (flèche pointant vers le haut, moitié droite). Chaque case du domino affiche la bonne moitié orientée vers l'extérieur, via des transformations D4 appliquées aux UV :
+
+| Direction | Index | Transformation D4 | Rendu visuel |
+|-----------|-------|-------------------|--------------|
+| North | 0 | `TransMirrorH` | Flèche haut, côté gauche |
+| North | 1 | `TransIdentity` | Flèche haut, côté droit **(référence validée)** |
+| South | 0 | `Compose(TransRot180, TransMirrorH)` | Flèche bas, côté droit |
+| South | 1 | `TransRot180` | Flèche bas, côté gauche |
+| East | 0 | `Compose(TransRot90, TransMirrorH)` | Flèche droite, côté haut |
+| East | 1 | `TransRot90` | Flèche droite, côté bas |
+| West | 0 | `Compose(TransRot270, TransMirrorH)` | Flèche gauche, côté bas |
+| West | 1 | `TransRot270` | Flèche gauche, côté haut |
+
+Variantes de couleur générées pour l'animation : `tile_exit_green_*`, `tile_exit_blue_*`, `tile_exit_amber_*`.
+
 ### 4. UI
 
 Le jeu utilise une résolution logique fixe de **1280x720**. L'interface est divisée en plusieurs zones gérées par le `HUD` :
