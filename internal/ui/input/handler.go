@@ -37,6 +37,7 @@ type Renderer interface {
 	RenderSelectionHighlight(screen *ebiten.Image, pos board.Position, gridID string, color color.Color, world *domain.World)
 	RenderTileActionFrame(screen *ebiten.Image, pos board.Position, gridID string, state TileActionState, world *domain.World)
 	RenderExitTileActionFrame(screen *ebiten.Image, dir entity.Direction, index int, state TileActionState, world *domain.World)
+	RenderExitTileActionFrameGroup(screen *ebiten.Image, dir entity.Direction, state TileActionState, world *domain.World)
 	RenderPortalPlacementPreview(screen *ebiten.Image, center board.Position, gridID string, world *domain.World)
 	NotifyHover(entityID string, dir entity.FlipDirection)
 	DecayHoverStates(activeThisFrame map[string]bool)
@@ -351,7 +352,18 @@ func (h *Handler) updateHover() {
 
 	if ok {
 		hoverable := h.world.GetHoverableAt(gridID, pos)
-		if hoverable != nil && hoverable.IsHoverAllowed() {
+		hoverAllowed := false
+		if hoverable != nil {
+			hoverAllowed = hoverable.IsHoverAllowed()
+		}
+		// Option B : pour les sorties (navigation), autoriser le survol dès que la navigation
+		// est ouverte, même si l'état stocké de la tuile garde encore le flag Blocked.
+		if !hoverAllowed && strings.HasPrefix(gridID, "exit_") {
+			if h.world.IsNavigationOpen(h.world.CurrentGridID) {
+				hoverAllowed = true
+			}
+		}
+		if hoverAllowed {
 			id := hoverable.GetHoverID()
 			activeThisFrame[id] = true
 
@@ -619,33 +631,22 @@ func (h *Handler) executePrimaryActionAt(x, y int) error {
 		if currentState&entity.Hidden != 0 {
 			px := float64(x) - ui.PlaymatX
 			py := float64(y) - ui.PlaymatY
-			flipDir := h.calculateExitFlipDirection(px, py, dir)
 
-			// Révélation de la première moitié
-			states[index] = (currentState & ^entity.Hidden) | entity.Revealed
-			fmt.Printf("[NAVIGATION] Tuile de sortie %v #%d révélée\n", dir, index)
-			grid.ExitsState[dir] = states
-
-			// Empreinte de navigation départ : orteils vers l'extérieur (sortie),
-			// visible pendant que le joueur manipule les tuiles de navigation.
-			h.spawnNavFootprint(h.world.CurrentGridID, dir, true)
-
-			// Publie l'événement pour l'animation
-			h.world.EventBus.Publish(event.Event{
-				Type:     event.TileRevealed,
-				SourceID: "player",
-				Payload: map[string]interface{}{
-					"position":       entity.Position{}, // Position virtuelle
-					"entity_id":      fmt.Sprintf("exit_%s_%d", board.DirectionToName(dir), index),
-					"grid_id":        h.world.CurrentGridID,
-					"flip_direction": flipDir,
-					"reason":         "player_action",
-				},
-			})
-
-			// 3. Vérification de l'association via le DOMAINE
+			// Détermine si c'est le premier clic sur cette paire (les 2 tuiles cachées)
 			otherIndex := 1 - index
-			if states[otherIndex]&entity.Revealed != 0 {
+			otherState := states[otherIndex]
+			bothHidden := currentState&entity.Hidden != 0 && otherState&entity.Hidden != 0
+
+			if bothHidden {
+				// --- RETOUR SIMULTANÉ : les 2 tuiles de la paire se retournent ensemble ---
+
+				// Révèle les 2 moitiés en même temps
+				states[0] = (states[0] & ^entity.Hidden) | entity.Revealed
+				states[1] = (states[1] & ^entity.Hidden) | entity.Revealed
+				grid.ExitsState[dir] = states
+
+				// Publie 2 événements TileRevealed (un par tuile) pour déclencher
+				// 2 animations de flip simultanées côté renderer
 				dirName := "north"
 				switch dir {
 				case board.South:
@@ -656,17 +657,100 @@ func (h *Handler) executePrimaryActionAt(x, y int) error {
 					dirName = "west"
 				}
 
-				// On crée des wrappers Matchable pour le moteur d'association
-				m1 := &exitMatchable{id: fmt.Sprintf("exit_%s_%d", dirName, index)}
-				m2 := &exitMatchable{id: fmt.Sprintf("exit_%s_%d", dirName, otherIndex)}
+				for i := 0; i < 2; i++ {
+					tx := float64(x) - ui.PlaymatX
+					ty := float64(y) - ui.PlaymatY
+					if dir == entity.DirNorth || dir == entity.DirSouth {
+						tx += float64(i) * ui.TileSize
+					} else {
+						ty += float64(i) * ui.TileSize
+					}
+					flipDirI := h.calculateExitFlipDirection(tx, ty, dir)
+					h.world.EventBus.Publish(event.Event{
+						Type:     event.TileRevealed,
+						SourceID: "player",
+						Payload: map[string]interface{}{
+							"position":       entity.Position{},
+							"entity_id":      fmt.Sprintf("exit_%s_%d", dirName, i),
+							"grid_id":        h.world.CurrentGridID,
+							"flip_direction": flipDirI,
+							"reason":         "player_action",
+						},
+					})
+				}
+
+				fmt.Printf("[NAVIGATION] Paire de sortie %v révélée en retour simultané\n", dir)
+
+				// Empreinte de navigation départ (orteils vers l'extérieur)
+				h.spawnNavFootprint(h.world.CurrentGridID, dir, true)
+
+				// Vérification immédiate de l'association (la paire est toujours valide)
+				m1 := &exitMatchable{id: fmt.Sprintf("exit_%s_0", dirName)}
+				m2 := &exitMatchable{id: fmt.Sprintf("exit_%s_1", dirName)}
 
 				result, err := h.assocEngine.TryAssociate(m1, m2)
 				if err == nil && result.Success {
 					states[0] |= entity.Matched
 					states[1] |= entity.Matched
 					grid.ExitsState[dir] = states
-					fmt.Printf("[NAVIGATION] %s (Moteur Domaine)\n", result.Message)
+					fmt.Printf("[NAVIGATION] %s (Moteur Domaine - retour simultané)\n", result.Message)
 				}
+
+				// Bloque les clics pendant les animations de flip
+				h.isProcessing = true
+			} else {
+				// --- Un seul côté est déjà révélé, on révèle l'autre ---
+				flipDir := h.calculateExitFlipDirection(px, py, dir)
+
+				// Révèle la tuile cliquée
+				states[index] = (currentState & ^entity.Hidden) | entity.Revealed
+				fmt.Printf("[NAVIGATION] Tuile de sortie %v #%d révélée\n", dir, index)
+				grid.ExitsState[dir] = states
+
+				// Publie l'événement pour l'animation
+				h.world.EventBus.Publish(event.Event{
+					Type:     event.TileRevealed,
+					SourceID: "player",
+					Payload: map[string]interface{}{
+						"position":       entity.Position{},
+						"entity_id":      fmt.Sprintf("exit_%s_%d", board.DirectionToName(dir), index),
+						"grid_id":        h.world.CurrentGridID,
+						"flip_direction": flipDir,
+						"reason":         "player_action",
+					},
+				})
+
+				// Empreinte de navigation départ : orteils vers l'extérieur (sortie),
+				// visible pendant que le joueur manipule les tuiles de navigation.
+				h.spawnNavFootprint(h.world.CurrentGridID, dir, true)
+
+				// 3. Vérification de l'association via le DOMAINE
+				if otherState&entity.Revealed != 0 {
+					dirName := "north"
+					switch dir {
+					case board.South:
+						dirName = "south"
+					case board.East:
+						dirName = "east"
+					case board.West:
+						dirName = "west"
+					}
+
+					// On crée des wrappers Matchable pour le moteur d'association
+					m1 := &exitMatchable{id: fmt.Sprintf("exit_%s_%d", dirName, index)}
+					m2 := &exitMatchable{id: fmt.Sprintf("exit_%s_%d", dirName, otherIndex)}
+
+					result, err := h.assocEngine.TryAssociate(m1, m2)
+					if err == nil && result.Success {
+						states[0] |= entity.Matched
+						states[1] |= entity.Matched
+						grid.ExitsState[dir] = states
+						fmt.Printf("[NAVIGATION] %s (Moteur Domaine)\n", result.Message)
+					}
+				}
+
+				// Bloque les clics pendant l'animation de flip
+				h.isProcessing = true
 			}
 		}
 		return nil
@@ -1734,7 +1818,8 @@ func (h *Handler) renderHighlights(screen *ebiten.Image) {
 			}
 			actionState := h.computeExitTileActionState(dir, hovered.X)
 			if actionState != TileActionNone {
-				h.renderer.RenderExitTileActionFrame(screen, dir, hovered.X, actionState, h.world)
+				// Bordure englobante sur les 2 tuiles du plateau de navigation
+				h.renderer.RenderExitTileActionFrameGroup(screen, dir, actionState, h.world)
 			}
 		} else {
 			actionState := h.computeTileActionState(hovered, gridID)
