@@ -299,7 +299,7 @@ func (app *Application) setupCallbacks() {
 	// Fin de tour normale
 	app.Input.OnTurnEnd = func() {
 		fmt.Println("[ACTION] Turn ended")
-		app.Input.ClearFootsteps()
+		// ClearFootsteps est déjà appelé par Handler.endTurn() (remplacement progressif des empreintes).
 		app.debug.Action()
 		app.Engine.Update()
 	}

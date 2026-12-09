@@ -635,11 +635,6 @@ func (r *BoardRenderer) Render(screen *ebiten.Image, world *domain.World) {
 		r.renderTracksOver(screen, world, getCenter)
 		r.renderMovementsOver(screen, world)
 
-		// Empreinte de pas sur la position actuelle du joueur
-		if world.Player != nil && world.Player.IsAlive() {
-			r.trackRenderer.DrawPlayerPosition(screen, world, getCenter)
-		}
-
 		// Le scanner glisse au-dessus de tout le monde sur le plateau
 		r.renderEffectsOver(screen, world)
 	}

@@ -97,6 +97,7 @@ type Handler struct {
 	revealedGridIDs  []string         // GridID associé à chaque tuile révélée (pour cross-zone)
 	isProcessing     bool             // Évite les clics pendant l'animation / verrouille la grille quand 2 tuiles sont retournées
 	footstepTrackIDs []string         // FIFO des empreintes de pas (max 2 visibles)
+	navFootprintTrackIDs []string   // IDs des empreintes de navigation (arrivée/départ)
 	isMovedThisTurn  bool             // true si le joueur a cliqué sur une tuile ce tour
 
 	isTransitioning bool // Bloque les entrées pendant le changement de zone
@@ -171,6 +172,9 @@ func NewHandler(world *domain.World, assocEng *domain.AssocEngine) *Handler {
 
 			// L'entrée est la direction OPPOSÉE
 			h.entranceDir = world.DreamPlane.OppositeDirection(arrivalDir)
+
+			// Empreinte de navigation arrivée : orteils vers le plateau de jeu (côté intérieur)
+			h.spawnNavFootprint(gridID, h.entranceDir, false)
 
 			// Si la zone n'est pas "ouverte", on lance l'animation de scellage (Révélé -> Caché)
 			if !world.IsNavigationOpen(gridID) {
@@ -598,6 +602,9 @@ func (h *Handler) executePrimaryActionAt(x, y int) error {
 
 		// 1. Si la sortie est déjà appairée, on change de zone
 		if currentState&entity.Matched != 0 {
+			// Empreinte de navigation départ : orteils vers l'extérieur (sortie)
+			h.spawnNavFootprint(h.world.CurrentGridID, dir, true)
+
 			cmd := &usecase.SwitchZoneCommand{World: h.world, Direction: dir}
 			if err := cmd.Execute(); err == nil {
 				fmt.Printf("[NAVIGATION] Passage vers le %v -> %s\n", dir, h.world.CurrentGridID)
@@ -618,6 +625,10 @@ func (h *Handler) executePrimaryActionAt(x, y int) error {
 			states[index] = (currentState & ^entity.Hidden) | entity.Revealed
 			fmt.Printf("[NAVIGATION] Tuile de sortie %v #%d révélée\n", dir, index)
 			grid.ExitsState[dir] = states
+
+			// Empreinte de navigation départ : orteils vers l'extérieur (sortie),
+			// visible pendant que le joueur manipule les tuiles de navigation.
+			h.spawnNavFootprint(h.world.CurrentGridID, dir, true)
 
 			// Publie l'événement pour l'animation
 			h.world.EventBus.Publish(event.Event{
@@ -900,9 +911,16 @@ func (h *Handler) handleActionButtonClick(btnID actionbuttons.ButtonID) {
 }
 
 // endTurn synchronise l'état du joueur sur le plateau puis termine le tour.
+// Si le joueur n'a retourné aucune tuile ce tour, sa position sur le plateau de jeu
+// redevient indéterminée (nil) : il est présent sur le tapis mais sans position de jeu forcée.
 func (h *Handler) endTurn() {
 	h.hideAllTilesInGrid()
 	h.world.SetPlayerOnBoard(h.isMovedThisTurn)
+	if !h.isMovedThisTurn {
+		h.world.ClearPlayerPosition()
+	}
+	// Nettoie les empreintes du tour précédent non remplacées ; garde les fraîches de ce tour.
+	h.ClearFootsteps()
 	if h.OnTurnEnd != nil {
 		h.OnTurnEnd()
 	}
@@ -1991,30 +2009,80 @@ func (h *Handler) ResetGameState() {
 	h.entranceDir = -1
 	h.portablePortalMode = false
 	h.isMovedThisTurn = false
-	h.ClearFootsteps()
+	h.ClearAllFootsteps()
 	if h.world != nil {
 		h.world.SetPlayerOnBoard(false)
 		h.world.ActiveAnimationCount = 0
 	}
 }
 
-// ClearFootsteps supprime les empreintes de pas actives du monde.
-// Si le joueur s'est déplacé ce tour, garde la dernière trace.
+// ClearFootsteps nettoie les empreintes de pas en fin de tour.
+// Les empreintes du tour précédent qui n'ont pas été remplacées par une nouvelle
+// empreinte ce tour sont supprimées. Les empreintes fraîches (créées ce tour) sont conservées.
+// Les empreintes de navigation du tour précédent (départ) sont également supprimées :
+// elles ne doivent apparaître que pendant le tour de départ, pas dans la nouvelle zone.
 func (h *Handler) ClearFootsteps() {
-	if h.isMovedThisTurn && len(h.footstepTrackIDs) > 1 {
-		// Garde seulement la dernière trace
-		toRemove := h.footstepTrackIDs[:len(h.footstepTrackIDs)-1]
-		for _, id := range toRemove {
-			h.world.RemoveEntity(entity.ID(id))
+	for i, id := range h.footstepTrackIDs {
+		if id == "" {
+			continue
 		}
-		h.footstepTrackIDs = h.footstepTrackIDs[len(h.footstepTrackIDs)-1:]
-	} else {
-		// Pas déplacé : tout supprimer
-		for _, id := range h.footstepTrackIDs {
-			h.world.RemoveEntity(entity.ID(id))
+		ent, ok := h.world.Entities.Get(entity.ID(id))
+		if !ok {
+			h.footstepTrackIDs[i] = ""
+			continue
 		}
-		h.footstepTrackIDs = h.footstepTrackIDs[:0]
+		t, ok := ent.(*entity.Track)
+		if !ok {
+			h.footstepTrackIDs[i] = ""
+			continue
+		}
+		// Si le track a été créé avant le tour courant, c'est une empreinte du tour précédent
+		// qui n'a pas été remplacée : on la supprime.
+		if t.CreatedTurn < h.world.Turn {
+			h.world.RemoveEntity(entity.ID(id))
+			h.footstepTrackIDs[i] = ""
+		}
 	}
+	// Nettoie les empreintes de navigation du tour précédent (départ) : elles ne doivent
+	// apparaître que pendant le tour de départ, pas dans la nouvelle zone.
+	for i := len(h.navFootprintTrackIDs) - 1; i >= 0; i-- {
+		id := h.navFootprintTrackIDs[i]
+		if id == "" {
+			continue
+		}
+		ent, ok := h.world.Entities.Get(entity.ID(id))
+		if !ok {
+			h.navFootprintTrackIDs = append(h.navFootprintTrackIDs[:i], h.navFootprintTrackIDs[i+1:]...)
+			continue
+		}
+		t, ok := ent.(*entity.Track)
+		if !ok {
+			h.navFootprintTrackIDs = append(h.navFootprintTrackIDs[:i], h.navFootprintTrackIDs[i+1:]...)
+			continue
+		}
+		if t.CreatedTurn < h.world.Turn {
+			h.world.RemoveEntity(entity.ID(id))
+			h.navFootprintTrackIDs = append(h.navFootprintTrackIDs[:i], h.navFootprintTrackIDs[i+1:]...)
+		}
+	}
+}
+
+// ClearAllFootsteps supprime toutes les empreintes de pas (utilisé lors d'une réinitialisation complète).
+func (h *Handler) ClearAllFootsteps() {
+	for _, id := range h.footstepTrackIDs {
+		if id == "" {
+			continue
+		}
+		h.world.RemoveEntity(entity.ID(id))
+	}
+	h.footstepTrackIDs = h.footstepTrackIDs[:0]
+	for _, id := range h.navFootprintTrackIDs {
+		if id == "" {
+			continue
+		}
+		h.world.RemoveEntity(entity.ID(id))
+	}
+	h.navFootprintTrackIDs = h.navFootprintTrackIDs[:0]
 }
 
 // triggerSealingAnimation gère l'animation de bascule des tuiles d'entrée
@@ -2121,21 +2189,123 @@ func (h *Handler) spawnFootstepTrack(clickX, clickY int, tilePos board.Position,
 	// Angle de rotation : orienté vers le centre de la tuile (opposé à la direction du bord)
 	angle := math.Atan2(-dirY, -dirX)
 
+	// Détermine l'index de l'empreinte ce tour (0 = 1re tuile, 1 = 2e tuile)
+	// revealedEntities ne contient pas encore cette tuile (ajout après dans le caller)
+	index := len(h.revealedEntities)
+
 	// Crée le track d'empreinte de pas
 	track := entity.NewTrack("footprints", 3, tilePos, tilePos)
 	track.SetGridID(gridID)
 	track.OffsetX = offsetX
 	track.OffsetY = offsetY
 	track.Angle = angle
-	h.world.Entities.Register(track)
+	track.CreatedTurn = h.world.Turn // Marque le tour de création pour la fraîcheur au rendu
 
-	// FIFO : max 2 empreintes visibles
-	h.footstepTrackIDs = append(h.footstepTrackIDs, string(track.GetID()))
-	for len(h.footstepTrackIDs) > 2 {
-		oldID := entity.ID(h.footstepTrackIDs[0])
-		h.footstepTrackIDs = h.footstepTrackIDs[1:]
-		h.world.RemoveEntity(oldID)
+	// Remplacement progressif : supprime l'ancienne empreinte à cet index si elle existe
+	if index < len(h.footstepTrackIDs) && h.footstepTrackIDs[index] != "" {
+		h.world.RemoveEntity(entity.ID(h.footstepTrackIDs[index]))
 	}
+
+	// S'assure que le slice a la bonne taille et stocke à l'index
+	for len(h.footstepTrackIDs) <= index {
+		h.footstepTrackIDs = append(h.footstepTrackIDs, "")
+	}
+	h.footstepTrackIDs[index] = string(track.GetID())
+
+	h.world.Entities.Register(track)
+}
+
+// navFootprintAngle retourne l'angle (en radians, 0 = orteils vers la droite) pour que
+// les orteils de l'empreinte pointent vers la direction donnée.
+func navFootprintAngle(dir entity.Direction) float64 {
+	var dx, dy float64
+	switch dir {
+	case entity.DirNorth:
+		dx, dy = 0, -1
+	case entity.DirSouth:
+		dx, dy = 0, 1
+	case entity.DirEast:
+		dx, dy = 1, 0
+	case entity.DirWest:
+		dx, dy = -1, 0
+	default:
+		dx, dy = 1, 0
+	}
+	return math.Atan2(dy, dx)
+}
+
+// clearNavFootprints supprime toutes les empreintes de navigation (nav_footprints) d'une grille.
+func (h *Handler) clearNavFootprints(gridID string) {
+	tracks := h.world.Entities.GetByType(entity.TypeTrack)
+	for _, e := range tracks {
+		t, ok := e.(*entity.Track)
+		if !ok || t.Kind != "nav_footprints" || t.GetGridID() != gridID {
+			continue
+		}
+		h.world.RemoveEntity(t.GetID())
+	}
+}
+
+// spawnNavFootprint crée une empreinte de navigation centrée sur le bord intérieur
+// du plateau de navigation (entre les 2 tuiles du domino, côté plateau de jeu).
+// - isDeparture == false (arrivée) : orteils orientés vers le plateau de jeu (côté intérieur)
+// - isDeparture == true (départ)   : orteils orientés vers l'extérieur (sortie/navigation)
+func (h *Handler) spawnNavFootprint(gridID string, entranceDir entity.Direction, isDeparture bool) {
+	_, ok := h.world.GetGrid(gridID)
+	if !ok {
+		return
+	}
+
+	tileSize := float64(h.renderer.GetTileSize())
+
+	// Position absolue en pixels : centre du bord intérieur du plateau de navigation
+	// (milieu des 2 tuiles du domino, côté vers le plateau de jeu).
+	var centerX, centerY float64
+	var inwardAngle float64
+
+	switch entranceDir {
+	case entity.DirNorth:
+		// Plateau nord : 2 tuiles horizontalement, bord intérieur vers le bas
+		centerX = ui.PlaymatX + ui.ExitNorthX + tileSize // milieu des 2 tuiles
+		centerY = ui.PlaymatY + ui.ExitNorthY + ui.ExitNorthH // bord intérieur (bas)
+		inwardAngle = math.Pi / 2 // orteils vers le bas
+	case entity.DirSouth:
+		// Plateau sud : bord intérieur vers le haut
+		centerX = ui.PlaymatX + ui.ExitSouthX + tileSize
+		centerY = ui.PlaymatY + ui.ExitSouthY // bord intérieur (haut)
+		inwardAngle = -math.Pi / 2 // orteils vers le haut
+	case entity.DirEast:
+		// Plateau est : 2 tuiles verticalement, bord intérieur vers la gauche
+		centerX = ui.PlaymatX + ui.ExitEastX // bord intérieur (gauche)
+		centerY = ui.PlaymatY + ui.ExitEastY + tileSize // milieu des 2 tuiles
+		inwardAngle = math.Pi // orteils vers la gauche
+	case entity.DirWest:
+		// Plateau ouest : bord intérieur vers la droite
+		centerX = ui.PlaymatX + ui.ExitWestX + ui.ExitWestW // bord intérieur (droite)
+		centerY = ui.PlaymatY + ui.ExitWestY + tileSize // milieu des 2 tuiles
+		inwardAngle = 0 // orteils vers la droite
+	default:
+		return
+	}
+
+	// Angle : orteils vers l'intérieur (arrivée) ou vers l'extérieur (départ)
+	angle := inwardAngle
+	if isDeparture {
+		angle += math.Pi // opposé : orteils vers la sortie
+	}
+
+	// Évite les doublons : supprime les anciennes empreintes de navigation de cette grille
+	h.clearNavFootprints(gridID)
+
+	// FromPos/ToPos à (0,0) : position absolue gérée via OffsetX/OffsetY dans le renderer
+	track := entity.NewTrack("nav_footprints", 3, entity.Position{}, entity.Position{})
+	track.SetGridID(gridID)
+	track.OffsetX = centerX // position absolue X en pixels
+	track.OffsetY = centerY // position absolue Y en pixels
+	track.Angle = angle
+	track.CreatedTurn = h.world.Turn
+	h.world.Entities.Register(track)
+	h.navFootprintTrackIDs = append(h.navFootprintTrackIDs, string(track.GetID()))
 }
 
 // exitMatchable est un wrapper pour soumettre les sorties au moteur d'association
