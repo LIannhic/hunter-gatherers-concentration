@@ -422,25 +422,40 @@ Le jeu supporte maintenant l'appariement de tuiles situées sur **grilles diffé
 
 ### Traces de Pas (Footsteps)
 
-Système de traces visuelles laissées par les créatures lors de leurs déplacements.
+Système de traces visuelles laissées par le joueur et les créatures lors de leurs déplacements.
+
+#### Position du Joueur (Optionnelle)
+
+La position du joueur sur le plateau de jeu est désormais **optionnelle** (`*entity.Position`, `nil` = indéterminée), distincte de `playerOnBoard` (présent sur le tapis).
+
+- Quand le joueur retourne **0 tuile** durant un tour, sa position sur le plateau de jeu est indéterminée (`nil`) : il est bien présent sur le tapis mais sans position de jeu forcée.
+- Aucun emplacement d'empreinte ni position de jeu n'est forcé dans ce cas.
+- Les changements de grille/zone (`SwitchGridCommand`, `SwitchZoneCommand`) placent le joueur sur le tapis (`playerOnBoard = true`) mais ne forcent plus sa position sur le plateau de jeu.
 
 #### Types de Traces
 
-| Type | Calque | Position | Description |
-|------|--------|----------|-------------|
-| **Boue (Mud)** | Under | Interstice entre cases | Orientée selon direction mouvement |
-| **Herbe Brisée** | Under | Case d'origine | Marque le départ |
-| **Griffures** | Over | Case destination | Impact (calque supérieur) |
-| **Empreintes** | Normal | Sous tuiles | Simule passage au sol |
-| **Intent Beam** | Over | Entre créature et cible | Rouge = attaque, Blanc = menace |
+| Type | Calque | Position | Description | Persistence |
+|------|--------|----------|-------------|-------------|
+| **Boue (Mud)** | Under | Interstice entre cases | Orientée selon direction mouvement | 1 tour |
+| **Herbe Brisée** | Under | Case d'origine | Marque le départ | 1 tour |
+| **Griffures** | Over | Case destination | Impact (calque supérieur) | 1 tour |
+| **Empreintes (joueur)** | Normal | Bord extérieur de la tuile cliquée | Simule passage au sol | Remplacé index par index |
+| **Empreintes (nav)** | Over | Bord intérieur du plateau de navigation | Orteils vers le jeu (arrivée) / vers l'extérieur (départ) | 1 tour seulement |
+| **Intent Beam** | Over | Entre créature et cible | Rouge = attaque, Blanc = menace | 1 tour |
 
 #### Gestion
 
-- **Entité `Track`** : Champs `OffsetX`, `OffsetY`, `Angle` pour positionnement précis aux bords des cases.
-- **Trace d'impact d'attaque** : À la fin d'une animation d'attaque réussie (`AnimationEnded` avec `animation_type == "attack"` et `hit_target`), `World.initListeners` enregistre immédiatement une trace persistante `"intent_beam"` (durée 3 tours) vers le bord du joueur.
+- **Entité `Track`** : Champs `OffsetX`, `OffsetY`, `Angle` + `CreatedTurn` (tour de création, 0 = orteils vers la droite par défaut pour l'asset d'empreinte).
+- **Empreintes de navigation (`nav_footprints`)** : Type dédié réutilisant le sprite d'empreinte existant (pas de duplication d'asset). Placement centré côté intérieur entre les 2 tuiles du domino de navigation.
+  - **Arrivée sur le tapis** : orteils orientés vers le plateau de jeu (côté intérieur).
+  - **Départ du tapis** : orteils orientés vers l'extérieur (sortie/navigation).
+  - **Pas de persistence** entre les tours ni entre les zones (`CreatedTurn == world.Turn` et `GridID == CurrentGridID` pour l'affichage).
+- **Empreintes du plateau de jeu** : Remplacement progressif par index pendant le tour en cours (1re tuile retournée = remplace la 1re empreinte du tour précédent ; 2e tuile = remplace la 2e). En fin de tour, seules les anciennes empreintes non remplacées sont supprimées.
+- **Trace d'impact d'attaque** : À la fin d'une animation d'attaque réussie (`AnimationEnded` avec `animation_type == "attack"` et `hit_target` présent), `World.initListeners` enregistre immédiatement une trace persistante `"intent_beam"` (durée 3 tours) vers le bord du joueur. Si `hit_target` absent/nil (attaque qui ne touche pas) ou si le joueur n'a pas de position déterminée (`playerPosition == nil`), aucune trace n'est créée.
+- **Fraîcheur au rendu** : Les empreintes créées le tour précédent (`CreatedTurn < world.Turn`) sont rendues avec `alpha = 0.5` (plus discrètes), les fraîches (`CreatedTurn == world.Turn`) avec `alpha = 1.0`.
 - **FIFO max 2** : `footstepTrackIDs []string` dans Handler — l'ancienne est supprimée quand on dépasse 2.
 - **Nettoyage tour** : `ClearFootsteps()` appelé dans `OnTurnEnd` callback.
-- **Indicateur de position** : `DrawPlayerPosition()` — affiche la position réelle du joueur (grid pos + ancrage) comme indicateur persistant au bord du plateau.
+- **Indicateur de position** : `DrawPlayerPosition()` — dessine l'empreinte de position du joueur UNIQUEMENT si `HasPlayerPosition()` est vrai (position déterminée sur le plateau).
 
 ### 4. UI
 
@@ -707,8 +722,10 @@ type MovementProfile struct {
 | `NavPatrol` | Suit un itinéraire prédéfini |
 | `NavRelative` | Par rapport à son orientation absolue (saute si bloqué) |
 | `NavOrientation` | Selon la direction du regard |
-| `NavAttraction` | Vise une cible spécifique (Ressource par nom, Joueur, etc.). **Fallback** : errance aléatoire si pas de cible. |
-| `NavRepulsion` | S'éloigne de la cible. **Fallback** : errance aléatoire si pas de cible. |
+| `NavAttraction` | Vise une cible spécifique (Ressource par nom, Joueur, etc.). **Fallback** : errance aléatoire si pas de cible **ou si la position du joueur est indéterminée** (`HasPlayerPosition()` == false). |
+| `NavRepulsion` | S'éloigne de la cible. **Fallback** : errance aléatoire si pas de cible **ou si la position du joueur est indéterminée** (`HasPlayerPosition()` == false). |
+
+> **Repli aléatoire des IA de chasse/fuite** : Quand la position du joueur est indéterminée (0 tuile retournée ce tour), les IA `hunting` et `fleeing` des créatures effectuent un déplacement aléatoire (`randomMove`) au lieu d'attirer/répulser vers le joueur. Cela évite tout déplacement factice vers la position (0,0).
 
 #### Ciblage par stade (Lifecycle Filtering)
 
@@ -787,7 +804,7 @@ L'attaque ne se produit **pas** à la révélation, mais à la **fin de l'animat
 1. Vérifie si le joueur est dans la `ThreatZone` (même logique périphérique qu'avant).
 2. Publie `CreatureAttacked` (payload: `hit_target` = position joueur si menacé, nil sinon) → Renderer lance l'animation de lunge.
 3. Si joueur menacé et pas de *Grâce* : `TakeDamage(10, "physical")` + `PlayerDamaged` event + effets visuels (Blur Shadowstalker, Bulle Lumifly, Vertige Fleeing Sprite).
-4. À la fin du lunge (`AnimationEnded`, type=`"attack"`, `hit_target` présent), `World.initListeners` crée la trace persistante `"intent_beam"` (3 tours) pour prolonger le retour visuel au sol.
+4. À la fin du lunge (`AnimationEnded`, type=`"attack"`, `hit_target` présent), `World.initListeners` crée la trace persistante `"intent_beam"` (3 tours) pour prolonger le retour visuel au sol — **uniquement si le joueur a une position déterminée** (`playerPosition != nil`). Si l'attaque ne touche pas le joueur (`hit_target` absent/nil) ou si le joueur est en position indéterminée, aucune trace d'attaque n'est créée.
 
 #### Difficulté
 `MaxSafeReveals` et `AggressionMult` dans `DifficultySettings` contrôlent la tolérance et l'intensité globale.
