@@ -277,7 +277,8 @@ Adapter l'interface `World` pour l'IA des créatures sans exposer tout l'état d
 ```go
 // Interface minimale pour l'IA
 type WorldState interface {
-    GetPlayerPosition() entity.Position
+    GetPlayerPosition() *entity.Position // nil si position indéterminée (joueur sur le tapis sans tuile retournée)
+    HasPlayerPosition() bool
     GetNearbyCreatures(pos entity.Position, radius int) []*Creature
     IsValidMove(pos entity.Position) bool
 }
@@ -287,8 +288,12 @@ type worldAdapter struct {
     world *World
 }
 
-func (wa *worldAdapter) GetPlayerPosition() entity.Position {
+func (wa *worldAdapter) GetPlayerPosition() *entity.Position {
     return wa.world.playerPosition
+}
+
+func (wa *worldAdapter) HasPlayerPosition() bool {
+    return wa.world.HasPlayerPosition()
 }
 // ... implémentations limitées
 ```
@@ -480,11 +485,19 @@ Le système d'appariement supporte maintenant les tuiles sur **grilles différen
 
 ### Traces de Pas (Footsteps)
 
-Système de traces visuelles pour les déplacements de créatures :
-- **Entité `Track`** : Champs `OffsetX`, `OffsetY`, `Angle` (positionnement bord de case, rotation vers centre).
-- **Types** : Boue (Under, interstice), Herbe Brisée (Under, origine), Griffures (Over, destination), Empreintes (Normal, sous tuiles), Intent Beam (Over, créature→cible).
+Système de traces visuelles pour les déplacements du joueur et des créatures :
+
+- **Position du joueur optionnelle** : `playerPosition` est un `*entity.Position` (`nil` = indéterminée quand 0 tuile retournée ce tour), distinct de `playerOnBoard`. `HasPlayerPosition()` permet de vérifier.
+- **Entité `Track`** : Champs `OffsetX`, `OffsetY`, `Angle`, `CreatedTurn` (tour de création pour la fraîcheur au rendu).
+- **Types** : Boue (Under, interstice), Herbe Brisée (Under, origine), Griffures (Over, destination), Empreintes (Normal, sous tuiles), Intent Beam (Over, créature→cible), `nav_footprints` (Over, bord intérieur plateau de navigation).
+- **Empreintes de navigation (`nav_footprints`)** : Type dédié réutilisant le sprite d'empreinte existant.
+  - **Arrivée sur le tapis** : orteils vers le plateau de jeu (côté intérieur).
+  - **Départ du tapis** : orteils vers l'extérieur (sortie/navigation).
+  - **Pas de persistence** entre les tours ni entre les zones (`CreatedTurn == world.Turn` et `GridID == CurrentGridID` pour l'affichage).
+- **Remplacement progressif** : Les empreintes du plateau de jeu sont remplacées index par index pendant le tour en cours (1re tuile = remplace l'empreinte index 0 du tour précédent, etc.). En fin de tour, seules les anciennes non remplacées sont supprimées.
+- **Fraîcheur au rendu** : Les empreintes du tour précédent sont rendues avec `alpha = 0.5`, les fraîches avec `alpha = 1.0`.
 - **FIFO max 2** : `footstepTrackIDs` dans Handler, nettoyage dans `OnTurnEnd` callback.
-- **Indicateur de position** : `DrawPlayerPosition()` — affiche la position réelle du joueur (grid pos + ancrage) comme indicateur persistant au bord du plateau.
+- **Indicateur de position** : `DrawPlayerPosition()` — dessine l'empreinte de position du joueur **uniquement si** `HasPlayerPosition()` est vrai.
 
 ---
 

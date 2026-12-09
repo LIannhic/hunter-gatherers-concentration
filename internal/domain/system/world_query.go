@@ -36,15 +36,27 @@ func (w *World) HasResourceAt(gridID string, pos board.Position) bool {
 	return false
 }
 
-// SetPlayerPosition définit la position logique du joueur sur la grille
+// SetPlayerPosition définit la position logique du joueur sur la grille.
+// Une position non nulle signifie que le joueur a retourné au moins une tuile ce tour.
 func (w *World) SetPlayerPosition(pos entity.Position) {
 	fmt.Printf("[WORLD] Joueur déplacé en %v\n", pos)
-	w.playerPosition = pos
+	w.playerPosition = &pos
 }
 
-// GetPlayerPosition retourne la position logique du joueur
-func (w *World) GetPlayerPosition() entity.Position {
+// ClearPlayerPosition rend la position du joueur indéterminée (nil).
+// Le joueur reste présent sur le tapis (playerOnBoard) mais n'a pas de position sur le plateau de jeu.
+func (w *World) ClearPlayerPosition() {
+	w.playerPosition = nil
+}
+
+// GetPlayerPosition retourne la position logique du joueur, ou nil si indéterminée.
+func (w *World) GetPlayerPosition() *entity.Position {
 	return w.playerPosition
+}
+
+// HasPlayerPosition indique si le joueur a une position déterminée sur le plateau de jeu.
+func (w *World) HasPlayerPosition() bool {
+	return w.playerPosition != nil
 }
 
 // SetPlayerOnBoard définit si le joueur est physiquement présent sur le plateau

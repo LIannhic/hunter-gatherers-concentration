@@ -110,8 +110,8 @@ func (c *RevealTileCommand) Execute() error {
 	c.World.SetPlayerPosition(playerPos)
 
 	// Déplace les shadowstalkers d'une case vers le joueur (comportement pré-révélation)
-	if c.World != nil && c.World.IsPlayerOnBoard() {
-		c.World.MoveSpeciesOneStepTowards("shadowstalker", c.World.GetPlayerPosition())
+	if c.World != nil && c.World.IsPlayerOnBoard() && c.World.HasPlayerPosition() {
+		c.World.MoveSpeciesOneStepTowards("shadowstalker", *c.World.GetPlayerPosition())
 	}
 
 	// Révèle l'entité via le world
@@ -993,10 +993,9 @@ func (c *SwitchGridCommand) Execute() error {
 		return errors.New("grille non trouvée")
 	}
 	c.World.SetCurrentGrid(c.GridID)
-
-	grid, _ := c.World.GetGrid(c.GridID)
-	playerPos := entity.Position{X: grid.Width / 2, Y: grid.Height / 2}
-	c.World.SetPlayerPosition(playerPos)
+	c.World.SetPlayerOnBoard(true)
+	// Le joueur arrive sur le tapis mais sa position sur le plateau de jeu reste indéterminée
+	// jusqu'à ce qu'il retourne une tuile (pas de SetPlayerPosition forcé ici).
 
 	return nil
 }
@@ -1055,50 +1054,11 @@ func (c *SwitchZoneCommand) Execute() error {
 	}
 
 	c.World.SetCurrentGridFrom(targetID, c.Direction)
+	c.World.SetPlayerOnBoard(true)
+	// Le joueur arrive sur le nouveau tapis mais sa position sur le plateau de jeu reste indéterminée
+	// jusqu'à ce qu'il retourne une tuile (pas de SetPlayerPosition forcé ici).
+	// L'empreinte de départ est gérée côté handler d'entrée (GridEntered) pour éviter les doublons.
 
-	grid, _ := c.World.GetGrid(targetID)
-	newPos := entity.Position{X: grid.Width / 2, Y: grid.Height / 2}
-
-	// --- NOUVEAU : Calcul de la position d'arrivée intelligente ---
-	// On cherche quelle sortie de la grille CIBLE mène à la grille SOURCE.
-	arrivalDir := entity.DirNorth
-	found := false
-	if conns, ok := c.World.DreamPlane.Connections[targetID]; ok {
-		for dir, backToSourceID := range conns {
-			if backToSourceID == sourceID {
-				arrivalDir = dir
-				found = true
-				break
-			}
-		}
-	}
-
-	if found {
-		switch arrivalDir {
-		case entity.DirNorth:
-			newPos = entity.Position{X: grid.Width / 2, Y: 0}
-		case entity.DirSouth:
-			newPos = entity.Position{X: grid.Width / 2, Y: grid.Height - 1}
-		case entity.DirEast:
-			newPos = entity.Position{X: grid.Width - 1, Y: grid.Height / 2}
-		case entity.DirWest:
-			newPos = entity.Position{X: 0, Y: grid.Height / 2}
-		}
-	} else {
-		// Fallback sur l'ancienne logique si non trouvé (ne devrait pas arriver)
-		switch c.Direction {
-		case entity.DirNorth:
-			newPos = entity.Position{X: grid.Width / 2, Y: grid.Height - 1}
-		case entity.DirSouth:
-			newPos = entity.Position{X: grid.Width / 2, Y: 0}
-		case entity.DirEast:
-			newPos = entity.Position{X: 0, Y: grid.Height / 2}
-		case entity.DirWest:
-			newPos = entity.Position{X: grid.Width - 1, Y: grid.Height / 2}
-		}
-	}
-
-	c.World.SetPlayerPosition(newPos)
 	return nil
 }
 

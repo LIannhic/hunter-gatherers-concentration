@@ -1151,12 +1151,16 @@ func (wa *worldAdapter) setGrid(g *board.Grid) {
 	wa.grid = g
 }
 
-func (wa *worldAdapter) GetPlayerPosition() entity.Position {
+func (wa *worldAdapter) GetPlayerPosition() *entity.Position {
 	return wa.world.playerPosition
 }
 
 func (wa *worldAdapter) IsPlayerOnBoard() bool {
 	return wa.world.IsPlayerOnBoard()
+}
+
+func (wa *worldAdapter) HasPlayerPosition() bool {
+	return wa.world.HasPlayerPosition()
 }
 
 func (wa *worldAdapter) GetNearbyCreatures(pos entity.Position, radius int) []*creature.Creature {
@@ -1262,10 +1266,10 @@ func (wa *worldAdapter) FindNearestTarget(from entity.Position, targetType creat
 		if wa.world.CurrentGridID != wa.grid.ID {
 			return nil
 		}
-		if !wa.world.IsPlayerOnBoard() {
+		if !wa.world.IsPlayerOnBoard() || wa.world.playerPosition == nil {
 			return nil
 		}
-		pos := wa.world.playerPosition
+		pos := *wa.world.playerPosition
 		nearest = &pos
 	case creature.TargetResource:
 		resources := wa.world.Entities.GetByType(entity.TypeResource)
@@ -1496,6 +1500,11 @@ func (s *ToxicitySystem) Update(world *World) {
 	}
 
 	if !world.IsPlayerOnBoard() {
+		return
+	}
+	if !world.HasPlayerPosition() {
+		// Joueur présent sur le tapis mais sans position déterminée sur le plateau :
+		// aucun calcul de proximité toxique possible.
 		return
 	}
 

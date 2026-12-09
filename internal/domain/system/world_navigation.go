@@ -458,10 +458,10 @@ func (w *World) RotateGrid(gridID string) error {
 		}
 	}
 
-	// 4. Mettre à jour la position du joueur si il est sur cette grille
-	if w.CurrentGridID == gridID && w.playerOnBoard {
-		oldPlayerPos := w.playerPosition
-		w.playerPosition = board.Position{
+	// 4. Mettre à jour la position du joueur si il est sur cette grille et a une position déterminée
+	if w.CurrentGridID == gridID && w.playerOnBoard && w.playerPosition != nil {
+		oldPlayerPos := *w.playerPosition
+		w.playerPosition = &board.Position{
 			X: oldHeight - 1 - oldPlayerPos.Y,
 			Y: oldPlayerPos.X,
 		}

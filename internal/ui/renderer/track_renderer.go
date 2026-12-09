@@ -64,7 +64,7 @@ func (tr *TrackRenderer) PrepareFrame(world *domain.World) {
 	tracks := world.Entities.GetByType(entity.TypeTrack)
 	for _, e := range tracks {
 		t, ok := e.(*entity.Track)
-		if !ok || t.GetGridID() != world.CurrentGridID {
+		if !ok || (t.Kind != "nav_footprints" && t.GetGridID() != world.CurrentGridID) {
 			continue
 		}
 
@@ -75,6 +75,14 @@ func (tr *TrackRenderer) PrepareFrame(world *domain.World) {
 		} else if t.Kind == "mud" || t.Kind == "broken_grass" {
 			// Boue et herbe sont toujours Under
 			tr.underTracks = append(tr.underTracks, t)
+		} else if t.Kind == "nav_footprints" {
+			// Empreintes de navigation : affichées uniquement sur la grille courante,
+			// et uniquement le tour de leur création.
+			// Aucune persistence entre les tours ni entre les zones (pas d'empreinte
+			// d'ancien grid visible après un changement de zone).
+			if t.GetGridID() == world.CurrentGridID && t.CreatedTurn == world.Turn {
+				tr.overTracks = append(tr.overTracks, t)
+			}
 		} else if t.FromPos == t.ToPos {
 			// Traces statiques (ex: footprints à l'origine) vont en Under
 			tr.underTracks = append(tr.underTracks, t)
@@ -303,8 +311,15 @@ func (tr *TrackRenderer) Draw(screen *ebiten.Image, t *entity.Track, getCenter f
 		drawY = startY + (endY-startY)*0.5
 		angle = math.Atan2(endY-startY, endX-startX)
 		hasRotation = true
+	} else if t.Kind == "nav_footprints" {
+		// Empreinte de navigation : OffsetX/OffsetY sont la position absolue en pixels
+		// sur le plateau de navigation (centrée entre les 2 tuiles du domino, côté intérieur).
+		drawX = t.OffsetX
+		drawY = t.OffsetY
+		angle = t.Angle
+		hasRotation = true
 	} else if t.Kind == "footprints" && (t.OffsetX != 0 || t.OffsetY != 0) {
-		// Empreintes de pas sur le bord extérieur de la tuile
+		// Empreintes de pas (joueur) sur le bord extérieur de la tuile
 		drawX = startX + t.OffsetX
 		drawY = startY + t.OffsetY
 		angle = t.Angle
@@ -321,6 +336,15 @@ func (tr *TrackRenderer) Draw(screen *ebiten.Image, t *entity.Track, getCenter f
 		hasRotation = true
 	}
 
+	// Fraîcheur : les empreintes de pas (joueur/navigation) créées le tour précédent
+	// sont plus transparentes que celles créées ce tour.
+	alpha := 1.0
+	if tr.lastWorld != nil && (t.Kind == "footprints" || t.Kind == "nav_footprints") {
+		if tr.lastWorld.Turn-t.CreatedTurn >= 1 {
+			alpha = 0.5 // Tour précédent : empreinte résiduelle plus discrète
+		}
+	}
+
 	// 3. Centrage, Rotation (si besoin) et translation finale unifiés
 	// IMPORTANT : Toujours centrer avant de pivoter
 	op.GeoM.Translate(-float64(w)/2, -float64(h)/2)
@@ -328,6 +352,8 @@ func (tr *TrackRenderer) Draw(screen *ebiten.Image, t *entity.Track, getCenter f
 		op.GeoM.Rotate(angle)
 	}
 	op.GeoM.Translate(drawX, drawY)
+
+	op.ColorScale.ScaleAlpha(float32(alpha))
 
 	screen.DrawImage(sprite, op)
 }
@@ -365,8 +391,9 @@ func (tr *TrackRenderer) DrawAttackIntent(screen *ebiten.Image, intent *AttackIn
 
 // DrawPlayerPosition dessine une empreinte de pas sur le bord extérieur de la tuile
 // où se trouve actuellement le joueur. Direction déterminée par l'ancre du joueur.
+// Ne dessine rien si la position du joueur est indéterminée (0 tuile retournée ce tour).
 func (tr *TrackRenderer) DrawPlayerPosition(screen *ebiten.Image, world *domain.World, getTileCenter func(board.Position) (float64, float64)) {
-	if world == nil || world.CurrentGridID == "" || world.Player == nil || !world.Player.IsAlive() {
+	if world == nil || world.CurrentGridID == "" || world.Player == nil || !world.Player.IsAlive() || !world.HasPlayerPosition() {
 		return
 	}
 
@@ -383,7 +410,7 @@ func (tr *TrackRenderer) DrawPlayerPosition(screen *ebiten.Image, world *domain.
 	dirX, dirY := directionToXY(outward)
 
 	// Centre de la tuile du joueur
-	centerX, centerY := getTileCenter(playerPos)
+	centerX, centerY := getTileCenter(*playerPos)
 
 	// Position sur le bord extérieur
 	edgeDist := tr.tileSize/2 + 4

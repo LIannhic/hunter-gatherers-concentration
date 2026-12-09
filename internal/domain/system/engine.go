@@ -108,8 +108,17 @@ func (e *Engine) Update() {
 	e.world.EventBus.ProcessQueue()
 	e.world.Turn++
 
+	// Bascule les tuiles retournées : le tour courant devient le tour précédent
+	// (pour l'affichage des empreintes résiduelles jusqu'à leur remplacement).
+	e.world.tilesFlippedLastTurn = e.world.tilesFlippedThisTurn
+	e.world.tilesFlippedThisTurn = make([]board.Position, 0)
+
 	if e.world.Player != nil {
-		fmt.Printf("[TURN-END] Fin du tour %d. Position finale du joueur : %v sur %s\n", e.world.Turn-1, e.world.GetPlayerPosition(), e.world.CurrentGridID)
+		playerPosStr := "(indéterminée)"
+		if e.world.HasPlayerPosition() {
+			playerPosStr = e.world.GetPlayerPosition().String()
+		}
+		fmt.Printf("[TURN-END] Fin du tour %d. Position du joueur : %s sur %s (sur le plateau: %v)\n", e.world.Turn-1, playerPosStr, e.world.CurrentGridID, e.world.IsPlayerOnBoard())
 	}
 
 	// Rafraîchit l'état de navigation à la fin du tour pour détecter les changements de population

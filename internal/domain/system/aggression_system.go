@@ -283,6 +283,10 @@ func (s *AggressionSystem) triggerExceededAttack(c *creature.Creature) {
 	// --- Logique de Confrontation Périphérique ---
 	// Le joueur est sur un bord d'une case.
 	playerPos := s.world.GetPlayerPosition()
+	if playerPos == nil {
+		// Position indéterminée (0 tuile retournée) : pas de confrontation possible
+		return
+	}
 	creaturePos := c.GetPosition()
 	anchor := s.world.Player.GetAnchor()
 
@@ -300,15 +304,14 @@ func (s *AggressionSystem) triggerExceededAttack(c *creature.Creature) {
 	} else {
 		// Cas 2 : Le joueur est sur une case ADJACENTE
 		// On utilise la logique standard de menace par position
-		isThreateningPlayer = c.IsPositionThreatened(playerPos)
+		isThreateningPlayer = c.IsPositionThreatened(*playerPos)
 	}
 
 	// --- 1. Notification Visuelle (Lunge) ---
 	// Toujours publiée pour que la créature s'anime, même si le joueur n'est pas touché
 	var hitTarget *entity.Position
 	if isThreateningPlayer {
-		target := playerPos
-		hitTarget = &target
+		hitTarget = playerPos
 	}
 
 	s.world.EventBus.Publish(event.Event{
@@ -346,7 +349,7 @@ func (s *AggressionSystem) triggerExceededAttack(c *creature.Creature) {
 			damage,
 			"physical",
 			"confrontation",
-			map[string]interface{}{"position": playerPos},
+			map[string]interface{}{"position": *playerPos},
 		))
 	}
 }
