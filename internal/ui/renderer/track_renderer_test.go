@@ -14,6 +14,7 @@ func TestTrackRendererPrepareFrameRefreshesImmediatelyOnAttackEnd(t *testing.T) 
 	world := domain.NewWorld()
 	world.CreateGrid("zone_1", 4, 4, board.BiomeForest)
 	world.SetCurrentGrid("zone_1")
+	world.SetPlayerPosition(entity.Position{X: 1, Y: 1})
 
 	creaturePos := entity.Position{X: 1, Y: 1}
 	c, err := world.SpawnCreature("zone_1", "shadowstalker", creaturePos)
