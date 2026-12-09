@@ -45,11 +45,12 @@ type World struct {
 	ResourceFactory *resource.Factory
 
 	// Player
-	playerPosition entity.Position
-	playerOnBoard  bool // true si le joueur est physiquement présent sur le plateau
+	playerPosition *entity.Position // nil = joueur présent sur le tapis mais position sur le plateau de jeu indéterminée (0 tuile retournée)
+	playerOnBoard  bool             // true si le joueur est physiquement présent sur le plateau
 
 	// Turn state tracking
-	tilesFlippedThisTurn []board.Position // Tracks tiles flipped in current turn (max 2)
+	tilesFlippedThisTurn []board.Position // Tuiles retournées ce tour (max 2)
+	tilesFlippedLastTurn []board.Position // Tuiles retournées le tour précédent (pour affichage des empreintes résiduelles)
 	lastTurnNumber       int              // Used to detect turn changes
 
 	// Progression
@@ -105,9 +106,10 @@ func NewWorld() *World {
 		ResourceFactory:      resource.NewFactory(),
 		Hub:                  meta.NewHub(),
 		Player:               p,
-		playerPosition:       entity.Position{X: 0, Y: 0},
+		playerPosition:       nil, // Position indéterminée jusqu'à ce qu'une tuile soit retournée
 		playerOnBoard:        true,
 		tilesFlippedThisTurn: make([]board.Position, 0),
+		tilesFlippedLastTurn: make([]board.Position, 0),
 		lastTurnNumber:       0,
 		TurnTimer:            NewTurnTimer(meta.GetSettings(meta.LevelNormal).TurnTimerDuration),
 		RevealedBySpecies:    make(map[string]int),
@@ -157,19 +159,30 @@ func NewWorld() *World {
 func (w *World) initListeners() {
 	w.EventBus.SubscribeFunc(event.AnimationEnded, func(e event.Event) {
 		if animType, ok := e.Payload["animation_type"].(string); ok && animType == "attack" {
-			if _, ok := e.Payload["hit_target"].(entity.Position); ok {
-				ent, exists := w.Entities.Get(entity.ID(e.SourceID))
-				if !exists {
+			// Vérifie que l'attaque a effectivement touché le joueur (hit_target présent).
+			// Si hit_target est absent ou nil, l'attaque n'a pas touché : pas de trace persistante.
+			hitTarget, hasHit := e.Payload["hit_target"].(*entity.Position)
+			if !hasHit || hitTarget == nil {
+				if _, ok := e.Payload["hit_target"].(entity.Position); !ok {
 					return
 				}
-				// La trace persistante part du centre de la créature vers le bord du joueur
-				creaturePos := ent.GetPosition()
-				outwardDir := w.Player.GetAnchor().GetOutwardDirection()
-				edgePos := creaturePos.Add(outwardDir.ToVector())
-				track := entity.NewTrack("intent_beam", 3, creaturePos, edgePos)
-				track.SetGridID(ent.GetGridID())
-				w.Entities.Register(track)
 			}
+			// Si le joueur n'a pas de position déterminée sur le plateau (0 tuile retournée),
+			// on ne crée pas de trace persistante d'attaque (pas d'ancre joueur).
+			if w.playerPosition == nil {
+				return
+			}
+			ent, exists := w.Entities.Get(entity.ID(e.SourceID))
+			if !exists {
+				return
+			}
+			// La trace persistante part du centre de la créature vers le bord du joueur
+			creaturePos := ent.GetPosition()
+			outwardDir := w.Player.GetAnchor().GetOutwardDirection()
+			edgePos := creaturePos.Add(outwardDir.ToVector())
+			track := entity.NewTrack("intent_beam", 3, creaturePos, edgePos)
+			track.SetGridID(ent.GetGridID())
+			w.Entities.Register(track)
 		}
 	})
 }
