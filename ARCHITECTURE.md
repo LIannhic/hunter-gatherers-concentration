@@ -503,12 +503,12 @@ L'asset de base (`generateTileExit`) est une demi-flèche "haut-droit" (flèche 
 |-----------|-------|-------------------|--------------|
 | North | 0 | `TransMirrorH` | Flèche haut, côté gauche |
 | North | 1 | `TransIdentity` | Flèche haut, côté droit **(référence validée)** |
-| South | 0 | `Compose(TransRot180, TransMirrorH)` | Flèche bas, côté droit |
-| South | 1 | `TransRot180` | Flèche bas, côté gauche |
-| East | 0 | `Compose(TransRot90, TransMirrorH)` | Flèche droite, côté haut |
+| South | 0 | `TransRot180` | Flèche bas, côté gauche (après échange) |
+| South | 1 | `Compose(TransRot180, TransMirrorH)` | Flèche bas, côté droit (après échange) |
+| East | 0 | `Compose(TransRot180, Compose(TransRot90, TransMirrorH))` | Flèche droite, côté haut (roté 180°) |
 | East | 1 | `TransRot90` | Flèche droite, côté bas |
-| West | 0 | `Compose(TransRot270, TransMirrorH)` | Flèche gauche, côté bas |
-| West | 1 | `TransRot270` | Flèche gauche, côté haut |
+| West | 0 | `TransMirrorV` | Flèche gauche, côté haut |
+| West | 1 | `TransMirrorH` | Flèche gauche, côté bas |
 
 Variantes de couleur générées pour l'animation : `tile_exit_green_*`, `tile_exit_blue_*`, `tile_exit_amber_*`.
 
