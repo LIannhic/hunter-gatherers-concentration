@@ -1207,24 +1207,28 @@ func (r *BoardRenderer) renderExitTiles(screen *ebiten.Image, rx, ry float64, di
 				}
 			case entity.DirSouth:
 				// Flèche vers le bas = rotation 180° de north
+				// Échange des positions/orientations des deux demi-flèches (index 0 <-> index 1)
 				if i == 0 {
-					finalTrans = entity.Compose(entity.TransRot180, entity.TransMirrorH) // côté droit
+					finalTrans = entity.TransRot180 // côté gauche (était à droite avant échange)
 				} else {
-					finalTrans = entity.TransRot180 // côté gauche
+					finalTrans = entity.Compose(entity.TransRot180, entity.TransMirrorH) // côté droit (était à gauche avant échange)
 				}
 			case entity.DirEast:
 				// Flèche vers la droite = rotation +90° (horaire) de north
+				// Rotation de 180° sur la demi-flèche du haut (index 0)
 				if i == 0 {
-					finalTrans = entity.Compose(entity.TransRot90, entity.TransMirrorH) // côté haut
+					finalTrans = entity.Compose(entity.TransRot180, entity.Compose(entity.TransRot90, entity.TransMirrorH)) // côté haut, roté 180°
 				} else {
 					finalTrans = entity.TransRot90 // côté bas
 				}
 			case entity.DirWest:
 				// Flèche vers la gauche = rotation -90° (270° horaire) de north
+				// Demi-flèche du haut (index 0) : miroir vertical
+				// Demi-flèche du bas (index 1) : miroir horizontal
 				if i == 0 {
-					finalTrans = entity.Compose(entity.TransRot270, entity.TransMirrorH) // côté bas
-				} else {
 					finalTrans = entity.TransRot270 // côté haut
+				} else {
+					finalTrans = entity.Compose(entity.TransRot90, entity.TransMirrorH) // côté bas
 				}
 			}
 
