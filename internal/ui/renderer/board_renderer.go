@@ -53,6 +53,9 @@ type BoardRenderer struct {
 	hoverStates  map[string]*HoverState  // Clé: EntityID
 	bounceStates map[string]*BounceState // Clé: EntityID
 
+	// Temps de pulsation pour l'animation des demi-flèches de navigation
+	navPulseTime float64
+
 	trackRenderer *TrackRenderer
 	// Animation manager pour translations et calques
 	AnimManager *AnimationManager
@@ -356,6 +359,8 @@ func (r *BoardRenderer) DecayHoverStates(activeThisFrame map[string]bool) {
 
 // UpdateEffects met à jour tous les effets actifs
 func (r *BoardRenderer) UpdateEffects(deltaTime float64, world *domain.World) {
+	r.navPulseTime += deltaTime
+
 	for gridID, effect := range r.activeScannerEffects {
 		effect.Elapsed += deltaTime
 		effect.Progress = effect.Elapsed / effect.Duration
@@ -762,6 +767,12 @@ func (r *BoardRenderer) renderEffectsOver(screen *ebiten.Image, world *domain.Wo
 func (r *BoardRenderer) renderPlaymat(screen *ebiten.Image, world *domain.World) {
 	vector.StrokeRect(screen, ui.PlaymatX, ui.PlaymatY, ui.PlaymatW, ui.PlaymatH, 1, color.RGBA{100, 100, 100, 255}, true)
 
+	// Assombrissement du reste de la zone de départ quand la navigation est ouverte
+	// (signaux visuels sans texte pour attirer l'attention sur les sorties)
+	if world.DreamPlane != nil && world.CurrentGridID == world.DreamPlane.StartZoneID && world.IsNavigationOpen(world.CurrentGridID) {
+		vector.FillRect(screen, float32(ui.PlaymatX), float32(ui.PlaymatY), float32(ui.PlaymatW), float32(ui.PlaymatH), color.RGBA{0, 0, 0, 80}, true)
+	}
+
 	r.renderExitTiles(screen, ui.ExitNorthX, ui.ExitNorthY, board.North, world, false, false)
 	r.renderExitTiles(screen, ui.ExitEastX, ui.ExitEastY, board.East, world, false, false)
 	r.renderExitTiles(screen, ui.ExitSouthX, ui.ExitSouthY, board.South, world, false, false)
@@ -1141,7 +1152,12 @@ func (r *BoardRenderer) renderExitTiles(screen *ebiten.Image, rx, ry float64, di
 				tileImg = r.assets.GetImage("tile_sealed_" + themeName)
 			}
 		} else if tileState&entity.Revealed != 0 {
-			tileImg = r.assets.GetImage("tile_exit_" + themeName)
+			// Variante de couleur pulsante quand la voie est ouverte
+			if isOpen {
+				tileImg = r.navExitPulseImage(themeName)
+			} else {
+				tileImg = r.assets.GetImage("tile_exit_" + themeName)
+			}
 		} else {
 			tileImg = r.assets.GetImage("tile_hidden_" + themeName)
 		}
@@ -1175,38 +1191,44 @@ func (r *BoardRenderer) renderExitTiles(screen *ebiten.Image, rx, ry float64, di
 		// Non, les assets générés sont spécifiques.
 		// Mais ici on utilise DrawTriangles, donc on doit gérer la rotation de la flèche via UV ou sommets.
 
-		// Si c'est la flèche de sortie, on applique la rotation/miroir aux UV
-		if tileState&entity.Revealed != 0 && tileImg == r.assets.GetImage("tile_exit_"+themeName) {
+		// Réglage des UV pour l'icône de sortie (flèche)
+		// Appliqué dès que la tuile de sortie est révélée et non bloquée,
+		// quelle que soit la variante de couleur (standard ou pulsante via navExitPulseImage).
+		if tileState&entity.Revealed != 0 && tileState&entity.Blocked == 0 {
 			var finalTrans entity.Transformation
 
 			switch dir {
 			case entity.DirNorth:
-				// Inversé : i=0 est le miroir (gauche), i=1 est l'identité (droite)
+				// Flèche vers le haut
 				if i == 0 {
-					finalTrans = entity.TransMirrorH
+					finalTrans = entity.TransMirrorH // tuile gauche : symétrie horizontale
 				} else {
-					finalTrans = entity.TransIdentity
-				}
-			case entity.DirEast:
-				// Inversé + Rotation 180° sur le bas (i=1)
-				if i == 0 {
-					finalTrans = entity.Compose(entity.TransRot270, entity.TransMirrorH)
-				} else {
-					finalTrans = entity.Compose(entity.TransRot270, entity.TransRot180)
+					finalTrans = entity.TransIdentity // tuile droite : référence (déjà correcte)
 				}
 			case entity.DirSouth:
-				// Déjà correct : i=0 est l'original, i=1 est le miroir
+				// Flèche vers le bas = rotation 180° de north
+				// Échange des positions/orientations des deux demi-flèches (index 0 <-> index 1)
 				if i == 0 {
-					finalTrans = entity.TransRot180
+					finalTrans = entity.TransRot180 // côté gauche (était à droite avant échange)
 				} else {
-					finalTrans = entity.Compose(entity.TransRot180, entity.TransMirrorH)
+					finalTrans = entity.Compose(entity.TransRot180, entity.TransMirrorH) // côté droit (était à gauche avant échange)
+				}
+			case entity.DirEast:
+				// Flèche vers la droite = rotation +90° (horaire) de north
+				// Rotation de 180° sur la demi-flèche du haut (index 0)
+				if i == 0 {
+					finalTrans = entity.Compose(entity.TransRot180, entity.Compose(entity.TransRot90, entity.TransMirrorH)) // côté haut, roté 180°
+				} else {
+					finalTrans = entity.TransRot90 // côté bas
 				}
 			case entity.DirWest:
-				// Inversé + Rotation 180° sur le bas (i=1)
+				// Flèche vers la gauche = rotation -90° (270° horaire) de north
+				// Demi-flèche du haut (index 0) : miroir vertical
+				// Demi-flèche du bas (index 1) : miroir horizontal
 				if i == 0 {
-					finalTrans = entity.Compose(entity.TransRot90, entity.TransRot180)
+					finalTrans = entity.TransRot270 // côté haut
 				} else {
-					finalTrans = entity.Compose(entity.TransRot90, entity.TransMirrorH)
+					finalTrans = entity.Compose(entity.TransRot90, entity.TransMirrorH) // côté bas
 				}
 			}
 
@@ -1800,6 +1822,54 @@ func (r *BoardRenderer) RenderTileActionFrame(screen *ebiten.Image, pos board.Po
 	vector.StrokeRect(screen, float32(x), float32(y), float32(r.tileSize), float32(r.tileSize), 3, frameColor, true)
 }
 
+// RenderExitTileActionFrameGroup dessine un cadre coloré englobant les 2 tuiles
+// d'un plateau de navigation (domino) quand le curseur survole l'une d'elles.
+func (r *BoardRenderer) RenderExitTileActionFrameGroup(screen *ebiten.Image, dir entity.Direction, state ui.TileActionState, world *domain.World) {
+	if state == ui.TileActionNone {
+		return
+	}
+
+	var frameColor color.Color
+	switch state {
+	case ui.TileActionInteractive:
+		frameColor = color.RGBA{80, 200, 120, 220} // Vert
+	case ui.TileActionImpossible:
+		frameColor = color.RGBA{220, 60, 60, 200} // Rouge
+	case ui.TileActionUnavailable:
+		frameColor = color.RGBA{220, 150, 40, 200} // Orange
+	}
+
+	if world.Player != nil && world.Player.ImmunityTurns > 0 {
+		frameColor = color.RGBA{150, 150, 160, 200}
+	}
+
+	var x, y, w, h float64
+	switch dir {
+	case entity.DirNorth:
+		x = ui.PlaymatX + ui.ExitNorthX
+		y = ui.PlaymatY + ui.ExitNorthY
+		w = 2 * ui.TileSize
+		h = ui.TileSize
+	case entity.DirSouth:
+		x = ui.PlaymatX + ui.ExitSouthX
+		y = ui.PlaymatY + ui.ExitSouthY
+		w = 2 * ui.TileSize
+		h = ui.TileSize
+	case entity.DirEast:
+		x = ui.PlaymatX + ui.ExitEastX
+		y = ui.PlaymatY + ui.ExitEastY
+		w = ui.TileSize
+		h = 2 * ui.TileSize
+	case entity.DirWest:
+		x = ui.PlaymatX + ui.ExitWestX
+		y = ui.PlaymatY + ui.ExitWestY
+		w = ui.TileSize
+		h = 2 * ui.TileSize
+	}
+
+	vector.StrokeRect(screen, float32(x), float32(y), float32(w), float32(h), 3, frameColor, true)
+}
+
 // getExitTileScreenPos retourne la position écran d'une tuile de sortie
 func (r *BoardRenderer) getExitTileScreenPos(dir entity.Direction, index int) (float64, float64) {
 	var ex, ey float64
@@ -1818,6 +1888,19 @@ func (r *BoardRenderer) getExitTileScreenPos(dir entity.Direction, index int) (f
 		ey = ui.ExitWestY + float64(index)*r.tileSize
 	}
 	return ui.PlaymatX + ex, ui.PlaymatY + ey
+}
+
+// navExitPulseImage retourne la variante de couleur de la demi-flèche de navigation
+// selon le temps de pulsation, pour créer un effet de variation de couleur lorsque
+// la voie est ouverte.
+func (r *BoardRenderer) navExitPulseImage(themeName string) *ebiten.Image {
+	phase := math.Mod(r.navPulseTime, 3.0) // 0.0 à 3.0
+	if phase < 1.0 {
+		return r.assets.GetImage("tile_exit_green_" + themeName)
+	} else if phase < 2.0 {
+		return r.assets.GetImage("tile_exit_blue_" + themeName)
+	}
+	return r.assets.GetImage("tile_exit_amber_" + themeName)
 }
 
 // RenderExitTileActionFrame dessine un cadre coloré autour d'une tuile de sortie selon son état d'action

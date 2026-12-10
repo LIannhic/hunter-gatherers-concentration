@@ -122,6 +122,7 @@ Les créatures et le joueur marquent le terrain via des entités de traces :
 - `broken_grass` : Herbe brisée (Calque Under)
 - `footprints` : Empreintes du joueur (Calque Normal)
 - `nav_footprints` : Empreintes de navigation (Calque Over) — réutilise le sprite `footprints`, placement et orientation gérés côté renderer
+- `tile_exit_*` : Tuile de sortie (navigation) avec demi-flèche. Variantes de couleur pour l'animation de pulsation : `tile_exit_green_*`, `tile_exit_blue_*`, `tile_exit_amber_*` (Calque Over)
 - `intent_beam` : Rayon d'intention d'attaque (Calque Over)
 
 ### 5. Structures (`structures.go`)

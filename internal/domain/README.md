@@ -429,7 +429,7 @@ Tout comme les créatures, l'interaction avec les ressources est soumise à une 
 
 Pour renforcer l'immersion, les tuiles ne se referment pas aléatoirement :
 - **Pente (Tilt)** : Elles utilisent la propriété `Tilt` de la parcelle pour une retombée "naturelle".
-- **Navigation** : Les entrées/sorties se scellent (Révélé -> Caché) de l'intérieur vers l'extérieur tant que la zone n'est pas sécurisée, et s'ouvrent à nouveau (Caché -> Révélé) une fois les objectifs atteints.
+- **Navigation** : Les entrées/sorties se scellent (Révélé -> Caché) de l'intérieur vers l'extérieur tant que la zone n'est pas sécurisée, et s'ouvrent à nouveau (Caché -> Révélé) une fois les objectifs atteints. Sur la zone de départ (`StartZoneID`), les sorties sont ouvertes par défaut (`NavigationForcedOpen = true` + `ExitsState = Revealed|Matched`) pour permettre un changement de tapis en un seul clic.
 
 - **Toxicity (Poison)** : Les ressources peuvent posséder un composant `Hazard` définissant des dégâts de zone ou locaux. Le poison est cumulatif mais dégressif (diminishing returns). Les Dreamberries sont toxiques au stade 4.
 

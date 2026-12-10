@@ -71,7 +71,7 @@ func (s *Store) GetAll(entityID string) []Component {
 	return result
 }
 
-// queryBuf est un buffer réutilisable pour QueryByComponent避免 les allocations.
+// queryBuf est un buffer réutilisable pour QueryByComponent, afin d'éviter les allocations.
 var queryBuf = make([]string, 0, 64)
 
 func (s *Store) QueryByComponent(componentType string) []string {
