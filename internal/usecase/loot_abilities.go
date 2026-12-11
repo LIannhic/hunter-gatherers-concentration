@@ -44,6 +44,114 @@ var ItemAbilities = map[string]LootAbility{
 	player.LumiflyItemName:        &LumiflyAbility{},
 }
 
+type reachableZone struct {
+	gridID   string
+	distance int
+}
+
+// collectReachableZones retourne la zone courante (distance 0) puis les zones connectées
+// jusqu'à maxDistance via DreamPlane.GetConnectedZone.
+func collectReachableZones(world *domain.World, maxDistance int) []reachableZone {
+	if world == nil || world.CurrentGridID == "" {
+		return nil
+	}
+	if maxDistance < 0 {
+		maxDistance = 0
+	}
+
+	result := []reachableZone{{gridID: world.CurrentGridID, distance: 0}}
+	if maxDistance == 0 || world.DreamPlane == nil {
+		return result
+	}
+
+	visited := map[string]bool{world.CurrentGridID: true}
+	queue := []reachableZone{{gridID: world.CurrentGridID, distance: 0}}
+	dirs := []board.Direction{board.North, board.South, board.East, board.West}
+
+	for len(queue) > 0 {
+		curr := queue[0]
+		queue = queue[1:]
+
+		if curr.distance >= maxDistance {
+			continue
+		}
+
+		for _, dir := range dirs {
+			nextID, ok := world.DreamPlane.GetConnectedZone(curr.gridID, dir)
+			if !ok || nextID == "" || visited[nextID] {
+				continue
+			}
+			visited[nextID] = true
+			nextZone := reachableZone{gridID: nextID, distance: curr.distance + 1}
+			queue = append(queue, nextZone)
+			result = append(result, nextZone)
+		}
+	}
+
+	return result
+}
+
+func creatureIdentityKey(c *creature.Creature) string {
+	if c.GetMatchID() != "" {
+		return c.GetMatchID()
+	}
+	return c.Species
+}
+
+// selectCreaturesForZone sélectionne jusqu'à maxCount créatures sur gridID.
+// Si maxCount est pair, ne sélectionne que des paires de créatures identiques.
+func selectCreaturesForZone(world *domain.World, gridID string, maxCount int) []*creature.Creature {
+	if maxCount <= 0 || world == nil || world.Entities == nil {
+		return nil
+	}
+
+	var candidates []*creature.Creature
+	for _, e := range world.Entities.GetByType(entity.TypeCreature) {
+		if e.GetGridID() != gridID {
+			continue
+		}
+		if c, ok := e.(*creature.Creature); ok {
+			candidates = append(candidates, c)
+		}
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+
+	// Nombre impair : sélection directe jusqu'à maxCount
+	if maxCount%2 != 0 {
+		if len(candidates) > maxCount {
+			return candidates[:maxCount]
+		}
+		return candidates
+	}
+
+	// Nombre pair : regroupe par identité pour former des paires identiques
+	grouped := make(map[string][]*creature.Creature)
+	var order []string
+	for _, c := range candidates {
+		key := creatureIdentityKey(c)
+		if _, exists := grouped[key]; !exists {
+			order = append(order, key)
+		}
+		grouped[key] = append(grouped[key], c)
+	}
+
+	var selected []*creature.Creature
+	for _, key := range order {
+		group := grouped[key]
+		for len(group) >= 2 && len(selected)+2 <= maxCount {
+			selected = append(selected, group[0], group[1])
+			group = group[2:]
+		}
+		if len(selected) >= maxCount {
+			break
+		}
+	}
+
+	return selected
+}
+
 // --- ABILITY : DREAMBERRY ---
 
 type DreamberryAbility struct{}
@@ -95,37 +203,39 @@ func (a *WhisperingHerbAbility) Execute(world *domain.World, level int) (string,
 type SpecterAbility struct{}
 
 func (a *SpecterAbility) CanExecute(world *domain.World) bool {
-	gridID := world.CurrentGridID
-	creatures := world.Entities.GetByType(entity.TypeCreature)
-	count := 0
-	for _, e := range creatures {
-		if e.GetGridID() == gridID {
-			count++
-		}
-	}
-	return count >= 2
+	return world != nil && world.CurrentGridID != ""
 }
 
 func (a *SpecterAbility) Execute(world *domain.World, level int) (string, error) {
-	gridID := world.CurrentGridID
-	creatures := world.Entities.GetByType(entity.TypeCreature)
-	removed := 0
+	if level < 0 {
+		level = 0
+	}
 
-	for _, e := range creatures {
-		if e.GetGridID() != gridID {
+	zones := collectReachableZones(world, 1)
+	fledCount := 0
+
+	for _, z := range zones {
+		var targetCount int
+		if z.distance == 0 {
+			targetCount = level + 1
+		} else {
+			targetCount = level
+		}
+		if targetCount <= 0 {
 			continue
 		}
-		world.RemoveEntity(e.GetID())
-		removed++
-		if removed >= 2 {
-			break
+
+		picks := selectCreaturesForZone(world, z.gridID, targetCount)
+		for _, c := range picks {
+			world.RemoveEntity(c.GetID())
+			fledCount++
 		}
 	}
 
-	if removed < 2 {
-		return "", errors.New("specter unusable: fewer than two creatures available")
+	if fledCount == 0 {
+		return "The Specter's call faded — no suitable creatures found nearby.", nil
 	}
-	return "Specter used: a pair of creatures vanished from the board.", nil
+	return fmt.Sprintf("Specter used (Lvl.%d): %d creature(s) fled.", level, fledCount), nil
 }
 
 // --- ABILITY : BURROWER ---
@@ -133,42 +243,40 @@ func (a *SpecterAbility) Execute(world *domain.World, level int) (string, error)
 type BurrowerAbility struct{}
 
 func (a *BurrowerAbility) CanExecute(world *domain.World) bool {
-	gridID := world.CurrentGridID
-	creatures := world.Entities.GetByType(entity.TypeCreature)
-	for _, e := range creatures {
-		if e.GetGridID() == gridID {
-			return true
-		}
-	}
-	return false
+	return world != nil && world.CurrentGridID != ""
 }
 
 func (a *BurrowerAbility) Execute(world *domain.World, level int) (string, error) {
-	gridID := world.CurrentGridID
-	creatures := world.Entities.GetByType(entity.TypeCreature)
-	marked := false
-
-	for _, e := range creatures {
-		if e.GetGridID() != gridID {
-			continue
-		}
-		creatureEnt, ok := e.(*creature.Creature)
-		if !ok || creatureEnt.MovementProfile == nil {
-			continue
-		}
-
-		duration := applyLootScaling(3, level)
-		creatureEnt.MovementProfile.Perception.LeavesTracks = true
-		creatureEnt.MovementProfile.Perception.TrackType = "mud"
-		creatureEnt.MovementProfile.Perception.TrackDuration = duration
-		marked = true
-		break
+	if level < 0 {
+		level = 0
 	}
 
-	if !marked {
-		return "", errors.New("burrower unusable: no valid creature on grid")
+	zones := collectReachableZones(world, level)
+	for _, z := range zones {
+		effectiveLevel := level - z.distance
+		if effectiveLevel < 0 {
+			continue
+		}
+
+		for _, e := range world.Entities.GetByType(entity.TypeCreature) {
+			if e.GetGridID() != z.gridID {
+				continue
+			}
+			c, ok := e.(*creature.Creature)
+			if !ok || c.MovementProfile == nil {
+				continue
+			}
+
+			duration := applyLootScaling(3, effectiveLevel)
+			c.MovementProfile.Perception.LeavesTracks = true
+			c.MovementProfile.Perception.TrackType = "mud"
+			c.MovementProfile.Perception.TrackDuration = duration
+
+			return fmt.Sprintf("Burrower activated (Eff.Lvl.%d): a creature will leave mud trails for %d moves.", effectiveLevel, duration), nil
+		}
 	}
-	return fmt.Sprintf("Burrower activated (Lvl.%d): a creature will leave mud trails for %d moves.", level, applyLootScaling(3, level)), nil
+
+	return "Burrower dug into the earth — no valid creature found.", nil
 }
 
 // --- ABILITY : SHADOWSTALKER ---
@@ -241,7 +349,7 @@ func (a *StonewardenAbility) CanExecute(world *domain.World) bool {
 
 	for x := 0; x < grid.Width; x++ {
 		for y := 0; y < grid.Height; y++ {
-			if plot, err := grid.Get(board.Position{X: x, Y: y}); err == nil && len(plot.EntitiesID) > 1 {
+			if plot, err := grid.Get(board.Position{X: x, Y: y}); err == nil && len(plot.EntitiesID) > 0 {
 				return true
 			}
 		}
@@ -255,7 +363,7 @@ func (a *StonewardenAbility) Execute(world *domain.World, level int) (string, er
 
 	var targetPlot *board.Plot
 	var sourcePos board.Position
-	maxHeight := 1
+	maxHeight := 0
 
 	// 1. Recherche de la pile la plus haute
 	for x := 0; x < grid.Width; x++ {
@@ -403,43 +511,42 @@ func (a *SandCoreAbility) Execute(world *domain.World, level int) (string, error
 }
 
 // --- ABILITY : LUMIFLY ---
+
 type LumiflyAbility struct{}
 
 func (a *LumiflyAbility) CanExecute(world *domain.World) bool {
-	if world.CurrentGridID == "" {
-		return false
-	}
-	// Vérifie qu'au moins un lumifly est sur la grille
-	for _, e := range world.Entities.GetByType(entity.TypeCreature) {
-		if e.GetGridID() == world.CurrentGridID {
-			if c, ok := e.(*creature.Creature); ok && c.Species == "lumifly" {
-				return true
-			}
-		}
-	}
-	return false
+	return world != nil && world.CurrentGridID != ""
 }
 
 func (a *LumiflyAbility) Execute(world *domain.World, level int) (string, error) {
-	duration := 0.5 + float64(level)*0.25
-	radius := (0.5 + float64(level)/6.0) * math.Sqrt(2)
+	if level < 0 {
+		level = 0
+	}
 
-	// Trouve tous les lumifly sur la grille courante
-	centers := make([]entity.Position, 0)
-	for _, e := range world.Entities.GetByType(entity.TypeCreature) {
-		if e.GetGridID() != world.CurrentGridID {
+	zones := collectReachableZones(world, level)
+	for _, z := range zones {
+		effectiveLevel := level - z.distance
+		if effectiveLevel < 0 {
 			continue
 		}
-		if c, ok := e.(*creature.Creature); ok && c.Species == "lumifly" {
-			centers = append(centers, e.GetPosition())
+
+		centers := make([]entity.Position, 0)
+		for _, e := range world.Entities.GetByType(entity.TypeCreature) {
+			if e.GetGridID() != z.gridID {
+				continue
+			}
+			if c, ok := e.(*creature.Creature); ok && c.Species == "lumifly" {
+				centers = append(centers, e.GetPosition())
+			}
 		}
+
+if len(centers) > 0 {
+	duration := 0.5 + float64(effectiveLevel)*0.25
+	radius := (0.5 + float64(effectiveLevel)/6.0) * math.Sqrt(2)
+	world.TriggerLumiflyEffect(z.gridID, centers, radius, duration)
+	return fmt.Sprintf("Lumifly released %d golden wave(s) (Eff.Lvl.%d)", len(centers), effectiveLevel), nil
+}
 	}
 
-	if len(centers) == 0 {
-		return "", fmt.Errorf("no lumifly on grid")
-	}
-
-	world.TriggerLumiflyEffect(centers, radius, duration)
-
-	return fmt.Sprintf("Lumifly released %d golden wave(s) (Lvl.%d)", len(centers), level), nil
+	return "No Lumifly responded nearby — the charm faded.", nil
 }

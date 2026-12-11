@@ -94,6 +94,7 @@ type BoardRenderer struct {
 
 // LumiflyEffect représente l'onde lumineuse circulaire du Lumifly
 type LumiflyEffect struct {
+    GridID       string
 	Centers      []entity.Position // Positions des lumifly émetteurs (en cases)
 	Radius       float64           // Rayon maximal de l'onde (en cases)
 	WaveDuration float64           // Durée de l'onde animée (fixe, ~0.5s)
@@ -406,17 +407,24 @@ func (r *BoardRenderer) SubscribeToEvents(world *domain.World) {
 	})
 
 	world.EventBus.SubscribeFunc(event.Type("lumifly_effect_triggered"), func(e event.Event) {
-		centers, _ := e.Payload["centers"].([]entity.Position)
-		radius, _ := e.Payload["radius"].(float64)
-		waveDuration, _ := e.Payload["duration"].(float64)
-		r.lumiflyEffect = &LumiflyEffect{
-			Centers:      centers,
-			Radius:       radius,
-			WaveDuration: waveDuration,
-			WaveElapsed:  0.0,
-		}
-		fmt.Printf("[LUMIFLY] Onde dorée déclenchée: %d centre(s), rayon=%.1f, durée=%.1fs\n", len(centers), radius, waveDuration)
-	})
+    	centers, _ := e.Payload["centers"].([]entity.Position)
+    	radius, _ := e.Payload["radius"].(float64)
+    	waveDuration, _ := e.Payload["duration"].(float64)
+
+    	gridID, _ := e.Payload["grid_id"].(string)
+    	if gridID == "" && world != nil {
+    		gridID = world.CurrentGridID
+    	}
+
+    	r.lumiflyEffect = &LumiflyEffect{
+    		GridID:       gridID,
+    		Centers:      centers,
+    		Radius:       radius,
+    		WaveDuration: waveDuration,
+    		WaveElapsed:  0.0,
+    	}
+    	fmt.Printf("[LUMIFLY] Onde dorée déclenchée (%s): %d centre(s), rayon=%.1f, durée=%.1fs\n", gridID, len(centers), radius, waveDuration)
+    })
 
 	// Démarre les animations de translation quand une créature se déplace
 	world.EventBus.SubscribeFunc(event.CreatureMoved, func(e event.Event) {
@@ -740,23 +748,32 @@ func (r *BoardRenderer) renderMovementsOver(screen *ebiten.Image, world *domain.
 	r.renderMovingEntities(screen, world, "over")
 }
 func (r *BoardRenderer) renderEffectsOver(screen *ebiten.Image, world *domain.World) {
-	if world.CurrentGridID != "" {
-		r.renderScannerEffects(screen, world.CurrentGridID, world)
-		r.renderLumiflyEffect(screen, world)
+	if world == nil || world.CurrentGridID == "" {
+		return
+	}
 
-		// Rendu des menaces d'attaque (Intensions d'attaque) au-dessus de tout
-		if r.trackRenderer != nil {
-			getCenter := func(pos board.Position) (float64, float64) {
-				grid, _ := world.GetGrid(world.CurrentGridID)
-				return r.GetTileCenter(pos, grid)
-			}
-			r.trackRenderer.RenderAttackThreats(screen, world, getCenter)
+	r.renderScannerEffects(screen, world.CurrentGridID, world)
+	r.renderLumiflyEffect(screen, world)
 
-			// Si le bonus du Fleeing Sprite est actif, on affiche toutes les zones de menace
-			if world.Player != nil && world.Player.ThreatVisionTurns > 0 {
-				r.trackRenderer.RenderPotentialThreats(screen, world, getCenter)
-			}
-		}
+	if r.trackRenderer == nil {
+		return
+	}
+
+	grid, ok := world.GetGrid(world.CurrentGridID)
+	if !ok {
+		return
+	}
+
+	getCenter := func(pos board.Position) (float64, float64) {
+		return r.GetTileCenter(pos, grid)
+	}
+
+	r.trackRenderer.RenderAttackThreats(screen, world, getCenter)
+
+	// Vérifie que ThreatVision est actif ET correspond au plateau courant
+	// (ex. world.Player.ThreatVisionTurns > 0 && world.Player.ThreatVisionGridID == world.CurrentGridID)
+	if world.Player != nil && world.Player.ThreatVisionTurns > 0 {
+		r.trackRenderer.RenderPotentialThreats(screen, world, getCenter)
 	}
 }
 
@@ -2123,6 +2140,10 @@ func (r *BoardRenderer) renderLumiflyEffect(screen *ebiten.Image, world *domain.
 
 	effect := r.lumiflyEffect
 	gridID := world.CurrentGridID
+	if effect.GridID != "" && effect.GridID != gridID {
+		return
+	}
+
 	grid, ok := world.GetGrid(gridID)
 	if !ok {
 		return

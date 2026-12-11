@@ -1,0 +1,130 @@
+package usecase
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/board"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/creature"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/entity"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/meta"
+)
+
+func newTestWorldWithAdjacentZone(t *testing.T) *domain.World {
+	t.Helper()
+
+	gen := board.NewLayoutGenerator()
+	plane := gen.GenerateDreamPlane("plane_test", meta.LevelNormal, 0)
+
+	w := domain.NewWorld()
+	w.DreamPlane = plane
+	w.CurrentGridID = plane.StartZoneID
+
+	startGrid := board.NewGrid(plane.StartZoneID, 4, 4, board.BiomeForest)
+	adjGrid := board.NewGrid("zone_adj", 4, 4, board.BiomeForest)
+
+	plane.Zones = map[string]*board.Grid{
+		plane.StartZoneID: startGrid,
+		"zone_adj":        adjGrid,
+	}
+	plane.Connections = map[string]map[board.Direction]string{
+		plane.StartZoneID: {board.East: "zone_adj"},
+		"zone_adj":        {board.West: plane.StartZoneID},
+	}
+
+	return w
+}
+
+func addCreature(w *domain.World, gridID string, pos entity.Position, species string, matchID string, withMovement bool) *creature.Creature {
+	c := creature.New(species, pos)
+	c.SetGridID(gridID)
+	if withMovement {
+		c.MovementProfile = &creature.MovementProfile{}
+	}
+	// Remplace Register par la méthode exacte de *entity.Manager si différente
+	w.Entities.Register(c)
+	return c
+}
+
+func TestSpecterAbility_ScalingAndAdjacentZone(t *testing.T) {
+	w := newTestWorldWithAdjacentZone(t)
+	ability := &SpecterAbility{}
+
+	c1 := addCreature(w, w.CurrentGridID, entity.Position{X: 0, Y: 0}, "wolf", "m1", false)
+	addCreature(w, w.CurrentGridID, entity.Position{X: 1, Y: 0}, "bear", "m2", false)
+	c3 := addCreature(w, "zone_adj", entity.Position{X: 0, Y: 0}, "wolf", "m1", false)
+
+	msg, err := ability.Execute(w, 0)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !strings.Contains(msg, "1 creature(s) fled") {
+		t.Fatalf("expected 1 creature to flee at level 0, got message: %q", msg)
+	}
+	if _, exists := w.Entities.Get(c1.GetID()); exists {
+		t.Fatalf("expected creature on current zone to flee at level 0")
+	}
+	if _, exists := w.Entities.Get(c3.GetID()); !exists {
+		t.Fatalf("expected adjacent zone creature not to flee at level 0")
+	}
+}
+
+func TestSpecterAbility_EvenCountPrefersIdenticalPairs(t *testing.T) {
+	w := newTestWorldWithAdjacentZone(t)
+	ability := &SpecterAbility{}
+
+	cPair1 := addCreature(w, w.CurrentGridID, entity.Position{X: 0, Y: 0}, "fox", "pair_a", false)
+	cPair2 := addCreature(w, w.CurrentGridID, entity.Position{X: 1, Y: 0}, "fox", "pair_a", false)
+	cSolo := addCreature(w, w.CurrentGridID, entity.Position{X: 2, Y: 0}, "stag", "solo_id", false)
+
+	_, err := ability.Execute(w, 1)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if _, exists := w.Entities.Get(cPair1.GetID()); exists {
+		t.Fatalf("expected first paired creature to flee")
+	}
+	if _, exists := w.Entities.Get(cPair2.GetID()); exists {
+		t.Fatalf("expected second paired creature to flee")
+	}
+	if _, exists := w.Entities.Get(cSolo.GetID()); !exists {
+		t.Fatalf("expected non-paired creature not to be chosen over a valid pair")
+	}
+}
+
+func TestBurrowerAbility_DecrementsLevelPerZone(t *testing.T) {
+	w := newTestWorldWithAdjacentZone(t)
+	ability := &BurrowerAbility{}
+
+	target := addCreature(w, "zone_adj", entity.Position{X: 1, Y: 1}, "boar", "", true)
+
+	msg, err := ability.Execute(w, 2)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	expectedDuration := applyLootScaling(3, 1)
+	if target.MovementProfile.Perception.TrackDuration != expectedDuration {
+		t.Fatalf("expected track duration %d (effective level 1), got %d", expectedDuration, target.MovementProfile.Perception.TrackDuration)
+	}
+	if !target.MovementProfile.Perception.LeavesTracks || target.MovementProfile.Perception.TrackType != "mud" {
+		t.Fatalf("expected mud tracks to be enabled on target creature")
+	}
+	if !strings.Contains(msg, "Eff.Lvl.1") {
+		t.Fatalf("expected message to mention Eff.Lvl.1, got %q", msg)
+	}
+}
+
+func TestLumiflyAbility_NoTargetReturnsMessageWithoutError(t *testing.T) {
+	w := newTestWorldWithAdjacentZone(t)
+	ability := &LumiflyAbility{}
+
+	msg, err := ability.Execute(w, 1)
+	if err != nil {
+		t.Fatalf("expected no blocking error when no target is found so item can be consumed, got %v", err)
+	}
+	if msg == "" {
+		t.Fatalf("expected a non-empty failure message")
+	}
+}
