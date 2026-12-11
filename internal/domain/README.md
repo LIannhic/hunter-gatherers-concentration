@@ -82,6 +82,9 @@ func (s *LifecycleSystem) Update(world *World) {
   - `Query` : Fonctions de recherche.
   - `TriggerLumiflyEffect` : Publie l'événement `lumifly_effect_triggered` avec les positions des Lumifly, le rayon et la durée restante du tour (`TurnTimer.Remaining`).
 - **`board/`** : Gestion de la géométrie et de la structure du monde
+  - `generator.go` : `LayoutGenerator` crée le réseau de zones du monde (Dream Plane) selon la difficulté.
+  - La génération a lieu au démarrage de chaque partie (`StartGameWithSlot` / `StartPlaytestGame`), pas au lancement de l'application.
+  - Les tailles de grilles augmentent progressivement du départ vers l'arrivée sur le chemin principal.
 - **`entity/`** : Gestion des identités (`ID`, `Type`), des états (`TileState`), et du manager
   - `TileState` : Hidden, Revealed, Matched, Blocked
   - `Type` : Resource, Creature, Structure, Artefact, Trap, Loot
@@ -447,10 +450,13 @@ Le moteur gère une unification réelle des transformations géométriques :
 ### Niveaux de Difficulté
 
 Le domaine définit quatre niveaux de difficulté influençant la génération, le rythme et l'agressivité :
-- **Easy** : Timer 15s, prévisualisation 1.3s, `MaxSafeReveals: 3`, `AggressionMult: 0.5`.
-- **Normal** : Timer 10s, prévisualisation 0.8s, `MaxSafeReveals: 2`, `AggressionMult: 1.0`.
-- **Hard** : Timer 5s, prévisualisation 0.3s, `MaxSafeReveals: 1`, `AggressionMult: 1.5`.
-- **Insane** : Timer 5s, prévisualisation 0.1s, `MaxSafeReveals: 0`, `AggressionMult: 2.0`.
+- **Easy** : Timer 15s, prévisualisation 1.3s, `MaxSafeReveals: 3`, `AggressionMult: 0.5`. Grilles : 3×3, 3×4, 4×3, 4×4.
+- **Normal** : Timer 10s, prévisualisation 0.8s, `MaxSafeReveals: 2`, `AggressionMult: 1.0`. Grilles : 3×4, 4×3, 4×4, 4×5, 5×4.
+- **Hard** : Timer 5s, prévisualisation 0.3s, `MaxSafeReveals: 1`, `AggressionMult: 1.5`. Grilles : 5×5, 5×6, 6×5, 6×6.
+- **Insane** : Timer 5s, prévisualisation 0.1s, `MaxSafeReveals: 0`, `AggressionMult: 2.0`. Grilles : 6×6 uniquement.
+
+La zone de départ et la zone de fin restent fixes à **6×6** pour accueillir les portails, quel que soit le niveau.
+Sur le chemin principal, la taille des grilles augmente progressivement du départ vers l'arrivée.
 
 **MaxSafeReveals** : Nombre de révélations "sûres" par créature avant que l'agressivité n'atteigne 100%. Formule : `increment = 100 / (MaxSafeReveals + 1)` par clic.
 **AggressionMult** : Multiplicateur global appliqué à l'agressivité totale (implémentation future).
