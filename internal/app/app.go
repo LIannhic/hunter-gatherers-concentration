@@ -91,7 +91,10 @@ func NewApplication() (*Application, error) {
 	app.Engine = domain.NewEngine(app.World)
 
 	// 3. Crée et interconnecte les grilles de zones
-	app.setupGrids()
+	// Désactivé : le monde est régénéré au démarrage de chaque partie
+	// dans StartGameWithSlot() / StartPlaytestGame(). Générer ici au
+	// lancement de l'application est redondant.
+	// app.setupGrids()
 
 	// 4. Couche Infrastructure & Persistance (dossier ./saves sur Desktop, LocalStorage sur Web)
 	app.Assets = assets.NewManager()

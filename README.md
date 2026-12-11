@@ -37,6 +37,25 @@ Chaque zone (grille) est remplie selon un pool commun de créatures, ressources 
 
 Cette répartition garantit une diversité maximale tout en laissant la part belle au hasard.
 
+### Génération du Monde (Plan Onirique)
+
+Le monde est généré au démarrage de chaque partie (pas au lancement de l'application) via `LayoutGenerator` :
+
+- **Moment de génération** : `StartGameWithSlot()` et `StartPlaytestGame()` appellent respectivement `World.GenerateLayout()` et `World.GeneratePlaytestLayout()`.
+- **Zone de départ et d'arrivée** : Toujours 6×6 pour accueillir les portails, quel que soit le niveau.
+- **Progression du départ vers l'arrivée** : Sur le chemin principal, la taille des grilles augmente avec la position dans le parcours.
+- **Aucune impasse** sur la zone de fin.
+
+#### Tailles de grilles par difficulté
+
+| Difficulté | Tailles possibles (largeur × hauteur) |
+|------------|---------------------------------------|
+| Easy | 3×3, 3×4, 4×3, 4×4 |
+| Normal | 3×4, 4×3, 4×4, 4×5, 5×4 |
+| Hard | 5×5, 5×6, 6×5, 6×6 |
+| Insane | 6×6 uniquement |
+
+
 ### Modes de jeu à l'écran titre
 
 L'écran titre propose deux modes de jeu principaux :

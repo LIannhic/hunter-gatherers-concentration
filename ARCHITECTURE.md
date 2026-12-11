@@ -280,6 +280,42 @@ Cela corrige le bug où les Stone Wardens (et autres) bougeaient dans toutes les
 
 ---
 
+### Génération du monde (LayoutGenerator)
+
+Le `LayoutGenerator` (`internal/domain/board/generator.go`) est responsable de la création structurelle du monde (Dream Plane) : un réseau de zones interconnectées selon la difficulté choisie.
+
+#### Moment de génération
+
+Le monde n'est plus généré au lancement de l'application (`NewApplication`). L'appel à `setupGrids()` y a été désactivé. La génération a lieu uniquement au démarrage de chaque partie :
+
+- `StartGameWithSlot()` : appelle `World.GenerateLayout("dream_plane_1")`
+- `StartPlaytestGame()` : appelle `World.GeneratePlaytestLayout("playtest_plane")`
+
+Ensuite `StartGame()` peuplement les grilles via `spawnInitialEntities()` (structures + remplissage aléatoire).
+
+#### Tailles de grilles par difficulté
+
+Les tailles sont définies explicitement par `getZoneSizes()` (liste triée par surface croissante) :
+
+| Difficulté | Tailles possibles (largeur × hauteur) |
+|------------|---------------------------------------|
+| Easy | 3×3, 3×4, 4×3, 4×4 |
+| Normal | 3×4, 4×3, 4×4, 4×5, 5×4 |
+| Hard | 5×5, 5×6, 6×5, 6×6 |
+| Insane | 6×6 uniquement |
+
+#### Progression du départ vers l'arrivée
+
+Sur le chemin principal, la taille des grilles augmente progressivement avec la position dans le parcours (`pickSizeProgressive`). Plus le joueur avance vers la zone finale, plus les grilles sont grandes.
+
+La zone de départ et la zone finale restent fixes à **6×6** pour accueillir les portails.
+
+#### Impasses
+
+Les chemins secondaires (impasses) ne sont jamais créés sur la zone de fin (`EndZoneID`).
+
+---
+
 ### Mode Playtest
 
 Le mode Playtest est un mode de test rapide qui utilise une grille unique de type **BiomeDefault** (6x6) sans zone de départ/arrivée ni portail portable.

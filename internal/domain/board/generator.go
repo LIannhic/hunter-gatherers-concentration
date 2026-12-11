@@ -16,16 +16,13 @@ func NewLayoutGenerator() *LayoutGenerator {
 }
 
 // GenerateDreamPlane génère un réseau de zones interconnectées selon la difficulté choisie.
+// Les tailles des grilles augmentent progressivement du départ vers l'arrivée.
 func (g *LayoutGenerator) GenerateDreamPlane(id string, level meta.DifficultyLevel, worldsCleared int) *DreamPlane {
 	plane := NewDreamPlane(id)
 
 	// 1. Détermination de l'échelle de l'expédition
 	pathLength := g.calculatePathLength(level, worldsCleared)
-	minSize, maxSize := g.getZoneSizeRange(level)
-
-	getRandomSize := func() int {
-		return rand.Intn(maxSize-minSize+1) + minSize
-	}
+	sizes := g.getZoneSizes(level)
 
 	var pathZoneIDs []string
 
@@ -41,8 +38,10 @@ func (g *LayoutGenerator) GenerateDreamPlane(id string, level meta.DifficultyLev
 	for i := 0; i < pathLength; i++ {
 		biome := biomes[rand.Intn(len(biomes))]
 		gridID := fmt.Sprintf("zone_%d", i+1)
-		size := getRandomSize()
-		grid := NewGrid(gridID, size, size, biome)
+
+		// La taille augmente progressivement du départ vers l'arrivée
+		w, h := g.pickSizeProgressive(sizes, i, pathLength)
+		grid := NewGrid(gridID, w, h, biome)
 
 		prevID := pathZoneIDs[len(pathZoneIDs)-1]
 		dir, coords, ok := g.findAvailableDirectionAndCoords(plane, prevID)
@@ -70,8 +69,8 @@ func (g *LayoutGenerator) GenerateDreamPlane(id string, level meta.DifficultyLev
 		plane.EndZoneID = lastID
 	}
 
-	// 5. Ajout de chemins secondaires (impasses)
-	g.addDeadEnds(plane, pathZoneIDs, biomes, getRandomSize)
+	// 5. Ajout de chemins secondaires (impasses) — jamais sur la zone de fin
+	g.addDeadEnds(plane, pathZoneIDs, plane.EndZoneID, biomes, sizes)
 
 	// 6. Configuration des zones de sécurité (Portails)
 	g.SetupPortalArea(plane.Zones[plane.StartZoneID], true)
@@ -105,16 +104,46 @@ func (g *LayoutGenerator) calculatePathLength(level meta.DifficultyLevel, cleare
 	}
 }
 
-// getZoneSizeRange définit les dimensions min/max d'une grille.
-func (g *LayoutGenerator) getZoneSizeRange(level meta.DifficultyLevel) (int, int) {
+// getZoneSizes retourne la liste des tailles possibles pour une difficulté,
+// triées par surface croissante (largeur, hauteur).
+// Easy  : 3x3, 3x4, 4x3, 4x4
+// Normal: 3x4, 4x3, 4x4, 4x5, 5x4
+// Hard  : 5x5, 5x6, 6x5, 6x6
+// Insane: 6x6 uniquement
+func (g *LayoutGenerator) getZoneSizes(level meta.DifficultyLevel) [][2]int {
 	switch level {
 	case meta.LevelEasy:
-		return 3, 4
+		return [][2]int{{3, 3}, {3, 4}, {4, 3}, {4, 4}}
 	case meta.LevelNormal:
-		return 4, 5
-	default:
-		return 5, 6
+		return [][2]int{{3, 4}, {4, 3}, {4, 4}, {4, 5}, {5, 4}}
+	case meta.LevelInsane:
+		return [][2]int{{6, 6}}
+	default: // Hard
+		return [][2]int{{5, 5}, {5, 6}, {6, 5}, {6, 6}}
 	}
+}
+
+// pickSizeProgressive choisit une taille dans la liste en fonction de la position
+// dans le chemin (index sur total). Plus index est grand, plus la taille choisie
+// est grande, donnant une progression du départ vers l'arrivée.
+func (g *LayoutGenerator) pickSizeProgressive(sizes [][2]int, index, total int) (int, int) {
+	if len(sizes) == 0 {
+		return 6, 6
+	}
+	if total <= 1 {
+		s := sizes[len(sizes)/2]
+		return s[0], s[1]
+	}
+	// Répartition linéaire : index 0 -> taille 0, index total-1 -> taille dernière
+	idx := (index * (len(sizes) - 1)) / (total - 1)
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= len(sizes) {
+		idx = len(sizes) - 1
+	}
+	s := sizes[idx]
+	return s[0], s[1]
 }
 
 // findAvailableDirectionAndCoords localise un emplacement adjacent libre pour une nouvelle zone.
@@ -154,10 +183,22 @@ func (g *LayoutGenerator) findAvailableDirectionAndCoords(plane *DreamPlane, zon
 }
 
 // addDeadEnds injecte des zones optionnelles pour l'exploration.
-func (g *LayoutGenerator) addDeadEnds(plane *DreamPlane, path []string, biomes []BiomeType, sizeFunc func() int) {
+// Aucune impasse n'est créée sur la zone de fin (endZoneID).
+func (g *LayoutGenerator) addDeadEnds(plane *DreamPlane, path []string, endZoneID string, biomes []BiomeType, sizes [][2]int) {
 	numDeadEnds := rand.Intn(2) + 1
 	for i := 0; i < numDeadEnds; i++ {
-		parentID := path[rand.Intn(len(path))]
+		// Choisir un parent parmi les zones du chemin, sauf la zone de fin
+		var candidates []string
+		for _, p := range path {
+			if p != endZoneID {
+				candidates = append(candidates, p)
+			}
+		}
+		if len(candidates) == 0 {
+			continue
+		}
+
+		parentID := candidates[rand.Intn(len(candidates))]
 		dir, coords, ok := g.findAvailableDirectionAndCoords(plane, parentID)
 		if !ok {
 			continue
@@ -165,7 +206,8 @@ func (g *LayoutGenerator) addDeadEnds(plane *DreamPlane, path []string, biomes [
 
 		deadID := fmt.Sprintf("deadend_%d", i+1)
 		biome := biomes[rand.Intn(len(biomes))]
-		grid := NewGrid(deadID, sizeFunc(), sizeFunc(), biome)
+		s := sizes[rand.Intn(len(sizes))]
+		grid := NewGrid(deadID, s[0], s[1], biome)
 		plane.AddZone(grid)
 		plane.Coords[deadID] = coords
 		plane.Connect(parentID, deadID, dir)
