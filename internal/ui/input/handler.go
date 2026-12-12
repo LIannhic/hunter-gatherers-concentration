@@ -775,6 +775,37 @@ func (h *Handler) executePrimaryActionAt(x, y int) error {
 
 	state := ent.GetState()
 	if state&entity.Hidden != 0 {
+		// Zone de fin : un obélisque déjà basculé dans la séquence ne peut pas être révélé à nouveau
+		if h.world.DreamPlane != nil && gridID == h.world.DreamPlane.EndZoneID {
+			if ent.GetType() == entity.TypeStructure && ent.HasTag("obelisk") {
+				for _, step := range h.world.ObeliskSequence {
+					if step.Position == pos {
+						// Si les 4 obélisques sont basculés, le clic déclenche la validation de la séquence
+						if h.world.ObeliskFlipCount >= 4 {
+							success, cost, xpReward := h.world.VerifyObeliskSequence()
+							// Reset de la séquence pour une nouvelle tentative
+							h.world.ObeliskSequence = make([]domain.StructureSequenceStep, 0)
+							h.world.ObeliskFlipCount = 0
+							if success {
+								fmt.Printf("[OBELISK] ✅ Validation réussie ! +%d XP\n", xpReward)
+								if h.OnVictory != nil {
+									// Pas de victoire directe, juste un message de succès
+								}
+							} else {
+								fmt.Printf("[OBELISK] ❌ Validation échouée. Coût : %d mana. Nouvelle tentative possible.\n", cost)
+							}
+							return nil
+						}
+						fmt.Println("[OBELISK] Cet obélisque a déjà été basculé dans la séquence.")
+						return nil
+					}
+				}
+				// Empêcher les obélisques de la zone de fin d'entrer dans revealedEntities
+				// (pas de confirmation Match/Merge pour les structures)
+				return nil
+			}
+		}
+
 		// Vérifie si on a déjà révélé 2 tuiles ce tour
 		if len(h.revealedEntities) >= 2 {
 			fmt.Println("[INPUT] Déjà 2 tuiles révélées ce tour. Veuillez attendre la fin du traitement.")
@@ -864,6 +895,44 @@ func (h *Handler) executePrimaryActionAt(x, y int) error {
 			return nil
 		}
 
+		// Zone de fin : basculement des obélisques pour tenter de reproduire la séquence des dolmens
+		if h.world.DreamPlane != nil && gridID == h.world.DreamPlane.EndZoneID {
+			if ent.GetType() == entity.TypeStructure && ent.HasTag("obelisk") {
+				// Vérifier que cet obélisque n'a pas déjà été basculé
+				alreadyFlipped := false
+				for _, step := range h.world.ObeliskSequence {
+					if step.Position == pos {
+						alreadyFlipped = true
+						break
+					}
+				}
+				if !alreadyFlipped {
+					// Calculer la direction de flip basée sur la position du clic
+					flipDir := h.calculateFlipDirectionAt(x, y, gridID)
+					_, _ = h.world.FlipTile(gridID, pos, flipDir, "obelisk_sequence")
+					// Enregistrer l'étape dans la séquence du joueur
+					h.world.ObeliskSequence = append(h.world.ObeliskSequence, domain.StructureSequenceStep{
+						Position: pos,
+						FlipDir:  flipDir,
+					})
+					h.world.ObeliskFlipCount++
+					fmt.Printf("[OBELISK] Obélisque basculé en %v (sens %s) - %d/4\n", pos, flipDir, h.world.ObeliskFlipCount)
+
+					// Réinitialiser le timer
+					if h.world.TurnTimer != nil {
+						h.world.TurnTimer.Reset()
+					}
+
+					// Si les 4 obélisques sont basculés, annoncer le coût de validation
+					if h.world.ObeliskFlipCount >= 4 {
+						cost := 20 + h.world.ObeliskAttemptCount*10
+						fmt.Printf("[OBELISK] 4 obélisques basculés. Coût de validation : %d mana\n", cost)
+					}
+					return nil
+				}
+			}
+		}
+
 		if h.selectedTile != nil && h.selectedGridID == gridID && *h.selectedTile == pos {
 			// Déjà sélectionnée : on ne fait rien (le clic gauche ne peut pas désélectionner)
 			info := h.getEntityInfo(ent)
@@ -910,6 +979,34 @@ func (h *Handler) calculateFlipDirectionAt(x, y int, gridID string) domain.FlipD
 
 // handleActionButtonClick traite les clics sur les boutons d'action du Playmat.
 func (h *Handler) handleActionButtonClick(btnID actionbuttons.ButtonID) {
+	// Mode proposition séquence obélisque (zone de fin) : les boutons deviennent Cast/Abort
+	if h.world.IsObeliskProposalActive() {
+		switch btnID {
+		case actionbuttons.BtnMatch, actionbuttons.BtnMerge:
+			// Cast : valider la séquence des obélisques
+			success, cost, xpReward := h.world.VerifyObeliskSequence()
+			// Réinitialiser la séquence après tentative (succès ou échec)
+			h.world.ObeliskSequence = make([]domain.StructureSequenceStep, 0)
+			h.world.ObeliskFlipCount = 0
+			if success {
+				fmt.Printf("[OBELISK] ✅ Proposition réussie ! +%d XP\n", xpReward)
+			} else {
+				fmt.Printf("[OBELISK] ❌ Proposition échouée. Coût : %d mana\n", cost)
+			}
+			h.ClearSelection()
+			h.isProcessing = false
+			return
+		case actionbuttons.BtnSkip, actionbuttons.BtnEndTurn:
+			// Abort : annuler la tentative et réinitialiser la séquence
+			fmt.Println("[OBELISK] Proposition annulée par le joueur.")
+			h.world.ObeliskSequence = make([]domain.StructureSequenceStep, 0)
+			h.world.ObeliskFlipCount = 0
+			h.ClearSelection()
+			h.isProcessing = false
+			return
+		}
+	}
+
 	switch btnID {
 	case actionbuttons.BtnMatch:
 		fmt.Println("[ACTION] Bouton Match activé")
@@ -1129,14 +1226,19 @@ func (h *Handler) hideRevealedTiles() {
 		// On cache TOUTE la pile d'entités sur cette parcelle
 		for _, id := range plot.EntitiesID {
 			if ent, ok := h.world.Entities.Get(entity.ID(id)); ok {
-				if ent.GetState()&entity.Revealed != 0 {
-					flipDir := plot.Tilt.ToFlipDirection()
+				state := ent.GetState()
+				// Ne jamais cacher les structures dolmen et obelisk (gérées par la séquence
+				// ou par le joueur dans la zone de fin).
+				if ent.GetType() == entity.TypeStructure && (ent.HasTag("dolmen") || ent.HasTag("obelisk")) {
+					continue
+				}
+				if state&entity.Revealed != 0 && state&entity.Blocked == 0 {
 					// On ne flip réellement (animation) que l'entité au sommet pour éviter le chaos visuel,
 					// mais on change l'état logique de toutes les entités de la pile.
 					topID := plot.EntitiesID[len(plot.EntitiesID)-1]
 
 					if id == topID {
-						_, _ = h.world.FlipTile(gridID, pos, flipDir, "system_hide")
+						_, _ = h.world.FlipTile(gridID, pos, entity.FlipCenter, "system_hide")
 					} else {
 						ent.SetState(entity.Hidden)
 					}
@@ -1170,8 +1272,13 @@ func (h *Handler) hideAllTilesInGrid() {
 
 		for _, id := range plot.EntitiesID {
 			if ent, ok := h.world.Entities.Get(entity.ID(id)); ok {
-				if ent.GetState()&entity.Revealed != 0 {
-					flipDir := plot.Tilt.ToFlipDirection()
+				state := ent.GetState()
+				// Ne jamais cacher les structures dolmen et obelisk.
+				if ent.GetType() == entity.TypeStructure && (ent.HasTag("dolmen") || ent.HasTag("obelisk")) {
+					continue
+				}
+				if state&entity.Revealed != 0 && state&entity.Blocked == 0 {
+					flipDir := entity.FlipCenter
 
 					if id == topID {
 						_, _ = h.world.FlipTile(gridID, plot.Position, flipDir, "system_hide")

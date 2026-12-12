@@ -21,6 +21,7 @@ type Engine struct {
 	previewSystem  *PreviewSystem          // Référence pour les événements
 	lootSystem     *LootSystem
 	comboSystem    *ComboSystem
+	structureFlipSystem *StructureFlipSystem // Séquence des structures (dolmen/obelisk)
 	// Cache: true si la grille courante contient au moins une entité matchable (défaut: true = non vide)
 	hasMatchableEntities bool
 }
@@ -31,6 +32,7 @@ func NewEngine(world *World) *Engine {
 	prevSys := NewPreviewSystem()
 	lootSys := NewLootSystem(world)
 	comboSys := NewComboSystem(world)
+	structFlipSys := &StructureFlipSystem{}
 
 	e := &Engine{
 		world:                world,
@@ -45,6 +47,7 @@ func NewEngine(world *World) *Engine {
 			&TriggerSystem{},
 			&ToxicitySystem{},
 			&TrackSystem{},
+			structFlipSys, // Séquence des dolmens (zone de départ) et obélisques (zone de fin)
 			lootSys,
 			comboSys,
 		},
@@ -52,6 +55,7 @@ func NewEngine(world *World) *Engine {
 		previewSystem:  prevSys,
 		lootSystem:     lootSys,
 		comboSystem:    comboSys,
+		structureFlipSystem: structFlipSys,
 	}
 
 	// Lie l'engine au monde pour permettre aux systèmes de communiquer
@@ -85,6 +89,9 @@ func (e *Engine) Reset() {
 	}
 	if e.comboSystem != nil {
 		e.comboSystem.Reset()
+	}
+	if e.structureFlipSystem != nil {
+		e.structureFlipSystem.Reset()
 	}
 	e.hasMatchableEntities = true
 }
@@ -235,6 +242,11 @@ func (e *Engine) UpdateFrame(dt float64) {
 	// 6. Mise à jour des systèmes temps réel (PreviewSystem, etc.)
 	if e.previewSystem != nil {
 		e.previewSystem.Update(e.world)
+	}
+
+	// Séquençage visuel des dolmens (l'une après l'autre)
+	if e.structureFlipSystem != nil {
+		e.structureFlipSystem.UpdateFrame(e.world, dt)
 	}
 
 	// 7. Traitement de la queue des événements à chaque frame

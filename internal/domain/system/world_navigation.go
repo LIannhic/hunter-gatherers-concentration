@@ -343,6 +343,13 @@ func (w *World) GenerateLayout(id string) {
 		}
 	}
 
+	// Réinitialiser la séquence des dolmens pour la nouvelle partie
+	w.DolmenSequencePlayed = false
+	w.DolmenSequence = make([]StructureSequenceStep, 0)
+	w.ObeliskSequence = make([]StructureSequenceStep, 0)
+	w.ObeliskFlipCount = 0
+	w.ObeliskAttemptCount = 0
+
 	// Ajoute les autres zones (intermédiaires et impasses)
 	for id, grid := range w.DreamPlane.Zones {
 		found := false

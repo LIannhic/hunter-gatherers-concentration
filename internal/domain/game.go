@@ -69,6 +69,9 @@ type (
 	// Dream Plane (Mega-board structure)
 	DreamPlane = board.DreamPlane
 
+	// Séquence des structures (Dolmen / Obélisque)
+	StructureSequenceStep = system.StructureSequenceStep
+
 	// Event & State
 	Bus       = event.Bus
 	Event     = event.Event
