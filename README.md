@@ -55,6 +55,20 @@ Le monde est généré au démarrage de chaque partie (pas au lancement de l'app
 | Hard | 5×5, 5×6, 6×5, 6×6 |
 | Insane | 6×6 uniquement |
 
+### Séquence des structures (Dolmen / Obélisque)
+
+Dans la zone de départ (dolmens) et la zone de fin (obélisques), une mécanique de séquence de basculement est disponible :
+
+**Zone de départ** — Une seule fois par partie, si le joueur passe un tour dans la zone de commencement, les 4 tuiles dolmen basculent l'une après l'autre (face révélée → face cachée) dans un ordre aléatoire et avec un sens de bascule aléatoire. Le basculement neutre (SlopeFlat) est exclu. Après la séquence, les dolmens sont bloqués pour le reste de la partie. Cette séquence est mémorisée.
+
+**Zone de fin** — Les 4 tuiles obélisque sont générées face révélées. Le joueur les fait basculer face cachée une par une. Quand les 4 sont basculés, les boutons contextuels du Playmat deviennent :
+- MATCH / MERGE → **CAST** (valider la séquence)
+- SKIP / TURN → **ABORT** (annuler)
+
+Si le joueur réussit à reproduire la séquence des dolmens à l'identique (même ordre des positions, mêmes sens de bascule), il remporte **500 XP** et les obélisques sont bloqués. En cas d'échec, un coût en mana croissant (20 + 10 par tentative) est appliqué et les obélisques sont ré-révélés face visible pour une nouvelle tentative.
+
+Les structures dolmen et obélisque ne sont jamais affectées par la fermeture automatique des tuiles en fin de tour.
+
 
 ### Modes de jeu à l'écran titre
 

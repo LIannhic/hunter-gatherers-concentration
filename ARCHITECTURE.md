@@ -316,6 +316,40 @@ Les chemins secondaires (impasses) ne sont jamais créés sur la zone de fin (`E
 
 ---
 
+### Séquence des structures (Dolmen / Obélisque)
+
+Le `StructureFlipSystem` (`internal/domain/structure_flip_system.go`) gère le basculement séquentiel des structures dans les zones de portail.
+
+#### Zone de départ (dolmens)
+
+Une seule fois par partie, si le joueur passe un tour dans la zone de commencement, les 4 tuiles dolmen basculent l'une après l'autre (révélées → cachées) dans un ordre aléatoire avec un sens de bascule aléatoire. Le basculement neutre (`FlipCenter` / `SlopeFlat`) est exclu de la séquence.
+
+- Le séquençage est géré par l'EventBus via `StructureFlipSystem.UpdateFrame()` (un dolmen toutes les 30 frames ≈ 0,5s)
+- Après la séquence, les 4 dolmens sont bloqués (`Blocked`) et ne peuvent plus être pivotés par le joueur
+- La séquence (ordre des positions + sens de bascule) est stockée dans `World.DolmenSequence` pour comparaison ultérieure
+
+#### Zone de fin (obélisques)
+
+Les 4 tuiles obélisque sont générées face révélées. Le joueur les fait basculer face cachée une par une.
+
+Quand les 4 obélisques sont basculés, les boutons contextuels du Playmat changent :
+| Bouton | Label normal | Label proposition |
+|--------|-------------|-------------------|
+| MATCH | MATCH | CAST |
+| MERGE | MERGE | CAST |
+| SKIP | SKIP | ABORT |
+| TURN | TURN | ABORT |
+
+- **CAST** : compare la séquence du joueur (`ObeliskSequence`) avec la séquence des dolmens (`DolmenSequence`). Si correspondance exacte (même ordre des positions + mêmes sens de bascule) → **+500 XP** et les obélisques sont bloqués. Sinon → coût en mana croissant (20 + 10 par tentative) et les obélisques sont ré-révélés face visible.
+- **ABORT** : annule la tentative et réinitialise la séquence.
+- Les obélisques ne rentrent jamais dans `tilesFlippedThisTurn` et ne déclenchent pas les boutons Match/Merge normaux.
+
+#### Protection des structures
+
+Les structures dolmen et obélisque sont exclues de `HideAllUnmatchedTiles`, `hideRevealedTiles`, `hideAllTilesInGrid`, `SkipTurnCommand`, `hideEntityOnFail`, `MergeTilesCommand` et `hideEntityOnFailMerge`. Elles ne sont jamais cachées automatiquement à la fin du tour.
+
+---
+
 ### Mode Playtest
 
 Le mode Playtest est un mode de test rapide qui utilise une grille unique de type **BiomeDefault** (6x6) sans zone de départ/arrivée ni portail portable.
