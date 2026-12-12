@@ -24,6 +24,10 @@ func newTestWorldWithAdjacentZone(t *testing.T) *domain.World {
 	startGrid := board.NewGrid(plane.StartZoneID, 4, 4, board.BiomeForest)
 	adjGrid := board.NewGrid("zone_adj", 4, 4, board.BiomeForest)
 
+	w.Grids[plane.StartZoneID] = startGrid
+	w.Grids["zone_adj"] = adjGrid
+	w.GridOrder = append(w.GridOrder, plane.StartZoneID, "zone_adj")
+
 	plane.Zones = map[string]*board.Grid{
 		plane.StartZoneID: startGrid,
 		"zone_adj":        adjGrid,
