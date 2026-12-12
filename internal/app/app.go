@@ -151,6 +151,7 @@ func NewApplication() (*Application, error) {
 		func() float64 { return app.Input.GetVictoryTimerProgress() },
 		func() bool { return app.Input.IsVictoryTimerActive() },
 		func() bool { return app.Input.IsPortalMatch() },
+		func() bool { return app.World.IsObeliskProposalActive() },
 	)
 	app.Renderer.ActionButtons = btnManager
 	app.Input.SetActionButtonsManager(btnManager)

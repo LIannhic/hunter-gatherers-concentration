@@ -17,6 +17,7 @@ func TestNewManager(t *testing.T) {
 		func() float64 { return 0 },
 		func() bool { return false },
 		func() bool { return false },
+		func() bool { return false },
 	)
 	states := m.ComputeStates()
 	if len(states) != 4 {
@@ -32,6 +33,7 @@ func TestButtonActivationAtRest(t *testing.T) {
 		func() float64 { return 0 },
 		func() bool { return false },
 		func() float64 { return 0 },
+		func() bool { return false },
 		func() bool { return false },
 		func() bool { return false },
 	)
@@ -63,6 +65,7 @@ func TestButtonActivationWhenTwoTilesRevealed(t *testing.T) {
 		func() float64 { return 0 },
 		func() bool { return false },
 		func() bool { return false },
+		func() bool { return false },
 	)
 	states := m.ComputeStates()
 
@@ -82,6 +85,7 @@ func TestBaseCoordinates(t *testing.T) {
 		func() float64 { return 0 },
 		func() bool { return false },
 		func() float64 { return 0 },
+		func() bool { return false },
 		func() bool { return false },
 		func() bool { return false },
 	)
@@ -115,6 +119,7 @@ func TestImpairmentScrambling(t *testing.T) {
 		func() float64 { return 0 },
 		func() bool { return false },
 		func() bool { return false },
+		func() bool { return false },
 	)
 	states := m.ComputeStates()
 
@@ -138,6 +143,7 @@ func TestHitTest(t *testing.T) {
 		func() float64 { return 0.3 },
 		func() bool { return false },
 		func() float64 { return 0 },
+		func() bool { return false },
 		func() bool { return false },
 		func() bool { return false },
 	)
@@ -168,6 +174,7 @@ func TestVictoryEndTurn(t *testing.T) {
 		func() float64 { return 0.7 },
 		func() bool { return true },
 		func() bool { return false },
+		func() bool { return false },
 	)
 	states := m.ComputeStates()
 	if states[BtnEndTurn].Label != "END GAME" {
@@ -191,6 +198,7 @@ func TestTimerPanicSetsSkipAlert(t *testing.T) {
 		func() float64 { return 0 },
 		func() bool { return false },
 		func() bool { return false },
+		func() bool { return false },
 	)
 	states := m.ComputeStates()
 	if !states[BtnSkip].FillAlert {
@@ -209,6 +217,7 @@ func TestAgnosiaSetsAllScrambled(t *testing.T) {
 		func() float64 { return 0 },
 		func() bool { return false },
 		func() float64 { return 0 },
+		func() bool { return false },
 		func() bool { return false },
 		func() bool { return false },
 	)
@@ -231,6 +240,7 @@ func TestAphasiaAltersLabels(t *testing.T) {
 		func() float64 { return 0 },
 		func() bool { return false },
 		func() float64 { return 0 },
+		func() bool { return false },
 		func() bool { return false },
 		func() bool { return false },
 	)
@@ -265,6 +275,7 @@ func TestRevealedEntitiesPropagation(t *testing.T) {
 		func() float64 { return 0 },
 		func() bool { return false },
 		func() bool { return false },
+		func() bool { return false },
 	)
 	states := m.ComputeStates()
 	for i := 0; i < 4; i++ {
@@ -287,6 +298,7 @@ func TestPortalMatchLabels(t *testing.T) {
 		func() float64 { return 0 },
 		func() bool { return false },
 		func() bool { return true }, // portal match
+		func() bool { return false },
 	)
 	states := m.ComputeStates()
 

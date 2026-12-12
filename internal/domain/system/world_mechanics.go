@@ -48,7 +48,9 @@ func (w *World) FlipTile(gridID string, pos board.Position, flipDir entity.FlipD
 
 	// 5. Basculement de l'état (Toggle Reveal/Hidden)
 	currentState := ent.GetState()
+	var newState entity.TileState
 	if currentState&entity.Revealed != 0 {
+		newState = entity.Hidden
 		ent.SetState(entity.Hidden)
 		// Décrémente le compteur species_anger si c'est une créature qui se cache
 		if c, ok := ent.(*creature.Creature); ok {
@@ -57,12 +59,16 @@ func (w *World) FlipTile(gridID string, pos board.Position, flipDir entity.FlipD
 			}
 		}
 	} else {
+		newState = entity.Revealed
 		ent.SetState(entity.Revealed)
 		// Incrémente le compteur species_anger si c'est une créature qui se révèle
 		if c, ok := ent.(*creature.Creature); ok {
 			w.RevealedBySpecies[c.Species]++
 		}
 	}
+
+	fmt.Printf("[FLIP-TILE] ent=%s pos=%v grid=%s état %s→%s flipDir=%s raison=%s\n",
+		topEntityID, pos, gridID, currentState, newState, flipDir, reason)
 
 	// 6. Transformation diédrique persistante (Composition globale)
 	currentTrans := ent.GetTransformation()
@@ -238,6 +244,8 @@ func (w *World) HideAllUnmatchedTiles() {
 		return
 	}
 
+	fmt.Printf("[HIDE-UNMATCHED] Début cache des tuiles non appairées sur grille %s\n", gridID)
+
 	for pos, plot := range grid.Plots {
 		if len(plot.EntitiesID) == 0 {
 			continue
@@ -247,20 +255,28 @@ func (w *World) HideAllUnmatchedTiles() {
 		if ent, exists := w.Entities.Get(entity.ID(topID)); exists {
 			state := ent.GetState()
 
+			// Ne jamais cacher les structures dolmen et obelisk :
+			// elles sont gérées par la séquence (zone de départ) ou par le joueur
+			// (zone de fin). HideAllUnmatchedTiles ne doit pas les affecter.
+			if ent.GetType() == entity.TypeStructure && (ent.HasTag("dolmen") || ent.HasTag("obelisk")) {
+				continue
+			}
+
 			// Si la tuile est visible mais pas encore validée (Matched)
-			if state&entity.Revealed != 0 && state&entity.Matched == 0 {
+			if state&entity.Revealed != 0 && state&entity.Matched == 0 && state&entity.Blocked == 0 {
 				// Modifie l'état logique (retourne la tuile)
-				_, _ = w.FlipTile(gridID, pos, plot.Tilt.ToFlipDirection(), "system_hide")
+				_, _ = w.FlipTile(gridID, pos, entity.FlipCenter, "system_hide")
 
 				// Notifie immédiatement le renderer graphique pour jouer l'animation de fermeture
 				w.EventBus.PublishImmediate(event.NewEntityRevealedEvent(
 					entity.Position(pos),
 					string(ent.GetID()),
 					gridID,
-					plot.Tilt.ToFlipDirection(),
+					entity.FlipCenter,
 					map[string]interface{}{"reason": "system_hide"},
 				))
 			}
 		}
 	}
+	fmt.Printf("[HIDE-UNMATCHED] Fin cache des tuiles non appairées sur grille %s\n", gridID)
 }

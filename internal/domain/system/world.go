@@ -1,6 +1,8 @@
 package system
 
 import (
+	"fmt"
+
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/board"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/component"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/creature"
@@ -10,6 +12,12 @@ import (
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/player"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/resource"
 )
+
+// StructureSequenceStep représente une étape de la séquence (position + sens de bascule).
+type StructureSequenceStep struct {
+	Position board.Position
+	FlipDir  entity.FlipDirection
+}
 
 // World contient tout l'état du jeu
 type World struct {
@@ -76,6 +84,138 @@ type World struct {
 
 	// Debug
 	Debug DebugState
+
+	// --- Séquence des structures (Dolmen / Obélisque) ---
+
+	// DolmenSequence : séquence aléatoire jouée par le jeu dans la zone de départ.
+	// Stockée pour comparaison avec la tentative du joueur dans la zone de fin.
+	DolmenSequence       []StructureSequenceStep
+	DolmenSequencePlayed bool // Une seule fois par partie
+
+	// ObeliskSequence : séquence tentée par le joueur dans la zone de fin.
+	ObeliskSequence []StructureSequenceStep
+	// ObeliskFlipCount : nombre d'obélisques déjà basculés par le joueur dans la tentative en cours.
+	ObeliskFlipCount int
+	// ObeliskAttemptCount : nombre de tentatives de résolution dans la zone de fin (coût croissant).
+	ObeliskAttemptCount int
+}
+
+// VerifyObeliskSequence vérifie si la séquence tentée par le joueur correspond à la séquence des dolmens.
+// Retourne true en cas de réussite, false sinon. Le coût en mana est déduit en cas de tentative.
+//
+// En cas de succès : les 4 obélisques sont bloqués (état Blocked) pour éviter de nouvelles propositions.
+// En cas d'échec : les 4 obélisques sont ré-initialisés face révélés (état Revealed).
+func (w *World) VerifyObeliskSequence() (success bool, cost int, xpReward int) {
+	if len(w.DolmenSequence) == 0 {
+		return false, 0, 0
+	}
+
+	if len(w.ObeliskSequence) != len(w.DolmenSequence) {
+		return false, 0, 0
+	}
+
+	// Coût croissant : 20 + 10 par tentative précédente
+	cost = 20 + w.ObeliskAttemptCount*10
+
+	// Vérifier que le joueur a assez de mana
+	if w.Player.Stats.Mana < cost {
+		return false, cost, 0
+	}
+
+	// Déduire le mana
+	w.Player.ConsumeMana(cost)
+	w.ObeliskAttemptCount++
+
+	// Comparer chaque étape : position et sens de bascule doivent correspondre exactement
+	success = true
+	for i := range w.DolmenSequence {
+		if w.ObeliskSequence[i].Position != w.DolmenSequence[i].Position ||
+			w.ObeliskSequence[i].FlipDir != w.DolmenSequence[i].FlipDir {
+			success = false
+			break
+		}
+	}
+
+	if success {
+		// Récompense en XP (fixe à 500)
+		xpReward = 500
+		w.Player.GainExperience(xpReward)
+		fmt.Printf("[OBELISK] ✅ Séquence réussie ! +%d XP\n", xpReward)
+
+		// Bloquer tous les obélisques pour éviter de nouvelles propositions
+		w.blockAllObelisks()
+		fmt.Println("[OBELISK] Tous les obélisques sont bloqués.")
+	} else {
+		// Échec : ré-révéler tous les obélisques face visible
+		w.revealAllObelisks()
+		fmt.Printf("[OBELISK] ❌ Séquence échouée. Tentative %d. Les obélisques sont ré-révélés.\n", w.ObeliskAttemptCount)
+	}
+
+	return success, cost, xpReward
+}
+
+// blockAllObelisks bloque toutes les tuiles obélisque sur la grille actuelle (état Blocked).
+func (w *World) blockAllObelisks() {
+	if w.DreamPlane == nil || w.CurrentGridID != w.DreamPlane.EndZoneID {
+		return
+	}
+	grid, ok := w.GetGrid(w.CurrentGridID)
+	if !ok {
+		return
+	}
+	for _, plot := range grid.Plots {
+		if len(plot.EntitiesID) == 0 {
+			continue
+		}
+		topID := plot.EntitiesID[len(plot.EntitiesID)-1]
+		ent, ok := w.Entities.Get(entity.ID(topID))
+		if !ok {
+			continue
+		}
+		if ent.GetType() == entity.TypeStructure && ent.HasTag("obelisk") {
+			state := ent.GetState()
+			ent.SetState(state | entity.Blocked)
+		}
+	}
+}
+
+// revealAllObelisks ré-révèle toutes les tuiles obélisque sur la grille actuelle (état Revealed, pas Blocked).
+func (w *World) revealAllObelisks() {
+	if w.DreamPlane == nil || w.CurrentGridID != w.DreamPlane.EndZoneID {
+		return
+	}
+	grid, ok := w.GetGrid(w.CurrentGridID)
+	if !ok {
+		return
+	}
+	for _, plot := range grid.Plots {
+		if len(plot.EntitiesID) == 0 {
+			continue
+		}
+		topID := plot.EntitiesID[len(plot.EntitiesID)-1]
+		ent, ok := w.Entities.Get(entity.ID(topID))
+		if !ok {
+			continue
+		}
+		if ent.GetType() == entity.TypeStructure && ent.HasTag("obelisk") {
+			state := ent.GetState()
+			state &^= entity.Blocked // Retirer le blocage s'il y en a
+			state |= entity.Revealed // Forcer face révélée
+			ent.SetState(state)
+		}
+	}
+}
+
+// IsObeliskProposalActive retourne vrai si les 4 obélisques ont été basculés par le joueur
+// et qu'il est en attente de proposition (Cast/Abort).
+func (w *World) IsObeliskProposalActive() bool {
+	if w.DreamPlane == nil {
+		return false
+	}
+	if w.CurrentGridID != w.DreamPlane.EndZoneID {
+		return false
+	}
+	return w.ObeliskFlipCount >= 4
 }
 
 type DebugState struct {
@@ -113,6 +253,8 @@ func NewWorld() *World {
 		lastTurnNumber:       0,
 		TurnTimer:            NewTurnTimer(meta.GetSettings(meta.LevelNormal).TurnTimerDuration),
 		RevealedBySpecies:    make(map[string]int),
+		DolmenSequence:       make([]StructureSequenceStep, 0),
+		ObeliskSequence:      make([]StructureSequenceStep, 0),
 		Debug: DebugState{
 			Difficulty: meta.GetSettings(meta.LevelNormal),
 			MessageSpeed: 1.0,

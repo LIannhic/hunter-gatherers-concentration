@@ -120,7 +120,11 @@ func (c *RevealTileCommand) Execute() error {
 		return err
 	}
 
-	c.World.AddFlippedTile(c.Position)
+	// Les structures (dolmen, obelisk, portail, etc.) ne comptent pas dans
+	// la mémoire tampon des tuiles retournées pour la comparaison d'association.
+	if ent.GetType() != entity.TypeStructure {
+		c.World.AddFlippedTile(c.Position)
+	}
 
 	return nil
 }
@@ -367,12 +371,19 @@ func (c *MatchTilesCommand) hideEntityOnFail(ent entity.Entity, gridID string, p
 	topID := plot.EntitiesID[len(plot.EntitiesID)-1]
 	if topID == string(ent.GetID()) {
 		// L'entité est au sommet : FlipTile gère l'animation + la transformation
-		_, _ = c.World.FlipTile(gridID, pos, plot.Tilt.ToFlipDirection(), "system_hide")
+		// Ne jamais basculer les structures dolmen et obelisk.
+		if ent.GetType() == entity.TypeStructure && (ent.HasTag("dolmen") || ent.HasTag("obelisk")) {
+			return
+		}
+		_, _ = c.World.FlipTile(gridID, pos, entity.FlipCenter, "system_hide")
 		c.World.EventBus.PublishImmediate(event.NewEntityRevealedEvent(
-			entity.Position(pos), string(ent.GetID()), gridID, plot.Tilt.ToFlipDirection(),
+			entity.Position(pos), string(ent.GetID()), gridID, entity.FlipCenter,
 			map[string]interface{}{"reason": "system_hide"}))
 	} else {
 		// L'entité est couverte (ex: Shadowstalker swap) : on change l'état directement
+		if ent.GetType() == entity.TypeStructure && (ent.HasTag("dolmen") || ent.HasTag("obelisk")) {
+			return
+		}
 		ent.SetState(entity.Hidden)
 	}
 }
@@ -523,11 +534,15 @@ func (c *MergeTilesCommand) Execute() error {
 				}
 				topID := plot.EntitiesID[len(plot.EntitiesID)-1]
 				if ent, exists := c.World.Entities.Get(entity.ID(topID)); exists {
-					if ent.GetState()&entity.Revealed != 0 {
-						// On ferme avec l'animation de pente
-						_, _ = c.World.FlipTile(c.GridID, pos, plot.Tilt.ToFlipDirection(), "system_hide")
+					if ent.GetState()&entity.Revealed != 0 && ent.GetState()&entity.Blocked == 0 {
+						// Ne jamais cacher les structures dolmen et obelisk.
+						if ent.GetType() == entity.TypeStructure && (ent.HasTag("dolmen") || ent.HasTag("obelisk")) {
+							continue
+						}
+						// On ferme avec un flip neutre (pas de topographie de biome)
+						_, _ = c.World.FlipTile(c.GridID, pos, entity.FlipCenter, "system_hide")
 						c.World.EventBus.PublishImmediate(event.NewEntityRevealedEvent(
-							entity.Position(pos), string(ent.GetID()), c.GridID, plot.Tilt.ToFlipDirection(),
+							entity.Position(pos), string(ent.GetID()), c.GridID, entity.FlipCenter,
 							map[string]interface{}{"reason": "system_hide"}))
 					}
 				}
@@ -594,12 +609,19 @@ func (c *MergeTilesCommand) hideEntityOnFailMerge(ent entity.Entity, grid *board
 	topID := plot.EntitiesID[len(plot.EntitiesID)-1]
 	if topID == string(ent.GetID()) {
 		// L'entité est au sommet : FlipTile gère l'animation + la transformation
-		_, _ = c.World.FlipTile(c.GridID, pos, plot.Tilt.ToFlipDirection(), "system_hide")
+		// Ne jamais basculer les structures dolmen et obelisk.
+		if ent.GetType() == entity.TypeStructure && (ent.HasTag("dolmen") || ent.HasTag("obelisk")) {
+			return
+		}
+		_, _ = c.World.FlipTile(c.GridID, pos, entity.FlipCenter, "system_hide")
 		c.World.EventBus.PublishImmediate(event.NewEntityRevealedEvent(
-			entity.Position(pos), string(ent.GetID()), c.GridID, plot.Tilt.ToFlipDirection(),
+			entity.Position(pos), string(ent.GetID()), c.GridID, entity.FlipCenter,
 			map[string]interface{}{"reason": "system_hide"}))
 	} else {
 		// L'entité est couverte (ex: Shadowstalker swap) : on change l'état directement
+		if ent.GetType() == entity.TypeStructure && (ent.HasTag("dolmen") || ent.HasTag("obelisk")) {
+			return
+		}
 		ent.SetState(entity.Hidden)
 	}
 }
@@ -693,8 +715,12 @@ func (c *SkipTurnCommand) Execute() error {
 				state := ent.GetState()
 
 				// Cache et anime toutes les tuiles révélées qui ne sont pas validées
-				if state&entity.Revealed != 0 && state&entity.Matched == 0 {
-					_, _ = c.World.FlipTile(gridID, pos, plot.Tilt.ToFlipDirection(), "system_hide")
+				if state&entity.Revealed != 0 && state&entity.Matched == 0 && state&entity.Blocked == 0 {
+					// Ne jamais cacher les structures dolmen et obelisk.
+					if ent.GetType() == entity.TypeStructure && (ent.HasTag("dolmen") || ent.HasTag("obelisk")) {
+						continue
+					}
+					_, _ = c.World.FlipTile(gridID, pos, entity.FlipCenter, "system_hide")
 
 					c.World.EventBus.PublishImmediate(event.NewEntityRevealedEvent(
 						entity.Position(pos),

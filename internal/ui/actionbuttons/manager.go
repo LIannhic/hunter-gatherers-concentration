@@ -54,6 +54,7 @@ type Manager struct {
 	getVictoryProgress   func() float64 // 0.0 → 1.0 (V0.2)
 	isVictoryActive      func() bool    // true si portail déployé (V0.2)
 	isPortalMatch        func() bool    // true si duo de portails sélectionnés
+	isObeliskProposal    func() bool    // true si 4 obélisques basculés, en attente de proposition
 
 	// Base coordinates (fixed by UI spec)
 	baseCoords [btnCount]struct{ x, y float64 }
@@ -78,7 +79,7 @@ type Manager struct {
 // getRevealedTileCount doit retourner le nombre de tuiles révélées ce tour.
 // getPlayer doit retourner le joueur courant (pour les StatusEffects).
 // getTimerProgress / getTimerPanic fournissent l'état du compte à rebours temps réel.
-func NewManager(getRevealedTileCount func() int, getRevealedEntities func() []string, getPlayer func() *player.Player, getTimerProgress func() float64, getTimerPanic func() bool, getVictoryProgress func() float64, isVictoryActive func() bool, isPortalMatch func() bool) *Manager {
+func NewManager(getRevealedTileCount func() int, getRevealedEntities func() []string, getPlayer func() *player.Player, getTimerProgress func() float64, getTimerPanic func() bool, getVictoryProgress func() float64, isVictoryActive func() bool, isPortalMatch func() bool, isObeliskProposal func() bool) *Manager {
 	m := &Manager{
 		getRevealedTileCount: getRevealedTileCount,
 		getRevealedEntities:  getRevealedEntities,
@@ -88,6 +89,7 @@ func NewManager(getRevealedTileCount func() int, getRevealedEntities func() []st
 		getVictoryProgress:   getVictoryProgress,
 		isVictoryActive:      isVictoryActive,
 		isPortalMatch:        isPortalMatch,
+		isObeliskProposal:    isObeliskProposal,
 		baseCoords: [btnCount]struct{ x, y float64 }{
 			{ui.ActionBtn1X, ui.ActionBtn1Y},
 			{ui.ActionBtn2X, ui.ActionBtn2Y},
@@ -158,6 +160,20 @@ func (m *Manager) ComputeStates() [btnCount]ButtonState {
 		if m.isPortalMatch != nil && m.isPortalMatch() {
 			states[BtnEndTurn].Label = "STAY"
 		}
+	}
+
+	// --- PROPOSITION SÉQUENCE OBÉLISQUE (zone de fin) ---
+	// Quand les 4 obélisques sont basculés face cachée, le joueur peut proposer sa solution.
+	if m.isObeliskProposal != nil && m.isObeliskProposal() {
+		states[BtnMatch].Active = true
+		states[BtnMatch].Label = "CAST"
+		states[BtnMerge].Active = true
+		states[BtnMerge].Label = "CAST"
+		states[BtnSkip].Active = true
+		states[BtnSkip].Label = "ABORT"
+		states[BtnEndTurn].Active = true
+		states[BtnEndTurn].Label = "ABORT"
+		// Pas de remplissage timer pendant la proposition
 	}
 
 	// --- V0.2 : TRANSITION END GAME ---

@@ -85,6 +85,7 @@ func (s *LifecycleSystem) Update(world *World) {
   - `generator.go` : `LayoutGenerator` crée le réseau de zones du monde (Dream Plane) selon la difficulté.
   - La génération a lieu au démarrage de chaque partie (`StartGameWithSlot` / `StartPlaytestGame`), pas au lancement de l'application.
   - Les tailles de grilles augmentent progressivement du départ vers l'arrivée sur le chemin principal.
+  - `structure_flip_system.go` : `StructureFlipSystem` gère le basculement séquentiel des dolmens (zone de départ) et obélisques (zone de fin).
 - **`entity/`** : Gestion des identités (`ID`, `Type`), des états (`TileState`), et du manager
   - `TileState` : Hidden, Revealed, Matched, Blocked
   - `Type` : Resource, Creature, Structure, Artefact, Trap, Loot
