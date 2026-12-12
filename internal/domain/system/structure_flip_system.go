@@ -68,9 +68,6 @@ func (s *StructureFlipSystem) UpdateFrame(world *World, dt float64) {
 	const framesPerFlip = 30
 	s.sequenceTimer++
 
-	fmt.Printf("[STRUCTURE-FLIP-FRAME] timer=%d/%d index=%d/%d played=%v\n",
-		s.sequenceTimer, framesPerFlip, s.sequenceIndex, len(world.DolmenSequence), world.DolmenSequencePlayed)
-
 	if s.sequenceTimer < framesPerFlip {
 		return
 	}
