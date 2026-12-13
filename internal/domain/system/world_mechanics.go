@@ -278,7 +278,7 @@ func (w *World) HideAllUnmatchedTiles() {
 					entity.Position(pos),
 					string(ent.GetID()),
 					gridID,
-					plot.Tilt.ToFlipDirection(),
+					entity.FlipCenter,
 					map[string]interface{}{"reason": "system_hide"},
 				))
 			}

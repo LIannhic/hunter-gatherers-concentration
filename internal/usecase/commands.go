@@ -377,7 +377,7 @@ func (c *MatchTilesCommand) hideEntityOnFail(ent entity.Entity, gridID string, p
 		}
 		_, _ = c.World.FlipTile(gridID, pos, plot.Tilt.ToFlipDirection(), "system_hide")
 		c.World.EventBus.PublishImmediate(event.NewEntityRevealedEvent(
-			entity.Position(pos), string(ent.GetID()), gridID, plot.Tilt.ToFlipDirection(),
+			entity.Position(pos), string(ent.GetID()), gridID, entity.FlipCenter,
 			map[string]interface{}{"reason": "system_hide"}))
 	} else {
 		// L'entité est couverte (ex: Shadowstalker swap) : on change l'état directement
@@ -542,7 +542,7 @@ func (c *MergeTilesCommand) Execute() error {
 						// On ferme avec un flip neutre (pas de topographie de biome)
 						_, _ = c.World.FlipTile(c.GridID, pos, plot.Tilt.ToFlipDirection(), "system_hide")
 						c.World.EventBus.PublishImmediate(event.NewEntityRevealedEvent(
-							entity.Position(pos), string(ent.GetID()), c.GridID, plot.Tilt.ToFlipDirection(),
+							entity.Position(pos), string(ent.GetID()), c.GridID, entity.FlipCenter,
 							map[string]interface{}{"reason": "system_hide"}))
 					}
 				}
@@ -615,7 +615,7 @@ func (c *MergeTilesCommand) hideEntityOnFailMerge(ent entity.Entity, grid *board
 		}
 		_, _ = c.World.FlipTile(c.GridID, pos, plot.Tilt.ToFlipDirection(), "system_hide")
 		c.World.EventBus.PublishImmediate(event.NewEntityRevealedEvent(
-			entity.Position(pos), string(ent.GetID()), c.GridID, plot.Tilt.ToFlipDirection(),
+			entity.Position(pos), string(ent.GetID()), c.GridID, entity.FlipCenter,
 			map[string]interface{}{"reason": "system_hide"}))
 	} else {
 		// L'entité est couverte (ex: Shadowstalker swap) : on change l'état directement
