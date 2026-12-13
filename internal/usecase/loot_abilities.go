@@ -2,7 +2,6 @@ package usecase
 
 import (
 	"errors"
-	"fmt"
 	"math"
 
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain"
@@ -14,9 +13,11 @@ import (
 )
 
 // LootAbility définit le contrat pour la capacité déclenchée par un objet de butin.
+// Execute retourne une clé de traduction i18n et ses arguments, afin que le texte
+// soit généré dynamiquement au rendu (prise en compte immédiate du changement de langue).
 type LootAbility interface {
 	CanExecute(world *domain.World) bool
-	Execute(world *domain.World, level int) (string, error)
+	Execute(world *domain.World, level int) (messageKey string, messageArgs []any, err error)
 }
 
 // applyLootScaling applique la formule (base * 2.2^niveau) pour l'augmentation des effets.
@@ -158,10 +159,10 @@ type DreamberryAbility struct{}
 
 func (a *DreamberryAbility) CanExecute(world *domain.World) bool { return true }
 
-func (a *DreamberryAbility) Execute(world *domain.World, level int) (string, error) {
+func (a *DreamberryAbility) Execute(world *domain.World, level int) (string, []any, error) {
 	amount := applyLootScaling(5, level)
 	world.Player.Heal(amount)
-	return fmt.Sprintf("Dreamberry consumed (Lvl.%d): +%d health.", level, amount), nil
+	return "loot.dreamberry", []any{level, amount}, nil
 }
 
 // --- ABILITY : MOONSTONE ---
@@ -170,10 +171,10 @@ type MoonstoneAbility struct{}
 
 func (a *MoonstoneAbility) CanExecute(world *domain.World) bool { return true }
 
-func (a *MoonstoneAbility) Execute(world *domain.World, level int) (string, error) {
+func (a *MoonstoneAbility) Execute(world *domain.World, level int) (string, []any, error) {
 	amount := applyLootScaling(5, level)
 	world.Player.RestoreSanity(amount)
-	return fmt.Sprintf("Moonstone consumed (Lvl.%d): +%d sanity.", level, amount), nil
+	return "loot.moonstone", []any{level, amount}, nil
 }
 
 // --- ABILITY : CRYSTAL SHARD ---
@@ -182,10 +183,10 @@ type CrystalShardAbility struct{}
 
 func (a *CrystalShardAbility) CanExecute(world *domain.World) bool { return true }
 
-func (a *CrystalShardAbility) Execute(world *domain.World, level int) (string, error) {
+func (a *CrystalShardAbility) Execute(world *domain.World, level int) (string, []any, error) {
 	amount := applyLootScaling(5, level)
 	world.Player.RestoreMana(amount)
-	return fmt.Sprintf("Crystal Shard consumed (Lvl.%d): +%d mana.", level, amount), nil
+	return "loot.crystal_shard", []any{level, amount}, nil
 }
 
 // --- ABILITY : WHISPERING HERB ---
@@ -194,8 +195,8 @@ type WhisperingHerbAbility struct{}
 
 func (a *WhisperingHerbAbility) CanExecute(world *domain.World) bool { return true }
 
-func (a *WhisperingHerbAbility) Execute(world *domain.World, level int) (string, error) {
-	return "A whispering herb whispers a soothing secret...", nil
+func (a *WhisperingHerbAbility) Execute(world *domain.World, level int) (string, []any, error) {
+	return "loot.whispering_herb", nil, nil
 }
 
 // --- ABILITY : SPECTER ---
@@ -206,7 +207,7 @@ func (a *SpecterAbility) CanExecute(world *domain.World) bool {
 	return world != nil && world.CurrentGridID != ""
 }
 
-func (a *SpecterAbility) Execute(world *domain.World, level int) (string, error) {
+func (a *SpecterAbility) Execute(world *domain.World, level int) (string, []any, error) {
 	if level < 0 {
 		level = 0
 	}
@@ -233,9 +234,9 @@ func (a *SpecterAbility) Execute(world *domain.World, level int) (string, error)
 	}
 
 	if fledCount == 0 {
-		return "The Specter's call faded — no suitable creatures found nearby.", nil
+		return "loot.specter_no_creatures", nil, nil
 	}
-	return fmt.Sprintf("Specter used (Lvl.%d): %d creature(s) fled.", level, fledCount), nil
+	return "loot.specter", []any{level, fledCount}, nil
 }
 
 // --- ABILITY : BURROWER ---
@@ -246,7 +247,7 @@ func (a *BurrowerAbility) CanExecute(world *domain.World) bool {
 	return world != nil && world.CurrentGridID != ""
 }
 
-func (a *BurrowerAbility) Execute(world *domain.World, level int) (string, error) {
+func (a *BurrowerAbility) Execute(world *domain.World, level int) (string, []any, error) {
 	if level < 0 {
 		level = 0
 	}
@@ -272,11 +273,11 @@ func (a *BurrowerAbility) Execute(world *domain.World, level int) (string, error
 			c.MovementProfile.Perception.TrackType = "mud"
 			c.MovementProfile.Perception.TrackDuration = duration
 
-			return fmt.Sprintf("Burrower activated (Eff.Lvl.%d): a creature will leave mud trails for %d moves.", effectiveLevel, duration), nil
+			return "loot.burrower", []any{effectiveLevel, duration}, nil
 		}
 	}
 
-	return "Burrower dug into the earth — no valid creature found.", nil
+	return "loot.burrower_no_creature", nil, nil
 }
 
 // --- ABILITY : SHADOWSTALKER ---
@@ -285,10 +286,10 @@ type ShadowstalkerAbility struct{}
 
 func (a *ShadowstalkerAbility) CanExecute(world *domain.World) bool { return true }
 
-func (a *ShadowstalkerAbility) Execute(world *domain.World, level int) (string, error) {
+func (a *ShadowstalkerAbility) Execute(world *domain.World, level int) (string, []any, error) {
 	turns := applyLootScaling(1, level)
 	world.Player.ImmunityTurns = turns
-	return fmt.Sprintf("You feel evanescent for %d turns.", turns), nil
+	return "loot.shadowstalker", []any{turns}, nil
 }
 
 // --- ABILITY : MOSS MONKEY ---
@@ -311,7 +312,7 @@ func (a *MossMonkeyAbility) CanExecute(world *domain.World) bool {
 	return false
 }
 
-func (a *MossMonkeyAbility) Execute(world *domain.World, level int) (string, error) {
+func (a *MossMonkeyAbility) Execute(world *domain.World, level int) (string, []any, error) {
 	gridID := world.CurrentGridID
 	grid, _ := world.GetGrid(gridID)
 
@@ -331,9 +332,9 @@ func (a *MossMonkeyAbility) Execute(world *domain.World, level int) (string, err
 	}
 
 	if trapsSpawned == 0 {
-		return "", errors.New("moss monkey unusable: no empty square on grid")
+		return "", nil, errors.New("moss monkey unusable: no empty square on grid")
 	}
-	return fmt.Sprintf("The Moss Monkey stirred! %d traps grew in empty spaces.", trapsSpawned), nil
+	return "loot.moss_monkey", []any{trapsSpawned}, nil
 }
 
 // --- ABILITY : STONEWARDEN ---
@@ -357,7 +358,7 @@ func (a *StonewardenAbility) CanExecute(world *domain.World) bool {
 	return false
 }
 
-func (a *StonewardenAbility) Execute(world *domain.World, level int) (string, error) {
+func (a *StonewardenAbility) Execute(world *domain.World, level int) (string, []any, error) {
 	gridID := world.CurrentGridID
 	grid, _ := world.GetGrid(gridID)
 
@@ -378,8 +379,8 @@ func (a *StonewardenAbility) Execute(world *domain.World, level int) (string, er
 		}
 	}
 
-	if targetPlot == nil {
-		return "", errors.New("stonewarden unusable: no tile stack found")
+    if targetPlot == nil {
+		return "", nil, errors.New("stonewarden unusable: no tile stack found")
 	}
 
 	directions := []board.Position{
@@ -438,7 +439,7 @@ func (a *StonewardenAbility) Execute(world *domain.World, level int) (string, er
 	// Sauvegarde de l'état final de la parcelle d'origine
 	grid.Plots[sourcePos] = targetPlot
 
-	return fmt.Sprintf("[STONEWARDEN] Earthquake at (%d,%d)! Stack scatter complete.", sourcePos.X, sourcePos.Y), nil
+	return "loot.stonewarden", []any{sourcePos.X, sourcePos.Y}, nil
 }
 
 // --- ABILITY : FLEEING SPRITE ---
@@ -447,11 +448,10 @@ type FleeingSpriteAbility struct{}
 
 func (a *FleeingSpriteAbility) CanExecute(world *domain.World) bool { return true }
 
-func (a *FleeingSpriteAbility) Execute(world *domain.World, level int) (string, error) {
-	fmt.Println("[ABILITY] Activation du Fleeing Sprite - ThreatVisionTurns set based on level")
+func (a *FleeingSpriteAbility) Execute(world *domain.World, level int) (string, []any, error) {
 	turns := applyLootScaling(1, level)
 	world.Player.ThreatVisionTurns = turns
-	return fmt.Sprintf("The Fleeing Sprite's glow reveals predator intentions for %d turns.", turns), nil
+	return "loot.fleeing_sprite", []any{turns}, nil
 }
 
 // --- ABILITY : FLUTTERWING ---
@@ -460,54 +460,54 @@ type FlutterwingAbility struct{}
 
 func (a *FlutterwingAbility) CanExecute(world *domain.World) bool { return true }
 
-func (a *FlutterwingAbility) Execute(world *domain.World, level int) (string, error) {
+func (a *FlutterwingAbility) Execute(world *domain.World, level int) (string, []any, error) {
 	sanityRestoration := applyLootScaling(10, level)
 	turns := applyLootScaling(3, level)
 	world.Player.RestoreSanity(sanityRestoration)
 	world.Player.GraceTurns = turns
-	return fmt.Sprintf("A soothing breeze enfolds you (+%d Sanity). Creatures will hesitate to attack you for %d turns.", sanityRestoration, turns), nil
+	return "loot.flutterwing", []any{sanityRestoration, turns}, nil
 }
 
 // --- ABILITY : MOSS TRUFFLE ---
 type MossTruffleAbility struct{}
 
 func (a *MossTruffleAbility) CanExecute(world *domain.World) bool { return true }
-func (a *MossTruffleAbility) Execute(world *domain.World, level int) (string, error) {
+func (a *MossTruffleAbility) Execute(world *domain.World, level int) (string, []any, error) {
 	amount := applyLootScaling(15, level)
 	world.Player.Heal(amount)
-	return fmt.Sprintf("Moss truffle consumed (Lvl.%d): a woody flavor regenerates your body (+%d HP).", level, amount), nil
+	return "loot.moss_truffle", []any{level, amount}, nil
 }
 
 // --- ABILITY : ECHO CRYSTAL ---
 type EchoCrystalAbility struct{}
 
 func (a *EchoCrystalAbility) CanExecute(world *domain.World) bool { return true }
-func (a *EchoCrystalAbility) Execute(world *domain.World, level int) (string, error) {
+func (a *EchoCrystalAbility) Execute(world *domain.World, level int) (string, []any, error) {
 	amount := applyLootScaling(15, level)
 	world.Player.RestoreMana(amount)
-	return fmt.Sprintf("Echo crystal absorbed (Lvl.%d): resonates with your inner energy (+%d Mana).", level, amount), nil
+	return "loot.echo_crystal", []any{level, amount}, nil
 }
 
 // --- ABILITY : VOID BLOOM ---
 type VoidBloomAbility struct{}
 
 func (a *VoidBloomAbility) CanExecute(world *domain.World) bool { return true }
-func (a *VoidBloomAbility) Execute(world *domain.World, level int) (string, error) {
+func (a *VoidBloomAbility) Execute(world *domain.World, level int) (string, []any, error) {
 	amount := applyLootScaling(15, level)
 	world.Player.RestoreSanity(amount)
-	return fmt.Sprintf("Void bloom consumed (Lvl.%d): an ethereal essence calms your mind (+%d Sanity).", level, amount), nil
+	return "loot.void_bloom", []any{level, amount}, nil
 }
 
 // --- ABILITY : SAND CORE ---
 type SandCoreAbility struct{}
 
 func (a *SandCoreAbility) CanExecute(world *domain.World) bool { return true }
-func (a *SandCoreAbility) Execute(world *domain.World, level int) (string, error) {
+func (a *SandCoreAbility) Execute(world *domain.World, level int) (string, []any, error) {
 	amount := applyLootScaling(5, level)
 	world.Player.Heal(amount)
 	world.Player.RestoreMana(amount)
 	world.Player.RestoreSanity(amount)
-	return fmt.Sprintf("Sand core absorbed (Lvl.%d): balanced energy (+%d to all stats).", level, amount), nil
+	return "loot.sand_core", []any{level, amount}, nil
 }
 
 // --- ABILITY : LUMIFLY ---
@@ -518,7 +518,7 @@ func (a *LumiflyAbility) CanExecute(world *domain.World) bool {
 	return world != nil && world.CurrentGridID != ""
 }
 
-func (a *LumiflyAbility) Execute(world *domain.World, level int) (string, error) {
+func (a *LumiflyAbility) Execute(world *domain.World, level int) (string, []any, error) {
 	if level < 0 {
 		level = 0
 	}
@@ -540,13 +540,13 @@ func (a *LumiflyAbility) Execute(world *domain.World, level int) (string, error)
 			}
 		}
 
-if len(centers) > 0 {
-	duration := 0.5 + float64(effectiveLevel)*0.25
-	radius := (0.5 + float64(effectiveLevel)/6.0) * math.Sqrt(2)
-	world.TriggerLumiflyEffect(z.gridID, centers, radius, duration)
-	return fmt.Sprintf("Lumifly released %d golden wave(s) (Eff.Lvl.%d)", len(centers), effectiveLevel), nil
-}
+	if len(centers) > 0 {
+		duration := 0.5 + float64(effectiveLevel)*0.25
+		radius := (0.5 + float64(effectiveLevel)/6.0) * math.Sqrt(2)
+		world.TriggerLumiflyEffect(z.gridID, centers, radius, duration)
+		return "loot.lumifly", []any{len(centers), effectiveLevel}, nil
+	}
 	}
 
-	return "No Lumifly responded nearby — the charm faded.", nil
+	return "loot.lumifly_none", nil, nil
 }

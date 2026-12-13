@@ -31,6 +31,7 @@ const (
 	WorldGenerated     Type = "world_generated"
 	CreatureFled       Type = "creature_fled"
 	ItemMessage        Type = "item_message"
+	ItemMessageKeyed   Type = "item_message_keyed"
 	NavigationOpened   Type = "navigation_opened"
 	NavigationClosed   Type = "navigation_closed"
 	LevelUp            Type = "level_up"
@@ -44,6 +45,9 @@ const (
 	AmnesiaEnded   Type = "amnesia_ended"
 	// Playtest
 	GridRefilled Type = "grid_refilled"
+
+	// Langue
+	LanguageChanged Type = "language_changed"
 )
 
 // Event structure de base
@@ -289,6 +293,18 @@ func NewItemMessageEvent(message string) Event {
 	}
 }
 
+func NewItemMessageKeyedEvent(key string, args ...any) Event {
+	return Event{
+		Type:     ItemMessageKeyed,
+		SourceID: "item_message",
+		Payload: map[string]interface{}{
+			"key":      key,
+			"args":     args,
+		},
+		Timestamp: time.Now(),
+	}
+}
+
 func NewInventoryFullEvent() Event {
 	return Event{
 		Type:      InventoryFull,
@@ -510,6 +526,17 @@ func NewGridRefilledEvent(gridID string, pairCount int) Event {
 		Payload: map[string]interface{}{
 			"grid_id":    gridID,
 			"pair_count": pairCount,
+		},
+		Timestamp: time.Now(),
+	}
+}
+
+func NewLanguageChangedEvent(langCode string) Event {
+	return Event{
+		Type:     LanguageChanged,
+		SourceID: "language",
+		Payload: map[string]interface{}{
+			"lang": langCode,
 		},
 		Timestamp: time.Now(),
 	}

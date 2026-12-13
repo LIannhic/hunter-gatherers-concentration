@@ -3,6 +3,7 @@ package i18n
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"sync"
 
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/infrastructure/assets/locales"
@@ -65,6 +66,22 @@ func (m *Manager) GetLanguage() string {
 	return m.currentLang
 }
 
+// AvailableLanguages retourne la liste des codes de langues dont le
+// dictionnaire est déjà chargé (clés de m.locales). Cela reflète exactement
+// les fichiers JSON présents dans le dossier locales/.
+// La liste est triée par ordre alphabétique pour un affichage déterministe.
+func (m *Manager) AvailableLanguages() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	langs := make([]string, 0, len(m.locales))
+	for lang := range m.locales {
+		langs = append(langs, lang)
+	}
+	sort.Strings(langs)
+	return langs
+}
+
 // T retourne la traduction correspondant à la clé donnée dans la langue active.
 // Si la clé n'existe pas dans la langue active, utilise la langue de secours.
 // Si des arguments sont fournis, applique fmt.Sprintf.
@@ -100,4 +117,22 @@ func T(key string, args ...any) string {
 		return key
 	}
 	return Default.T(key, args...)
+}
+
+func (m *Manager) Format(msgID string, args ...any) string {
+	tmpl := m.T(msgID)
+	if len(args) == 0 {
+		return tmpl
+	}
+	return fmt.Sprintf(tmpl, args...)
+}
+
+func Format(msgID string, args ...any) string {
+	if Default == nil {
+		if len(args) == 0 {
+			return msgID
+		}
+		return fmt.Sprintf(msgID, args...)
+	}
+	return Default.Format(msgID, args...)
 }

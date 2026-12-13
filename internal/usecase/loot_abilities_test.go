@@ -1,7 +1,6 @@
 package usecase
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain"
@@ -56,18 +55,24 @@ func TestSpecterAbility_ScalingAndAdjacentZone(t *testing.T) {
 	ability := &SpecterAbility{}
 
 	c1 := addCreature(w, w.CurrentGridID, entity.Position{X: 0, Y: 0}, "wolf", "m1", false)
-	addCreature(w, w.CurrentGridID, entity.Position{X: 1, Y: 0}, "bear", "m2", false)
+	c2 := addCreature(w, w.CurrentGridID, entity.Position{X: 1, Y: 0}, "bear", "m2", false)
 	c3 := addCreature(w, "zone_adj", entity.Position{X: 0, Y: 0}, "wolf", "m1", false)
 
-	msg, err := ability.Execute(w, 0)
+	msgKey, args, err := ability.Execute(w, 0)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !strings.Contains(msg, "1 creature(s) fled") {
-		t.Fatalf("expected 1 creature to flee at level 0, got message: %q", msg)
+	if msgKey != "loot.specter" {
+		t.Fatalf("expected message key %q, got %q", "loot.specter", msgKey)
 	}
-	if _, exists := w.Entities.Get(c1.GetID()); exists {
-		t.Fatalf("expected creature on current zone to flee at level 0")
+	if len(args) != 2 || args[0] != 0 || args[1] != 1 {
+		t.Fatalf("expected args [0 1], got %v", args)
+	}
+
+	_, c1Exists := w.Entities.Get(c1.GetID())
+	_, c2Exists := w.Entities.Get(c2.GetID())
+	if c1Exists == c2Exists {
+		t.Fatalf("expected exactly one creature on current zone to flee at level 0 (c1=%v, c2=%v)", c1Exists, c2Exists)
 	}
 	if _, exists := w.Entities.Get(c3.GetID()); !exists {
 		t.Fatalf("expected adjacent zone creature not to flee at level 0")
@@ -82,7 +87,7 @@ func TestSpecterAbility_EvenCountPrefersIdenticalPairs(t *testing.T) {
 	cPair2 := addCreature(w, w.CurrentGridID, entity.Position{X: 1, Y: 0}, "fox", "pair_a", false)
 	cSolo := addCreature(w, w.CurrentGridID, entity.Position{X: 2, Y: 0}, "stag", "solo_id", false)
 
-	_, err := ability.Execute(w, 1)
+	_, _, err := ability.Execute(w, 1)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -104,7 +109,7 @@ func TestBurrowerAbility_DecrementsLevelPerZone(t *testing.T) {
 
 	target := addCreature(w, "zone_adj", entity.Position{X: 1, Y: 1}, "boar", "", true)
 
-	msg, err := ability.Execute(w, 2)
+	msgKey, args, err := ability.Execute(w, 2)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -115,20 +120,23 @@ func TestBurrowerAbility_DecrementsLevelPerZone(t *testing.T) {
 	if !target.MovementProfile.Perception.LeavesTracks || target.MovementProfile.Perception.TrackType != "mud" {
 		t.Fatalf("expected mud tracks to be enabled on target creature")
 	}
-	if !strings.Contains(msg, "Eff.Lvl.1") {
-		t.Fatalf("expected message to mention Eff.Lvl.1, got %q", msg)
+	if msgKey != "loot.burrower" {
+		t.Fatalf("expected message key %q, got %q", "loot.burrower", msgKey)
+	}
+	if len(args) != 2 || args[0] != 1 || args[1] != expectedDuration {
+		t.Fatalf("expected args [1 %d], got %v", expectedDuration, args)
 	}
 }
 
 func TestLumiflyAbility_NoTargetReturnsMessageWithoutError(t *testing.T) {
-	w := newTestWorldWithAdjacentZone(t)
-	ability := &LumiflyAbility{}
+ 	w := newTestWorldWithAdjacentZone(t)
+ 	ability := &LumiflyAbility{}
 
-	msg, err := ability.Execute(w, 1)
-	if err != nil {
-		t.Fatalf("expected no blocking error when no target is found so item can be consumed, got %v", err)
-	}
-	if msg == "" {
-		t.Fatalf("expected a non-empty failure message")
-	}
-}
+ 	msgKey, _, err := ability.Execute(w, 1)
+ 	if err != nil {
+ 		t.Fatalf("expected no blocking error when no target is found so item can be consumed, got %v", err)
+ 	}
+ 	if msgKey == "" {
+ 		t.Fatalf("expected a non-empty message key")
+ 	}
+ }

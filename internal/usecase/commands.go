@@ -375,7 +375,7 @@ func (c *MatchTilesCommand) hideEntityOnFail(ent entity.Entity, gridID string, p
 		if ent.GetType() == entity.TypeStructure && (ent.HasTag("dolmen") || ent.HasTag("obelisk")) {
 			return
 		}
-		_, _ = c.World.FlipTile(gridID, pos, entity.FlipCenter, "system_hide")
+		_, _ = c.World.FlipTile(gridID, pos, plot.Tilt.ToFlipDirection(), "system_hide")
 		c.World.EventBus.PublishImmediate(event.NewEntityRevealedEvent(
 			entity.Position(pos), string(ent.GetID()), gridID, entity.FlipCenter,
 			map[string]interface{}{"reason": "system_hide"}))
@@ -540,7 +540,7 @@ func (c *MergeTilesCommand) Execute() error {
 							continue
 						}
 						// On ferme avec un flip neutre (pas de topographie de biome)
-						_, _ = c.World.FlipTile(c.GridID, pos, entity.FlipCenter, "system_hide")
+						_, _ = c.World.FlipTile(c.GridID, pos, plot.Tilt.ToFlipDirection(), "system_hide")
 						c.World.EventBus.PublishImmediate(event.NewEntityRevealedEvent(
 							entity.Position(pos), string(ent.GetID()), c.GridID, entity.FlipCenter,
 							map[string]interface{}{"reason": "system_hide"}))
@@ -592,7 +592,7 @@ func (c *MergeTilesCommand) resolveFlipDir(ent entity.Entity, grid *board.Grid) 
 	if topID == string(ent.GetID()) {
 		return plot.Tilt.ToFlipDirection()
 	}
-	return entity.FlipCenter
+	return plot.Tilt.ToFlipDirection()
 }
 
 // hideEntityOnFailMerge recache une entité en cas d'échec de merge.
@@ -613,7 +613,7 @@ func (c *MergeTilesCommand) hideEntityOnFailMerge(ent entity.Entity, grid *board
 		if ent.GetType() == entity.TypeStructure && (ent.HasTag("dolmen") || ent.HasTag("obelisk")) {
 			return
 		}
-		_, _ = c.World.FlipTile(c.GridID, pos, entity.FlipCenter, "system_hide")
+		_, _ = c.World.FlipTile(c.GridID, pos, plot.Tilt.ToFlipDirection(), "system_hide")
 		c.World.EventBus.PublishImmediate(event.NewEntityRevealedEvent(
 			entity.Position(pos), string(ent.GetID()), c.GridID, entity.FlipCenter,
 			map[string]interface{}{"reason": "system_hide"}))
@@ -714,13 +714,19 @@ func (c *SkipTurnCommand) Execute() error {
 			if ent, exists := c.World.Entities.Get(entity.ID(topID)); exists {
 				state := ent.GetState()
 
+				// Dans la zone de départ et la zone de fin, on ne cache jamais les tuiles :
+				// elles restent dans leur état actuel.
+				if c.World.DreamPlane != nil && (gridID == c.World.DreamPlane.StartZoneID || gridID == c.World.DreamPlane.EndZoneID) {
+					continue
+				}
+
 				// Cache et anime toutes les tuiles révélées qui ne sont pas validées
 				if state&entity.Revealed != 0 && state&entity.Matched == 0 && state&entity.Blocked == 0 {
 					// Ne jamais cacher les structures dolmen et obelisk.
 					if ent.GetType() == entity.TypeStructure && (ent.HasTag("dolmen") || ent.HasTag("obelisk")) {
 						continue
 					}
-					_, _ = c.World.FlipTile(gridID, pos, entity.FlipCenter, "system_hide")
+					_, _ = c.World.FlipTile(gridID, pos, plot.Tilt.ToFlipDirection(), "system_hide")
 
 					c.World.EventBus.PublishImmediate(event.NewEntityRevealedEvent(
 						entity.Position(pos),
@@ -925,7 +931,7 @@ func (c *UseLootItemCommand) Execute() error {
 		return fmt.Errorf("les conditions d'utilisation pour %s ne sont pas remplies (aucune pile trouvée ?)", item.Name)
 	}
 
-	message, errAbility := ability.Execute(c.World, item.GetCumulationLevel())
+	messageKey, messageArgs, errAbility := ability.Execute(c.World, item.GetCumulationLevel())
 	if errAbility != nil {
 		return errAbility
 	}
@@ -935,8 +941,8 @@ func (c *UseLootItemCommand) Execute() error {
 		return fmt.Errorf("erreur lors de la suppression de l'objet : %w", err)
 	}
 
-	if message != "" {
-		c.World.EventBus.Publish(event.NewItemMessageEvent(message))
+	if messageKey != "" {
+		c.World.EventBus.Publish(event.NewItemMessageKeyedEvent(messageKey, messageArgs...))
 	}
 
 	fmt.Printf("[ITEM] %s utilisé (Ability activée) depuis l'emplacement %d\n", item.Name, c.ItemIndex)

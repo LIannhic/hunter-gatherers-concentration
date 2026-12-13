@@ -24,6 +24,7 @@ import (
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/actionbuttons"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/debug"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/hud"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/i18n"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/textutil"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/input"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/renderer"
@@ -284,6 +285,42 @@ func (app *Application) setupUserConfig() {
 			return
 		}
 		fmt.Println("[CONFIG] Boutons de l'écran titre révélés (config.json)")
+	}
+
+	// Câble le gestionnaire d'assets pour les drapeaux de langue.
+	app.TitleScreen.SetAssetsManager(app.Assets)
+
+	// Applique la langue sauvegardée (si non vide).
+	if cfg.Language != "" {
+		i18n.Default.SetLanguage(cfg.Language)
+		fmt.Printf("[CONFIG] Langue chargée : %s\n", cfg.Language)
+	}
+
+	// Met à jour le texte du bouton principal selon la langue chargée.
+	if app.hasSaves {
+		app.TitleScreen.ButtonText = i18n.T("menu.continue")
+	} else {
+		app.TitleScreen.ButtonText = i18n.T("menu.adventure")
+	}
+
+	// Câble le sélecteur de langue : sauvegarde le choix, applique la langue,
+	// publie l'événement et met à jour le texte du bouton principal.
+	app.TitleScreen.OnLanguageSelect = func(code string) {
+		app.UserConfig.Language = code
+		if err := app.ConfigStore.Save(app.UserConfig); err != nil {
+			fmt.Printf("[CONFIG] Échec de sauvegarde de la langue : %v\n", err)
+			return
+		}
+		i18n.Default.SetLanguage(code)
+		app.World.EventBus.PublishImmediate(event.NewLanguageChangedEvent(code))
+		fmt.Printf("[CONFIG] Langue changée : %s\n", code)
+
+		// Met à jour le texte du bouton principal selon la nouvelle langue.
+		if app.hasSaves {
+			app.TitleScreen.ButtonText = i18n.T("menu.continue")
+		} else {
+			app.TitleScreen.ButtonText = i18n.T("menu.adventure")
+		}
 	}
 }
 
@@ -1187,7 +1224,7 @@ func (app *Application) drawMenu(screen *ebiten.Image) {
 		// prémultiplié par Ebitengine et l'alpha n'aurait aucun effet visuel.
 		a := uint8(app.TitleScreen.ButtonAlpha()*255 + 0.5)
 		if a > 0 {
-			textutil.Draw(screen, "[ CHANGE PROFILE ]", 640-textutil.MeasureWidth("[ CHANGE PROFILE ]")/2, 405, color.NRGBA{R: 150, G: 150, B: 255, A: a})
+			textutil.Draw(screen, i18n.T("menu.change_profile"), 640-textutil.MeasureWidth(i18n.T("menu.change_profile"))/2, 405, color.NRGBA{R: 150, G: 150, B: 255, A: a})
 		}
 	}
 
@@ -1198,6 +1235,9 @@ func (app *Application) drawMenu(screen *ebiten.Image) {
 	if app.HUD.DiffSelection.IsVisible() {
 		app.HUD.DiffSelection.Render(screen)
 	}
+
+	// Fenêtre de sélection de langue (au premier plan, au-dessus de tout le reste).
+	app.TitleScreen.DrawLanguageWindow(screen)
 }
 
 // drawPlaying gère le rendu complet de l'arène de jeu, des calques d'inputs et du HUD.
@@ -1284,7 +1324,7 @@ func (app *Application) drawPlaying(screen *ebiten.Image) {
 	}
 
 	if app.World.Entities.Count() == 0 {
-		textutil.Draw(screen, "Press S to spawn entities", 200, 300, color.RGBA{255, 255, 0, 255})
+		textutil.Draw(screen, i18n.T("msg.spawn_entities"), 200, 300, color.RGBA{255, 255, 0, 255})
 	}
 }
 
@@ -1299,17 +1339,17 @@ func (app *Application) drawGameOver(screen *ebiten.Image) {
 	vector.DrawFilledRect(screen, float32(x), float32(y), float32(winW), float32(winH), color.RGBA{40, 20, 20, 255}, true)
 	vector.StrokeRect(screen, float32(x), float32(y), float32(winW), float32(winH), 3, color.RGBA{255, 100, 100, 255}, true)
 
-	textutil.Draw(screen, "GAME OVER", x+250, y+50, color.RGBA{255, 100, 100, 255})
-	textutil.Draw(screen, "Stats depleted. Your journey ends here.", x+120, y+100, color.White)
+	textutil.Draw(screen, i18n.T("msg.game_over"), x+250, y+50, color.RGBA{255, 100, 100, 255})
+	textutil.Draw(screen, i18n.T("msg.game_over_sub"), x+120, y+100, color.White)
 
 	finalScore := app.calculateFinalScore()
-	scoreText := fmt.Sprintf("Total Score : %d XP", finalScore)
+	scoreText := fmt.Sprintf(i18n.T("victory.total_score"), finalScore)
 	if app.World.IsCheated {
-		scoreText += " (cheat detected)"
+		scoreText += i18n.T("victory.cheat_detected")
 	}
 	textutil.Draw(screen, scoreText, x+230, y+150, color.RGBA{255, 200, 50, 255})
 
-	comboText := fmt.Sprintf("Cumulative Combo Bonus : %d XP", app.World.Player.Stats.TotalComboBonus)
+	comboText := fmt.Sprintf(i18n.T("victory.combo_bonus"), app.World.Player.Stats.TotalComboBonus)
 	textutil.Draw(screen, comboText, x+180, y+185, color.RGBA{150, 200, 255, 255})
 
 	btnW, btnH := 160, 40
@@ -1319,13 +1359,13 @@ func (app *Application) drawGameOver(screen *ebiten.Image) {
 	by := y + 300
 	vector.DrawFilledRect(screen, float32(bx1), float32(by), float32(btnW), float32(btnH), color.RGBA{80, 40, 40, 255}, true)
 	vector.StrokeRect(screen, float32(bx1), float32(by), float32(btnW), float32(btnH), 1, color.White, true)
-	textutil.Draw(screen, "REPLAY", bx1+50, by+25, color.White)
+	textutil.Draw(screen, i18n.T("victory.replay"), bx1+50, by+25, color.White)
 
 	// Bouton MENU
 	bx2 := x + 340
 	vector.DrawFilledRect(screen, float32(bx2), float32(by), float32(btnW), float32(btnH), color.RGBA{40, 40, 40, 255}, true)
 	vector.StrokeRect(screen, float32(bx2), float32(by), float32(btnW), float32(btnH), 1, color.White, true)
-	textutil.Draw(screen, "MENU", bx2+60, by+25, color.White)
+	textutil.Draw(screen, i18n.T("victory.menu"), bx2+60, by+25, color.White)
 }
 
 // findEmptyPosition localise aléatoirement une parcelle exempte d'obstacles et d'entités.

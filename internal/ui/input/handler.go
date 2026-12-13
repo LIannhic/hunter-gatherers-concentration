@@ -1238,7 +1238,7 @@ func (h *Handler) hideRevealedTiles() {
 					topID := plot.EntitiesID[len(plot.EntitiesID)-1]
 
 					if id == topID {
-						_, _ = h.world.FlipTile(gridID, pos, entity.FlipCenter, "system_hide")
+						_, _ = h.world.FlipTile(gridID, pos, plot.Tilt.ToFlipDirection(), "system_hide")
 					} else {
 						ent.SetState(entity.Hidden)
 					}
@@ -1278,7 +1278,7 @@ func (h *Handler) hideAllTilesInGrid() {
 					continue
 				}
 				if state&entity.Revealed != 0 && state&entity.Blocked == 0 {
-					flipDir := entity.FlipCenter
+					flipDir := plot.Tilt.ToFlipDirection()
 
 					if id == topID {
 						_, _ = h.world.FlipTile(gridID, plot.Position, flipDir, "system_hide")

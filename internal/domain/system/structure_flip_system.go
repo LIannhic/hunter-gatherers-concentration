@@ -200,9 +200,13 @@ func (s *StructureFlipSystem) generateDolmenSequence(world *World, dolmens []dol
 	// Sens de bascule possibles (excluant FlipCenter qui est le basculement neutre/SlopeFlat)
 	dirs := []entity.FlipDirection{
 		entity.FlipTop,
+		entity.FlipTopRight,
 		entity.FlipRight,
+		entity.FlipBottomRight,
 		entity.FlipBottom,
+		entity.FlipBottomLeft,
 		entity.FlipLeft,
+		entity.FlipTopLeft,
 	}
 
 	for _, pos := range positions {

@@ -106,10 +106,6 @@ type World struct {
 // En cas de succès : les 4 obélisques sont bloqués (état Blocked) pour éviter de nouvelles propositions.
 // En cas d'échec : les 4 obélisques sont ré-initialisés face révélés (état Revealed).
 func (w *World) VerifyObeliskSequence() (success bool, cost int, xpReward int) {
-	if len(w.DolmenSequence) == 0 {
-		return false, 0, 0
-	}
-
 	if len(w.ObeliskSequence) != len(w.DolmenSequence) {
 		return false, 0, 0
 	}
@@ -128,11 +124,19 @@ func (w *World) VerifyObeliskSequence() (success bool, cost int, xpReward int) {
 
 	// Comparer chaque étape : position et sens de bascule doivent correspondre exactement
 	success = true
-	for i := range w.DolmenSequence {
-		if w.ObeliskSequence[i].Position != w.DolmenSequence[i].Position ||
-			w.ObeliskSequence[i].FlipDir != w.DolmenSequence[i].FlipDir {
-			success = false
-			break
+	if len(w.DolmenSequence) == 0 {
+		// Aucune séquence n'a été jouée dans la zone de départ : on ne peut pas comparer.
+		// Les obélisques sont ré-révélés face visible après la tentative.
+		success = false
+		w.revealAllObelisks()
+		fmt.Printf("[OBELISK] ❌ Aucune séquence de référence (zone de départ non jouée). Tentative %d. Les obélisques sont ré-révélés.\n", w.ObeliskAttemptCount+1)
+	} else {
+		for i := range w.DolmenSequence {
+			if w.ObeliskSequence[i].Position != w.DolmenSequence[i].Position ||
+				w.ObeliskSequence[i].FlipDir != w.DolmenSequence[i].FlipDir {
+				success = false
+				break
+			}
 		}
 	}
 
@@ -148,6 +152,9 @@ func (w *World) VerifyObeliskSequence() (success bool, cost int, xpReward int) {
 	} else {
 		// Échec : ré-révéler tous les obélisques face visible
 		w.revealAllObelisks()
+		// Réinitialiser la séquence pour permettre une nouvelle tentative
+		w.ObeliskSequence = make([]StructureSequenceStep, 0)
+		w.ObeliskFlipCount = 0
 		fmt.Printf("[OBELISK] ❌ Séquence échouée. Tentative %d. Les obélisques sont ré-révélés.\n", w.ObeliskAttemptCount)
 	}
 

@@ -8,6 +8,10 @@ type UserConfig struct {
 	// atteint leur opacité finale (4 flips effectués). Une fois à true,
 	// les boutons sont pleinement visibles et cliquables à chaque lancement.
 	TitleButtonsRevealed bool `json:"title_buttons_revealed"`
+
+	// Language stocke le code de langue choisi par l'utilisateur (ex: "en", "fr").
+	// Vide = langue par défaut de l'i18n Manager ("en").
+	Language string `json:"language"`
 }
 
 // ConfigStore définit les opérations de persistance de la configuration

@@ -17,6 +17,7 @@ import (
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/infrastructure/assets"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui"
 	dbg "github.com/LIannhic/hunter-gatherers-concentration/internal/ui/debug"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/i18n"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/textutil"
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/vector"
@@ -110,6 +111,10 @@ type HUD struct {
 	cachedGridCountsKeys []string
 	cachedGridCountsGrid string
 	cachedGridCountsTurn int
+
+	// Cache des messages de butin traduits (clé = messageKey + hash des args)
+	// Invalide quand la langue change (événement LanguageChanged).
+	lootMessageCache map[string]string
 }
 
 // NewHUD crée un nouveau HUD
@@ -139,6 +144,7 @@ func NewHUD(world *domain.World) *HUD {
 		queueRight:           make([]string, 0),
 		resourceStageIndex:   make(map[string]int),
 		cachedDetailedCounts: make(map[string]int),
+		lootMessageCache:     make(map[string]string),
 	}
 
 	// S'abonne aux événements d'inventaire plein
@@ -146,11 +152,27 @@ func NewHUD(world *domain.World) *HUD {
 		h.fullFeedbackTimer = 60 // 1 seconde à 60 fps
 	})
 
-	// S'abonne aux messages d'item pour les effets de butin
+	// S'abonne aux messages d'item pour les effets de butin (ancien format, chaîne déjà cuite)
 	world.EventBus.SubscribeFunc(event.ItemMessage, func(e event.Event) {
 		if msg, ok := e.Payload["message"].(string); ok {
 			h.AddMessage(msg, "left")
 		}
+	})
+
+	// S'abonne aux messages d'item avec clé i18n (nouveau format, génère le texte dynamiquement)
+	world.EventBus.SubscribeFunc(event.ItemMessageKeyed, func(e event.Event) {
+		key, ok := e.Payload["key"].(string)
+		if !ok {
+			return
+		}
+		args, _ := e.Payload["args"].([]any)
+		msg := h.getLootMessage(key, args)
+		h.AddMessage(msg, "left")
+	})
+
+	// Invalide le cache des messages de butin quand la langue change
+	world.EventBus.SubscribeFunc(event.LanguageChanged, func(e event.Event) {
+		h.lootMessageCache = make(map[string]string)
 	})
 
 	// S'abonne aux dégâts pour afficher les confrontations
@@ -167,13 +189,13 @@ func NewHUD(world *domain.World) *HUD {
 
 		msg := ""
 		if reason == "confrontation" {
-			msg = fmt.Sprintf("CONFRONTATION! -%d HP", damage)
+			msg = fmt.Sprintf(i18n.T("hud.confrontation"), damage)
 		} else if reason == "invalid_match" {
-			msg = "INVALID MATCH!"
+			msg = i18n.T("hud.invalid_match")
 		} else if reason == "skipped_valid_match" {
-			msg = "SKIPPED MATCH!"
+			msg = i18n.T("hud.skipped_match")
 		} else if reason == "toxicity" {
-			msg = fmt.Sprintf("TOXICITY! -%d HP", damage)
+			msg = fmt.Sprintf(i18n.T("hud.toxicity"), damage)
 		}
 		if msg != "" {
 			h.AddMessage(msg, "right")
@@ -183,13 +205,13 @@ func NewHUD(world *domain.World) *HUD {
 	// S'abonne au passage de niveau
 	world.EventBus.SubscribeFunc(event.LevelUp, func(e event.Event) {
 		level, _ := e.Payload["level"].(int)
-		h.AddMessage(fmt.Sprintf("LEVEL %d REACHED!", level), "left")
+		h.AddMessage(fmt.Sprintf(i18n.T("hud.level_reached"), level), "left")
 	})
 
 	// S'abonne au début d'amnésie pour afficher l'effet à droite
 	world.EventBus.SubscribeFunc(event.AmnesiaStarted, func(e event.Event) {
 		duration, _ := e.Payload["duration"].(int)
-		h.AddMessage(fmt.Sprintf("AMNESIA! %d turns.", duration), "right")
+		h.AddMessage(fmt.Sprintf(i18n.T("hud.amnesia"), duration), "right")
 	})
 
 	// S'abonne aux combos juicy
@@ -220,6 +242,26 @@ func (h *HUD) AddMessage(text string, area string) {
 	} else {
 		h.queueRight = append(h.queueRight, text)
 	}
+}
+
+// getLootMessage génère le texte d'un message de butin à partir de sa clé i18n et ses arguments,
+// avec mise en cache. Le cache est invalidé quand la langue change (événement LanguageChanged).
+func (h *HUD) getLootMessage(key string, args []any) string {
+	cacheKey := key
+	for _, a := range args {
+		cacheKey += "|" + fmt.Sprintf("%v", a)
+	}
+
+	if cached, ok := h.lootMessageCache[cacheKey]; ok {
+		return cached
+	}
+
+	msg := i18n.Format(key, args...)
+	if len(args) > 0 {
+		msg = fmt.Sprintf(msg, args...)
+	}
+	h.lootMessageCache[cacheKey] = msg
+	return msg
 }
 
 // Update met à jour l'état interne de l'HUD (animations, timers)
@@ -274,46 +316,46 @@ func (h *HUD) UpdateMessageAreas() {
 }
 
 func (h *HUD) updateMessageArea(area string) {
-    var active **NotificationMessage
-    var queue *[]string
-    var boxWidth float64
+	var active **NotificationMessage
+	var queue *[]string
+	var boxWidth float64
 
-    if area == "left" {
-       active = &h.activeLeft
-       queue = &h.queueLeft
-       boxWidth = ui.MessageBoxWLeft
-    } else {
-       active = &h.activeRight
-       queue = &h.queueRight
-       boxWidth = ui.MessageBoxWRight
-    }
+	if area == "left" {
+		active = &h.activeLeft
+		queue = &h.queueLeft
+		boxWidth = ui.MessageBoxWLeft
+	} else {
+		active = &h.activeRight
+		queue = &h.queueRight
+		boxWidth = ui.MessageBoxWRight
+	}
 
-    if *active == nil && len(*queue) > 0 {
-       msgText := (*queue)[0]
-       *queue = (*queue)[1:]
-       *active = &NotificationMessage{
-          Text:     msgText,
-          X:        boxWidth,
-          BoxWidth: boxWidth,
-          Speed:    h.world.Debug.MessageSpeed,
-       }
-    }
+	if *active == nil && len(*queue) > 0 {
+		msgText := (*queue)[0]
+		*queue = (*queue)[1:]
+		*active = &NotificationMessage{
+			Text:     msgText,
+			X:        boxWidth,
+			BoxWidth: boxWidth,
+			Speed:    h.world.Debug.MessageSpeed,
+		}
+	}
 
-    if *active != nil {
-       m := *active
-       m.X -= m.Speed
+	if *active != nil {
+		m := *active
+		m.X -= m.Speed
 
-       textWidth := float64(len(m.Text) * 7)
+		textWidth := float64(len(m.Text) * 7)
 
-       if m.X < -textWidth {
-          m.RepeatCount++
-          if m.RepeatCount >= 2 {
-             *active = nil
-          } else {
-             m.X = m.BoxWidth
-          }
-       }
-    }
+		if m.X < -textWidth {
+			m.RepeatCount++
+			if m.RepeatCount >= 2 {
+				*active = nil
+			} else {
+				m.X = m.BoxWidth
+			}
+		}
+	}
 }
 
 // SetTimerCallbacks injecte les accesseurs au compte à rebours temps réel.
@@ -465,10 +507,6 @@ func (h *HUD) Render(screen *ebiten.Image) {
 	// Rendu des boutons de portrait APRÈS le combo message pour le z-index
 	h.renderPortraitButtons(screen)
 
-	if h.showHelp {
-		h.renderHelpWindow(screen)
-	}
-
 	if h.showDetails {
 		h.renderDetailWindow(screen)
 	}
@@ -530,13 +568,13 @@ func (h *HUD) renderMessageArea(screen *ebiten.Image, area string) {
 }
 
 func (h *HUD) renderJuicyCombo(screen *ebiten.Image) {
-    // APRÈS (style message box)
-    vector.DrawFilledRect(screen, float32(ui.ComboZoneX), float32(ui.ComboZoneY),
-        float32(ui.ComboZoneW), float32(ui.ComboZoneH),
-        color.RGBA{20, 20, 30, 180}, true)
-    vector.StrokeRect(screen, float32(ui.ComboZoneX), float32(ui.ComboZoneY),
-        float32(ui.ComboZoneW), float32(ui.ComboZoneH),
-        1, color.RGBA{100, 100, 150, 100}, true)
+	// APRÈS (style message box)
+	vector.DrawFilledRect(screen, float32(ui.ComboZoneX), float32(ui.ComboZoneY),
+		float32(ui.ComboZoneW), float32(ui.ComboZoneH),
+		color.RGBA{20, 20, 30, 180}, true)
+	vector.StrokeRect(screen, float32(ui.ComboZoneX), float32(ui.ComboZoneY),
+		float32(ui.ComboZoneW), float32(ui.ComboZoneH),
+		1, color.RGBA{100, 100, 150, 100}, true)
 
 	if h.comboMsg == nil {
 		return
@@ -668,9 +706,7 @@ func (h *HUD) renderAssetsWindow(screen *ebiten.Image) {
 	vector.StrokeRect(screen, float32(x), float32(y), float32(winW), float32(winH), 2, color.RGBA{100, 100, 150, 255}, true)
 
 	// Bouton Fermer (Style identique à I et L)
-	closeX, closeY := x+winW-30, y+10
-	vector.DrawFilledRect(screen, float32(closeX), float32(closeY), 20, 20, color.RGBA{150, 50, 50, 255}, true)
-	textutil.Draw(screen, "X", closeX+6, closeY+15, color.White)
+	h.drawCloseButton(screen, winW, winH)
 
 	// Définition des stades par ressource (pour navigation dans l'atlas)
 	resourceStages := map[string][]string{
@@ -838,9 +874,9 @@ func (h *HUD) renderVictoryWindow(screen *ebiten.Image) {
 	vector.DrawFilledRect(screen, float32(x), float32(y), float32(winW), float32(winH), color.RGBA{20, 40, 20, 255}, true)
 	vector.StrokeRect(screen, float32(x), float32(y), float32(winW), float32(winH), 3, color.RGBA{100, 255, 100, 255}, true)
 
-	textutil.Draw(screen, "VICTORY!", x+250, y+50, color.RGBA{100, 255, 100, 255})
-	textutil.Draw(screen, "You have crossed the final portal.", x+150, y+80, color.White)
-	textutil.Draw(screen, "Press ESC to return to menu.", x+130, y+100, color.RGBA{150, 150, 150, 255})
+	textutil.Draw(screen, i18n.T("victory.title"), x+250, y+50, color.RGBA{100, 255, 100, 255})
+	textutil.Draw(screen, i18n.T("victory.sub"), x+150, y+80, color.White)
+	textutil.Draw(screen, i18n.T("victory.esc_hint"), x+130, y+100, color.RGBA{150, 150, 150, 255})
 
 	// Calcul des gains
 	totalValue := 0
@@ -868,14 +904,14 @@ func (h *HUD) renderVictoryWindow(screen *ebiten.Image) {
 	}
 
 	statsY := y + 150
-	textutil.Draw(screen, fmt.Sprintf("Resources collected: %d", resourceCount), x+100, statsY, color.White)
-	textutil.Draw(screen, fmt.Sprintf("Creatures captured: %d", creatureCount), x+100, statsY+30, color.White)
-	textutil.Draw(screen, fmt.Sprintf("Cumulative Combo Bonus: %d XP", h.world.Player.Stats.TotalComboBonus), x+100, statsY+60, color.RGBA{150, 200, 255, 255})
+	textutil.Draw(screen, fmt.Sprintf(i18n.T("victory.resources"), resourceCount), x+100, statsY, color.White)
+	textutil.Draw(screen, fmt.Sprintf(i18n.T("victory.creatures"), creatureCount), x+100, statsY+30, color.White)
+	textutil.Draw(screen, fmt.Sprintf(i18n.T("victory.combo_bonus"), h.world.Player.Stats.TotalComboBonus), x+100, statsY+60, color.RGBA{150, 200, 255, 255})
 
 	finalScore := h.world.Player.Stats.TotalExperience + totalValue
-	valText := fmt.Sprintf("Total Score: %d XP", finalScore)
+	valText := fmt.Sprintf(i18n.T("victory.total_score"), finalScore)
 	if h.world.IsCheated {
-		valText += " (cheat detected)"
+		valText += i18n.T("victory.cheat_detected")
 	}
 	textutil.Draw(screen, valText, x+100, statsY+100, color.RGBA{255, 255, 100, 255})
 
@@ -887,15 +923,15 @@ func (h *HUD) renderVictoryWindow(screen *ebiten.Image) {
 	by := y + 300
 	vector.DrawFilledRect(screen, float32(bx1), float32(by), float32(btnW), float32(btnH), color.RGBA{40, 80, 40, 255}, true)
 	vector.StrokeRect(screen, float32(bx1), float32(by), float32(btnW), float32(btnH), 1, color.White, true)
-	textutil.Draw(screen, "REPLAY", bx1+50, by+25, color.White)
+	textutil.Draw(screen, i18n.T("victory.replay"), bx1+50, by+25, color.White)
 
 	// Bouton MENU
 	bx2 := x + 340
 	vector.DrawFilledRect(screen, float32(bx2), float32(by), float32(btnW), float32(btnH), color.RGBA{80, 40, 40, 255}, true)
 	vector.StrokeRect(screen, float32(bx2), float32(by), float32(btnW), float32(btnH), 1, color.White, true)
-	textutil.Draw(screen, "MENU", bx2+60, by+25, color.White)
+	textutil.Draw(screen, i18n.T("victory.menu"), bx2+60, by+25, color.White)
 
-	textutil.Draw(screen, "Press ESC to return to menu.", x+130, y+360, color.RGBA{150, 150, 150, 255})
+	textutil.Draw(screen, i18n.T("victory.esc_hint"), x+130, y+360, color.RGBA{150, 150, 150, 255})
 }
 
 func (h *HUD) HandleVictoryClick(mx, my int) string {
@@ -1017,40 +1053,44 @@ func (h *HUD) renderPortrait(screen *ebiten.Image) {
 	// Turn and Difficulty (aligned)
 	infoX := int(ui.PortraitX) + 60
 	infoY := int(ui.PortraitY) + 25
-	textutil.Draw(screen, fmt.Sprintf("T:%d", h.world.Turn), infoX, infoY, color.White)
+	textutil.Draw(screen, fmt.Sprintf(i18n.T("label.turn"), h.world.Turn), infoX, infoY, color.White)
 
-	diffLabel := fmt.Sprintf("D:%s", h.world.Difficulty.Level)
+	diffLabel := i18n.T("profile.difficulty") + ":" + string(h.world.Difficulty.Level)
 	dx := infoX + 60
 	textutil.Draw(screen, diffLabel, dx, infoY, color.RGBA{255, 200, 100, 255})
 
 	// Score (XP Totale)
-	scoreLabel := fmt.Sprintf("S:%d", h.world.Player.Stats.TotalExperience)
-	sx := dx + 85
-	textutil.Draw(screen, scoreLabel, sx, infoY, color.RGBA{100, 255, 100, 255})
+	scoreLabel := fmt.Sprintf(i18n.T("label.score"), h.world.Player.Stats.TotalExperience)
+	sx := dx - 60
+	sy := int(ui.PortraitX) + 45
+	textutil.Draw(screen, scoreLabel, sx, sy, color.RGBA{100, 255, 100, 255})
 
 	// Zone de clic pour changer la difficulté (Cartouche)
 	// (0,0) est PortraitX, PortraitY. On capture le clic dans HandleClick
 
 	// --- COLUMN LEFT: CONTROLS ---
 	y := int(ui.PortraitY) + 85
-	textutil.Draw(screen, "ACTION:", int(ui.PortraitX)+10, y-15, color.RGBA{100, 200, 255, 255})
+	textutil.Draw(screen, i18n.T("label.action"), int(ui.PortraitX)+10, y-15, color.RGBA{100, 200, 255, 255})
 
-	controls := []string{
-		"CLICK: Toggle",
-		"H: Help",
-		"F12: Options",
-		"WASD: Navigate",
-		"SPACE: End",
+	controls := []struct {
+		key string
+		val string
+	}{
+		{i18n.T("action.click"), ""},
+		{i18n.T("action.help"), ""},
+		{i18n.T("action.options"), ""},
+		{i18n.T("action.navigate"), ""},
+		{i18n.T("action.end_turn"), ""},
 	}
 	for _, c := range controls {
-		textutil.Draw(screen, c, int(ui.PortraitX)+10, y, color.RGBA{160, 160, 160, 255})
+		textutil.Draw(screen, c.key, int(ui.PortraitX)+10, y, color.RGBA{160, 160, 160, 255})
 		y += 18
 	}
 
 	// --- COLUMN RIGHT: CURRENT GRID DETAILS ---
 	rx := int(ui.PortraitX) + 125
 	ry := int(ui.PortraitY) + 85
-	textutil.Draw(screen, "IN ZONE:", rx, ry-15, color.RGBA{100, 200, 255, 255})
+	textutil.Draw(screen, i18n.T("label.in_zone"), rx, ry-15, color.RGBA{100, 200, 255, 255})
 
 	counts := h.getGridDetailedCounts(h.world.CurrentGridID)
 
@@ -1074,7 +1114,7 @@ func (h *HUD) renderPortrait(screen *ebiten.Image) {
 	}
 
 	if len(keys) == 0 {
-		textutil.Draw(screen, "(Empty zone)", rx, ry, color.RGBA{150, 150, 150, 255})
+		textutil.Draw(screen, i18n.T("label.empty_zone"), rx, ry, color.RGBA{150, 150, 150, 255})
 	}
 }
 
@@ -1112,7 +1152,7 @@ func (h *HUD) renderInventory(screen *ebiten.Image) {
 		}
 	}
 	vector.StrokeRect(screen, ui.InventoryX, ui.InventoryY, ui.InventoryW, ui.InventoryH, 1, panelClr, true)
-	textutil.Draw(screen, "INVENTORY", int(ui.InventoryX)+10, int(ui.InventoryY)+20, color.RGBA{100, 200, 255, 255})
+	textutil.Draw(screen, i18n.T("label.inventory"), int(ui.InventoryX)+10, int(ui.InventoryY)+20, color.RGBA{100, 200, 255, 255})
 
 	items := inv.Items
 
@@ -1141,10 +1181,10 @@ func (h *HUD) renderInventory(screen *ebiten.Image) {
 		btnXClr = color.RGBA{255, 50, 50, 255} // Bright red if active
 	}
 	vector.DrawFilledRect(screen, float32(dlx), float32(dly), float32(ui.DeleteLootSize), float32(ui.DeleteLootSize), btnXClr, true)
-	textutil.Draw(screen, "X", int(dlx)+15, int(dly)+25, color.White)
+	textutil.Draw(screen, i18n.T("btn.close"), int(dlx)+15, int(dly)+25, color.White)
 
 	if inv.IsFull() {
-		textutil.Draw(screen, "FULL", int(ui.InventoryX)+ui.InventoryW/2-15, int(ui.InventoryY)+ui.InventoryH-10, color.RGBA{255, 165, 0, 255})
+		textutil.Draw(screen, i18n.T("label.inventory_full"), int(ui.InventoryX)+ui.InventoryW/2-15, int(ui.InventoryY)+ui.InventoryH-10, color.RGBA{255, 165, 0, 255})
 	}
 }
 
@@ -1169,10 +1209,10 @@ func (h *HUD) renderGauges(screen *ebiten.Image) {
 		hpColor.G = uint8(50 + factor*50)
 		hpColor.B = uint8(50 + factor*150)
 	}
-	h.drawVerticalGauge(screen, ui.GaugesX+ui.HealthGaugeRelativeX, ui.GaugesY+ui.HealthGaugeRelativeY, "HP", p.Stats.Health, p.Stats.MaxHealth, hpColor)
+	h.drawVerticalGauge(screen, ui.GaugesX+ui.HealthGaugeRelativeX, ui.GaugesY+ui.HealthGaugeRelativeY, i18n.T("label.hp"), p.Stats.Health, p.Stats.MaxHealth, hpColor)
 
 	// Mana gauge
-	h.drawVerticalGauge(screen, ui.GaugesX+ui.ManaGaugeRelativeX, ui.GaugesY+ui.ManaGaugeRelativeY, "MN", p.Stats.Mana, p.Stats.MaxMana, color.RGBA{R: 50, G: 50, B: 255, A: 255})
+	h.drawVerticalGauge(screen, ui.GaugesX+ui.ManaGaugeRelativeX, ui.GaugesY+ui.ManaGaugeRelativeY, i18n.T("label.mana"), p.Stats.Mana, p.Stats.MaxMana, color.RGBA{R: 50, G: 50, B: 255, A: 255})
 
 	// Sanity gauge (avec pulse si panique)
 	var sanityX float64 = ui.GaugesX + ui.SanityGaugeRelativeX
@@ -1182,7 +1222,7 @@ func (h *HUD) renderGauges(screen *ebiten.Image) {
 		offset := h.computePanicOffset()
 		sanityX += offset
 	}
-	h.drawVerticalGauge(screen, sanityX, sanityY, "SN", p.Stats.Sanity, p.Stats.MaxSanity, color.RGBA{R: 50, G: 255, B: 50, A: 255})
+	h.drawVerticalGauge(screen, sanityX, sanityY, i18n.T("label.sanity"), p.Stats.Sanity, p.Stats.MaxSanity, color.RGBA{R: 50, G: 255, B: 50, A: 255})
 }
 
 // computePanicOffset calcule un décalage oscillant dont l'amplitude augmente
@@ -1366,25 +1406,19 @@ func (h *HUD) renderMiniMap(screen *ebiten.Image) {
 }
 
 func (h *HUD) renderDetailWindow(screen *ebiten.Image) {
-	// Position et taille de la fenêtre
-	winW, winH := 320, 450
-	winX := (ui.ScreenWidth - winW) / 2
-	winY := (ui.ScreenHeight - winH) / 2
+	winW, winH, winX, winY := h.detailModalGeometry()
 
 	// Fond translucide
 	vector.DrawFilledRect(screen, float32(winX), float32(winY), float32(winW), float32(winH), color.RGBA{10, 10, 20, 230}, true)
 	vector.StrokeRect(screen, float32(winX), float32(winY), float32(winW), float32(winH), 2, color.RGBA{100, 100, 150, 255}, true)
 
 	// Titre
-	textutil.Draw(screen, "ZONE STATISTICS", winX+20, winY+30, color.RGBA{100, 200, 255, 255})
+	textutil.Draw(screen, i18n.T("stats.title"), winX+20, winY+30, color.RGBA{100, 200, 255, 255})
 
 	// Icone fermer (X)
-	closeX := winX + winW - 30
-	closeY := winY + 10
-	vector.DrawFilledRect(screen, float32(closeX), float32(closeY), 20, 20, color.RGBA{150, 50, 50, 255}, true)
-	textutil.Draw(screen, "X", closeX+6, closeY+15, color.White)
+	h.drawCloseButton(screen, winW, winH)
 
-	// Liste des zones (L'ancienne liste du portrait)
+	// Liste des zones
 	dy := winY + 70
 	for _, gridID := range h.world.GridOrder {
 		resCount, creCount, structCount := h.getGridEntityCounts(gridID)
@@ -1399,99 +1433,157 @@ func (h *HUD) renderDetailWindow(screen *ebiten.Image) {
 	}
 }
 
+type helpKeyEntry struct {
+	key     string
+	desc    string
+	isCheat bool
+}
+
+type helpSection struct {
+	title   string
+	entries []helpKeyEntry
+}
+
+func (h *HUD) buildHelpSections() []helpSection {
+	return []helpSection{
+		{
+			title: i18n.T("help.nav_actions"),
+			entries: []helpKeyEntry{
+				{key: i18n.T("help.key_wasd"), desc: i18n.T("help.desc_move")},
+				{key: i18n.T("help.key_left_click"), desc: i18n.T("help.desc_open")},
+				{key: i18n.T("help.key_space"), desc: i18n.T("help.desc_end_turn")},
+				{key: i18n.T("help.key_f11"), desc: i18n.T("help.desc_fullscreen")},
+			},
+		},
+		{
+			title: i18n.T("help.info_windows"),
+			entries: []helpKeyEntry{
+				{key: i18n.T("help.key_h"), desc: i18n.T("help.desc_help")},
+				{key: i18n.T("help.key_i"), desc: i18n.T("help.desc_zone_stats")},
+				{key: i18n.T("help.key_l"), desc: i18n.T("help.desc_inventory")},
+				{key: i18n.T("help.key_t"), desc: i18n.T("help.desc_atlas")},
+				{key: i18n.T("help.key_f12"), desc: i18n.T("help.desc_options")},
+				{key: i18n.T("help.key_esc"), desc: i18n.T("help.desc_menu")},
+			},
+		},
+		{
+			title: i18n.T("help.effect_tests"),
+			entries: []helpKeyEntry{
+				{key: i18n.T("help.key_rotate"), desc: i18n.T("help.desc_rotate")},
+			},
+		},
+		{
+			title: i18n.T("help.special_commands"),
+			entries: []helpKeyEntry{
+				{key: i18n.T("help.key_zone_change"), desc: i18n.T("help.desc_zone_change"), isCheat: true},
+				{key: i18n.T("help.key_reset_rot"), desc: i18n.T("help.desc_reset_rot"), isCheat: true},
+				{key: i18n.T("help.key_fill_inv"), desc: i18n.T("help.desc_fill_inv"), isCheat: true},
+				{key: i18n.T("help.key_difficulty"), desc: i18n.T("help.desc_difficulty"), isCheat: true},
+				{key: i18n.T("help.key_reveal_all"), desc: i18n.T("help.desc_reveal_all"), isCheat: true},
+				{key: i18n.T("help.key_unseal"), desc: i18n.T("help.desc_unseal"), isCheat: true},
+				{key: i18n.T("help.key_toggle_blocked"), desc: i18n.T("help.desc_toggle_blocked"), isCheat: true},
+				{key: i18n.T("help.key_spawn_random"), desc: i18n.T("help.desc_spawn_random"), isCheat: true},
+				{key: i18n.T("help.key_increment_combo"), desc: i18n.T("help.desc_increment_combo"), isCheat: true},
+				{key: i18n.T("help.key_spawn_all"), desc: i18n.T("help.desc_spawn_all"), isCheat: true},
+				{key: i18n.T("help.key_clear_board"), desc: i18n.T("help.desc_clear_board"), isCheat: true},
+			},
+		},
+	}
+}
+
+func formatHelpKeyLine(entry helpKeyEntry) string {
+	desc := entry.desc
+	if entry.isCheat {
+		desc = i18n.T("help.cheat_prefix") + desc
+	}
+	return fmt.Sprintf("%-10s: %s", entry.key, desc)
+}
+
+func (h *HUD) helpModalGeometry() (winW, winH, winX, winY int) {
+	sections := h.buildHelpSections()
+	var lines []string
+	var heights []int
+
+	for idx, sec := range sections {
+		lines = append(lines, sec.title)
+		heights = append(heights, 22)
+
+		for _, entry := range sec.entries {
+			lines = append(lines, formatHelpKeyLine(entry))
+			heights = append(heights, 18)
+		}
+
+		if idx < len(sections)-1 {
+			lines = append(lines, "")
+			heights = append(heights, 10)
+		}
+	}
+
+	return computeModalGeometry(modalSpec{
+		minW:              400,
+		minH:              580,
+		padX:              30,
+		padY:              70,
+		lines:             lines,
+		lineHeights:       heights,
+		defaultLineHeight: 18,
+	})
+}
+
 func (h *HUD) renderHelpWindow(screen *ebiten.Image) {
-	// Position et taille de la fenêtre (ajustée au contenu)
-	winW, winH := 400, 580
-	winX := (ui.ScreenWidth - winW) / 2
-	winY := (ui.ScreenHeight - winH) / 2
+	winW, winH, winX, winY := h.helpModalGeometry()
 
 	// Fond translucide (Yellow/Orange theme)
 	vector.DrawFilledRect(screen, float32(winX), float32(winY), float32(winW), float32(winH), color.RGBA{30, 25, 10, 230}, true)
 	vector.StrokeRect(screen, float32(winX), float32(winY), float32(winW), float32(winH), 2, color.RGBA{200, 150, 50, 255}, true)
 
 	// Titre
-	textutil.Draw(screen, "GAME CONTROLS", winX+20, winY+30, color.RGBA{255, 200, 50, 255})
+	textutil.Draw(screen, i18n.T("help.title"), winX+20, winY+30, color.RGBA{255, 200, 50, 255})
 
 	// Icone fermer (X)
-	closeX := winX + winW - 30
-	closeY := winY + 10
-	vector.DrawFilledRect(screen, float32(closeX), float32(closeY), 20, 20, color.RGBA{150, 50, 50, 255}, true)
-	textutil.Draw(screen, "X", closeX+6, closeY+15, color.White)
+	h.drawCloseButton(screen, winW, winH)
 
+	sections := h.buildHelpSections()
 	dy := winY + 70
-	drawCategory := func(title string) {
-		textutil.Draw(screen, title, winX+20, dy, color.RGBA{100, 200, 255, 255})
+
+	for idx, sec := range sections {
+		textutil.Draw(screen, sec.title, winX+20, dy, color.RGBA{100, 200, 255, 255})
 		dy += 22
-	}
-	drawKey := func(key, desc string, isCheat bool) {
-		clr := color.RGBA{200, 200, 200, 255}
-		if isCheat {
-			clr = color.RGBA{255, 100, 100, 255}
-			desc = "[CHEAT] " + desc
+
+		for _, entry := range sec.entries {
+			clr := color.RGBA{200, 200, 200, 255}
+			if entry.isCheat {
+				clr = color.RGBA{255, 100, 100, 255}
+			}
+			textutil.Draw(screen, formatHelpKeyLine(entry), winX+30, dy, clr)
+			dy += 18
 		}
-		textutil.Draw(screen, fmt.Sprintf("%-10s: %s", key, desc), winX+30, dy, clr)
-		dy += 18
+
+		if idx < len(sections)-1 {
+			dy += 10
+		}
 	}
-
-	drawCategory("NAVIGATION & ACTIONS")
-	drawKey("WASD", "Move / Navigate", false)
-	drawKey("LEFT CLICK", "Open a tile", false)
-	drawKey("SPACE", "End turn", false)
-	drawKey("F11 / F/W", "Fullscreen / Windowed", false)
-	dy += 10
-
-	drawCategory("INFO WINDOWS")
-	drawKey("H", "This help menu", false)
-	drawKey("I", "Zone statistics", false)
-	drawKey("L", "Inventory details", false)
-	drawKey("T", "Resource atlas", false)
-	drawKey("F12", "Options / Debug", false)
-	drawKey("ESC", "Main menu", false)
-	dy += 10
-
-	drawCategory("EFFECT TESTS")
-	drawKey("+ / -", "Clockwise / counter-clockwise rotation", false)
-	dy += 10
-
-	drawCategory("SPECIAL COMMANDS")
-	drawKey("1-9", "Quick zone change", true)
-	drawKey("R", "Reset rotation", true)
-	drawKey("B", "Fill inventory", true)
-	drawKey("F1-F4", "Change difficulty", true)
-	drawKey("F5-F6", "Reveal / Hide all", true)
-	drawKey("F7", "Unseal exits", true)
-	drawKey("F8", "Toggle blocked state", true)
-	drawKey("F9", "Spawn random creature", true)
-	drawKey("F10", "Increment Combo", true)
-	drawKey("Shift+S", "Spawn all creatures", true)
-	drawKey("C", "Clear board", true)
 }
 
 func (h *HUD) renderInventoryWindow(screen *ebiten.Image) {
-	// Position et taille de la fenêtre (identique à renderDetailWindow)
-	winW, winH := 320, 450
-	winX := (ui.ScreenWidth - winW) / 2
-	winY := (ui.ScreenHeight - winH) / 2
+	winW, winH, winX, winY := h.inventoryModalGeometry()
 
 	// Fond translucide
 	vector.DrawFilledRect(screen, float32(winX), float32(winY), float32(winW), float32(winH), color.RGBA{10, 20, 10, 230}, true)
 	vector.StrokeRect(screen, float32(winX), float32(winY), float32(winW), float32(winH), 2, color.RGBA{100, 150, 100, 255}, true)
 
 	// Titre
-	textutil.Draw(screen, "INVENTORY CONTENT", winX+20, winY+30, color.RGBA{100, 255, 100, 255})
+	textutil.Draw(screen, i18n.T("inventory.title"), winX+20, winY+30, color.RGBA{100, 255, 100, 255})
 
 	// Icone fermer (X)
-	closeX := winX + winW - 30
-	closeY := winY + 10
-	vector.DrawFilledRect(screen, float32(closeX), float32(closeY), 20, 20, color.RGBA{150, 50, 50, 255}, true)
-	textutil.Draw(screen, "X", closeX+6, closeY+15, color.White)
+	h.drawCloseButton(screen, winW, winH)
 
 	// Liste des items
 	inv := h.world.Player.Inventory
 	dy := winY + 70
 
 	if len(inv.Items) == 0 {
-		textutil.Draw(screen, "(Empty inventory)", winX+30, dy, color.RGBA{150, 150, 150, 255})
+		textutil.Draw(screen, i18n.T("inventory.empty"), winX+30, dy, color.RGBA{150, 150, 150, 255})
 		return
 	}
 
@@ -1526,6 +1618,9 @@ func (h *HUD) HandleClick(x, y int) bool {
 		}
 	}
 	if h.DiffSelection != nil && h.DiffSelection.visible {
+		if h.DiffSelection.HandleCloseClick(x, y) {
+			return true
+		}
 		if level, ok := h.DiffSelection.HandleClick(x, y); ok {
 			// On applique le changement
 			h.world.Difficulty = meta.GetSettings(level)
@@ -1548,8 +1643,8 @@ func (h *HUD) HandleClick(x, y int) bool {
 		wy := (ui.ScreenHeight - winH) / 2
 		fx, fy := float32(x), float32(y)
 
-		// Bouton Fermer (X)
-		if fx >= float32(wx+winW-30) && fx <= float32(wx+winW-10) && fy >= float32(wy+10) && fy <= float32(wy+30) {
+		// Bouton Fermer (X) ou clic en dehors de la fenêtre
+		if closeButtonRect(winW, winH).contains(x, y) || !modalBounds(winW, winH).contains(x, y) {
 			h.showAssetsDetails = false
 			return true
 		}
@@ -1677,6 +1772,27 @@ func (h *HUD) HandleClick(x, y int) bool {
 		return true // Consomme tout clic dans la fenêtre
 	}
 
+    if h.showHelp {
+		winW, winH, _, _ := h.helpModalGeometry()
+		return h.handleModalCloseOrOutside(x, y, winW, winH, func() {
+			h.showHelp = false
+		})
+	}
+
+	if h.showDetails {
+		winW, winH, _, _ := h.detailModalGeometry()
+		return h.handleModalCloseOrOutside(x, y, winW, winH, func() {
+			h.showDetails = false
+		})
+	}
+
+	if h.showInventoryDetails {
+		winW, winH, _, _ := h.inventoryModalGeometry()
+		return h.handleModalCloseOrOutside(x, y, winW, winH, func() {
+			h.showInventoryDetails = false
+		})
+	}
+
 	// Clic sur l'icône Menu (M) dans le portrait
 	mxIcon := ui.PortraitX + ui.MenuIconRelativeX
 	myIcon := ui.PortraitY + ui.MenuIconRelativeY
@@ -1696,46 +1812,6 @@ func (h *HUD) HandleClick(x, y int) bool {
 		fy >= fsyIcon && fy <= fsyIcon+ui.FullscreenIconSize {
 		ebiten.SetFullscreen(!ebiten.IsFullscreen())
 		return true
-	}
-
-	if h.showHelp {
-		winW, winH := 340, 580
-		winX := (ui.ScreenWidth - winW) / 2
-		winY := (ui.ScreenHeight - winH) / 2
-		closeX := winX + winW - 30
-		closeY := winY + 10
-
-		if x >= closeX && x <= closeX+20 && y >= closeY && y <= closeY+20 {
-			h.showHelp = false
-			return true
-		}
-		return true
-	}
-
-	if h.showDetails {
-		winW, winH := 320, 450
-		winX := (ui.ScreenWidth - winW) / 2
-		winY := (ui.ScreenHeight - winH) / 2
-		closeX := winX + winW - 30
-		closeY := winY + 10
-
-		if x >= closeX && x <= closeX+20 && y >= closeY && y <= closeY+20 {
-			h.showDetails = false
-			return true
-		}
-	}
-
-	if h.showInventoryDetails {
-		winW, winH := 320, 450
-		winX := (ui.ScreenWidth - winW) / 2
-		winY := (ui.ScreenHeight - winH) / 2
-		closeX := winX + winW - 30
-		closeY := winY + 10
-
-		if x >= closeX && x <= closeX+20 && y >= closeY && y <= closeY+20 {
-			h.showInventoryDetails = false
-			return true
-		}
 	}
 
 	// Gestion du clic sur l'inventaire
@@ -1881,4 +1957,52 @@ func (h *HUD) HandleScroll(x, y int) {
 			}
 		}
 	}
+}
+
+func (h *HUD) detailModalGeometry() (winW, winH, winX, winY int) {
+	lines := []string{i18n.T("stats.title")}
+	for _, gridID := range h.world.GridOrder {
+		resCount, creCount, structCount := h.getGridEntityCounts(gridID)
+		lines = append(lines, fmt.Sprintf("%-15s R:%d C:%d S:%d", gridID, resCount, creCount, structCount))
+	}
+
+	return computeModalGeometry(modalSpec{
+		minW:              320,
+		minH:              450,
+		padX:              30,
+		padY:              70,
+		lines:             lines,
+		defaultLineHeight: 20,
+	})
+}
+
+func (h *HUD) inventoryModalGeometry() (winW, winH, winX, winY int) {
+	lines := []string{i18n.T("inventory.title")}
+	inv := h.world.Player.Inventory
+
+	if len(inv.Items) == 0 {
+		lines = append(lines, i18n.T("inventory.empty"))
+	} else {
+		counts := make(map[string]int)
+		for _, item := range inv.Items {
+			counts[item.Name]++
+		}
+		keys := make([]string, 0, len(counts))
+		for k := range counts {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			lines = append(lines, fmt.Sprintf("%-20s x%d", k, counts[k]))
+		}
+	}
+
+	return computeModalGeometry(modalSpec{
+		minW:              320,
+		minH:              450,
+		padX:              30,
+		padY:              70,
+		lines:             lines,
+		defaultLineHeight: 20,
+	})
 }
