@@ -255,6 +255,12 @@ func (w *World) HideAllUnmatchedTiles() {
 		if ent, exists := w.Entities.Get(entity.ID(topID)); exists {
 			state := ent.GetState()
 
+			// Dans la zone de départ et la zone de fin, on ne cache jamais les tuiles :
+			// elles restent dans leur état actuel (révélées ou cachées).
+			if w.DreamPlane != nil && (gridID == w.DreamPlane.StartZoneID || gridID == w.DreamPlane.EndZoneID) {
+				continue
+			}
+
 			// Ne jamais cacher les structures dolmen et obelisk :
 			// elles sont gérées par la séquence (zone de départ) ou par le joueur
 			// (zone de fin). HideAllUnmatchedTiles ne doit pas les affecter.
@@ -264,15 +270,15 @@ func (w *World) HideAllUnmatchedTiles() {
 
 			// Si la tuile est visible mais pas encore validée (Matched)
 			if state&entity.Revealed != 0 && state&entity.Matched == 0 && state&entity.Blocked == 0 {
-				// Modifie l'état logique (retourne la tuile)
-				_, _ = w.FlipTile(gridID, pos, entity.FlipCenter, "system_hide")
+				// Modifie l'état logique (retourne la tuile - utilise la pente du biome)
+				_, _ = w.FlipTile(gridID, pos, plot.Tilt.ToFlipDirection(), "system_hide")
 
 				// Notifie immédiatement le renderer graphique pour jouer l'animation de fermeture
 				w.EventBus.PublishImmediate(event.NewEntityRevealedEvent(
 					entity.Position(pos),
 					string(ent.GetID()),
 					gridID,
-					entity.FlipCenter,
+					plot.Tilt.ToFlipDirection(),
 					map[string]interface{}{"reason": "system_hide"},
 				))
 			}

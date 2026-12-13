@@ -8,6 +8,7 @@ import (
 
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/player"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/i18n"
 )
 
 // ButtonID identifie un des 4 boutons d'action
@@ -128,9 +129,21 @@ func (m *Manager) ComputeStates() [btnCount]ButtonState {
 
 	var states [btnCount]ButtonState
 	for i := 0; i < btnCount; i++ {
+		// Label traduit via i18n
+		var label string
+		switch ButtonID(i) {
+		case BtnMatch:
+			label = i18n.T("btn.match")
+		case BtnSkip:
+			label = i18n.T("btn.skip")
+		case BtnEndTurn:
+			label = i18n.T("btn.turn")
+		case BtnMerge:
+			label = i18n.T("btn.merge")
+		}
 		states[i] = ButtonState{
 			ID:     ButtonID(i),
-			Label:  m.baseLabels[i],
+			Label:  label,
 			Active: false,
 			X:      ui.PlaymatX + m.baseCoords[i].x,
 			Y:      ui.PlaymatY + m.baseCoords[i].y,

@@ -9,6 +9,7 @@ import (
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/entity"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/infrastructure/assets"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/i18n"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/textutil"
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/vector"
@@ -44,6 +45,9 @@ type TitleScreen struct {
 	lastPickedName string
 	randSource     *rand.Rand
 
+	// Référence au gestionnaire d'assets (pour les drapeaux de langue).
+	assets *assets.Manager
+
 	// --- Apparition progressive des boutons (premier lancement) ---
 	//
 	// revealFlips compte les flips de la tuile terminés vers la révélation
@@ -56,6 +60,16 @@ type TitleScreen struct {
 	// OnButtonsRevealed est appelé UNE SEULE fois, au passage à
 	// titleRevealFlips. Câblé par app.go pour persister la config.
 	OnButtonsRevealed func()
+
+	// --- Sélecteur de langue ---
+	// languageButtonRect définit le rectangle du bouton drapeau (taille = asset).
+	// Positionné à part, légèrement excentré (bas à droite).
+	languageButtonRect Rect
+	// languageWindowOpen indique si la fenêtre de sélection de langue est affichée.
+	languageWindowOpen bool
+	// OnLanguageSelect est appelé quand l'utilisateur clique sur un drapeau
+	// dans la fenêtre de sélection. Câblé par app.go.
+	OnLanguageSelect func(code string)
 }
 
 // titleRevealFlips est le nombre de flips complets requis pour révéler
@@ -111,8 +125,16 @@ func NewTitleScreen() *TitleScreen {
 			W: 200,
 			H: 50,
 		},
+		// Bouton drapeau : taille = asset (48px), position excentrée (bas à droite).
+		languageButtonRect: Rect{
+			X: 1100,
+			Y: 620,
+			W: 48,
+			H: 48,
+		},
 		ButtonText: "ADVENTURE", // Default text
 		randSource: rand.New(rand.NewSource(time.Now().UnixNano())),
+		assets:     nil, // Configuré par app.go via SetAssetsManager
 	}
 
 	ts.tile = &TitleScreenTile{
@@ -335,6 +357,12 @@ func (t *TitleScreen) SetButtonsRevealed(v bool) {
 	}
 }
 
+// SetAssetsManager configure le gestionnaire d'assets (nécessaire pour les
+// drapeaux de langue). Câblé par app.go.
+func (t *TitleScreen) SetAssetsManager(m *assets.Manager) {
+	t.assets = m
+}
+
 // titleRevealCurve calcule l'opacité pendant une animation de flip.
 //
 // Deux segments joués pendant l'animation (aucun saut à la fin) :
@@ -389,10 +417,27 @@ func (t *TitleScreen) buttonsInteractive() bool {
 	return t.revealFlips >= titleRevealFlips
 }
 
-// HandleClick gère le déclenchement du flip 3D du jeu lors d'un clic
+// HandleClick gère le déclenchement du flip 3D du jeu lors d'un clic.
+// Gère aussi le bouton drapeau de langue et la fenêtre de sélection.
 func (t *TitleScreen) HandleClick(x, y int) bool {
 	if t.tile == nil {
 		return false
+	}
+
+	// Si la fenêtre de sélection de langue est ouverte, gérer les clics sur les drapeaux.
+	if t.languageWindowOpen {
+		if t.handleLanguageWindowClick(x, y) {
+			return true
+		}
+		// Clic en dehors de la fenêtre : fermer.
+		t.languageWindowOpen = false
+		return true
+	}
+
+	// Clic sur le bouton drapeau de langue (seulement si les boutons sont interactifs).
+	if t.buttonsInteractive() && t.languageButtonRect.Contains(x, y) {
+		t.languageWindowOpen = true
+		return true
 	}
 
 	if t.tile.rect.Contains(x, y) {
@@ -431,18 +476,91 @@ func (t *TitleScreen) HandleClick(x, y int) bool {
 	return false
 }
 
+// handleLanguageWindowClick détecte si un drapeau a été cliqué dans la fenêtre
+// de sélection de langue, ou si le bouton de fermeture a été cliqué.
+// Retourne true si un événement a été traité.
+func (t *TitleScreen) handleLanguageWindowClick(x, y int) bool {
+	langs := i18n.Default.AvailableLanguages()
+	if len(langs) == 0 {
+		return false
+	}
+
+	// Calculer la position de la fenêtre (même logique que drawLanguageWindow).
+	const windowW = 260
+	const windowH = 120
+	windowX := t.width/2 - windowW/2
+	windowY := t.height/2 - windowH/2
+
+	// Vérifier que le clic est dans la fenêtre.
+	if x < windowX || x > windowX+windowW || y < windowY || y > windowY+windowH {
+		return false
+	}
+
+	// Bouton de fermeture (carré rouge en haut à droite).
+	btnX, btnY, btnW, btnH := t.closeButtonRect(windowW, windowH)
+	if x >= btnX && x <= btnX+btnW && y >= btnY && y <= btnY+btnH {
+		t.languageWindowOpen = false
+		return true
+	}
+
+	// Calculer la position de chaque drapeau.
+	flagSize := 48
+	flagSpacing := 20
+	flagStartX := windowX + (windowW - (len(langs)*flagSize + (len(langs)-1)*flagSpacing)) / 2
+	flagY := windowY + 55
+
+	for i, lang := range langs {
+		flagX := flagStartX + i*(flagSize+flagSpacing)
+		if x >= flagX && x <= flagX+flagSize && y >= flagY && y <= flagY+flagSize {
+			// Drapeau cliqué.
+			if t.OnLanguageSelect != nil {
+				t.OnLanguageSelect(lang)
+			}
+			t.languageWindowOpen = false
+			return true
+		}
+	}
+	return false
+}
+
+// IsLanguageButtonClicked vérifie si le bouton drapeau de langue a été cliqué.
+// Le clic n'est accepté qu'une fois les boutons révélés (4e flip terminé).
+func (t *TitleScreen) IsLanguageButtonClicked(x, y int) bool {
+	return t.buttonsInteractive() && t.languageButtonRect.Contains(x, y)
+}
+
+// LanguageWindowOpen retourne l'état de la fenêtre de sélection de langue.
+func (t *TitleScreen) LanguageWindowOpen() bool {
+	return t.languageWindowOpen
+}
+
+// closeButtonRect retourne le rectangle du bouton de fermeture en haut à droite
+// d'une fenêtre de largeur winW et hauteur winH, centrée sur l'écran titre.
+func (t *TitleScreen) closeButtonRect(winW, winH int) (x, y, w, h int) {
+	return t.width/2 - winW/2 + winW - 30,
+		t.height/2 - winH/2 + 10,
+		20, 20
+}
+
+// drawCloseButton dessine le bouton fermer en haut à droite d'une fenêtre (carré rouge avec X blanc).
+func (t *TitleScreen) drawCloseButton(screen *ebiten.Image, winW, winH int) {
+	btnX, btnY, btnW, btnH := t.closeButtonRect(winW, winH)
+	vector.DrawFilledRect(screen, float32(btnX), float32(btnY), float32(btnW), float32(btnH), color.RGBA{150, 50, 50, 255}, true)
+	textutil.Draw(screen, i18n.T("btn.close"), btnX+6, btnY+15, color.White)
+}
+
 // Render dessine l'écran titre
 func (t *TitleScreen) Render(screen *ebiten.Image, hasSaves bool, renderer *BoardRenderer) {
 	// Fond noir
 	screen.Fill(color.Black)
 
 	// Titre du jeu
-	title := "Hunter Gatherers Concentration"
+	title := i18n.T("menu.title")
 	titleX := t.width/2 - textutil.MeasureWidth(title)/2
 	textutil.Draw(screen, title, titleX, 150, color.RGBA{200, 180, 100, 255})
 
 	// Sous-titre
-	subtitle := "Memory Game"
+	subtitle := i18n.T("menu.subtitle")
 	subX := t.width/2 - textutil.MeasureWidth(subtitle)/2
 	textutil.Draw(screen, subtitle, subX, 190, color.RGBA{150, 150, 255, 255})
 
@@ -462,10 +580,124 @@ func (t *TitleScreen) Render(screen *ebiten.Image, hasSaves bool, renderer *Boar
 	// Bouton Playtest
 	t.drawPlaytestButton(screen)
 
+	// Bouton drapeau de langue (seulement si les boutons sont interactifs).
+	if t.buttonsInteractive() {
+		t.drawLanguageButton(screen)
+	}
+
 	// Instructions
-	hint := "In game: Press ESC to return to menu"
+	hint := i18n.T("menu.hint")
 	hintX := t.width/2 - textutil.MeasureWidth(hint)/2
 	textutil.Draw(screen, hint, hintX, 500, color.RGBA{100, 100, 100, 255})
+}
+
+// drawLanguageButton dessine le bouton drapeau de langue (taille = asset, pas de texte).
+// L'opacité est constante (pas de clignotement lié à l'animation des boutons).
+func (t *TitleScreen) drawLanguageButton(screen *ebiten.Image) {
+	// Récupère le drapeau de la langue courante.
+	lang := i18n.Default.GetLanguage()
+	flagImg := t.assets.GetFlagImage(lang, t.languageButtonRect.W)
+	if flagImg == nil {
+		// Pas d'asset : dessine un carré vide.
+		vector.FillRect(
+			screen,
+			float32(t.languageButtonRect.X),
+			float32(t.languageButtonRect.Y),
+			float32(t.languageButtonRect.W),
+			float32(t.languageButtonRect.H),
+			color.RGBA{100, 100, 100, 255},
+			true,
+		)
+		return
+	}
+
+	// Dessine le drapeau centré dans le rectangle du bouton.
+	op := &ebiten.DrawImageOptions{}
+	op.GeoM.Translate(float64(t.languageButtonRect.X), float64(t.languageButtonRect.Y))
+	screen.DrawImage(flagImg, op)
+
+	// Bordure du bouton.
+	vector.StrokeRect(
+		screen,
+		float32(t.languageButtonRect.X),
+		float32(t.languageButtonRect.Y),
+		float32(t.languageButtonRect.W),
+		float32(t.languageButtonRect.H),
+		2,
+		color.RGBA{200, 180, 100, 255},
+		true,
+	)
+}
+
+// DrawLanguageWindow dessine la fenêtre modale de sélection de langue.
+// Elle doit être appelée après tout le reste du rendu pour être au premier plan.
+func (t *TitleScreen) DrawLanguageWindow(screen *ebiten.Image) {
+	if !t.languageWindowOpen {
+		return
+	}
+	t.drawLanguageWindow(screen)
+}
+
+// drawLanguageWindow dessine la fenêtre modale de sélection de langue.
+func (t *TitleScreen) drawLanguageWindow(screen *ebiten.Image) {
+	const windowW = 260
+	const windowH = 120
+	windowX := t.width/2 - windowW/2
+	windowY := t.height/2 - windowH/2
+
+	// Fond sombre de la fenêtre (charte graphique des autres fenêtres modales).
+	vector.FillRect(
+		screen,
+		float32(windowX),
+		float32(windowY),
+		float32(windowW),
+		float32(windowH),
+		color.RGBA{20, 20, 20, 240},
+		true,
+	)
+
+	// Bordure de la fenêtre.
+	vector.StrokeRect(
+		screen,
+		float32(windowX),
+		float32(windowY),
+		float32(windowW),
+		float32(windowH),
+		2,
+		color.RGBA{200, 180, 100, 255},
+		true,
+	)
+
+	// Titre de la fenêtre à gauche avec marge (charte des autres fenêtres).
+	title := i18n.T("language.title")
+	textutil.Draw(screen, title, windowX+15, windowY+25, color.RGBA{255, 255, 255, 255})
+
+	// Bouton de fermeture (carré rouge en haut à droite).
+	t.drawCloseButton(screen, windowW, windowH)
+
+	// Afficher les drapeaux des langues disponibles côte à côte (sans noms).
+	langs := i18n.Default.AvailableLanguages()
+	if len(langs) == 0 {
+		return
+	}
+
+	flagSize := 48
+	flagSpacing := 20
+	flagStartX := windowX + (windowW - (len(langs)*flagSize + (len(langs)-1)*flagSpacing)) / 2
+	flagY := windowY + 55
+
+	for i, lang := range langs {
+		flagX := flagStartX + i*(flagSize+flagSpacing)
+		flagImg := t.assets.GetFlagImage(lang, flagSize)
+		if flagImg == nil {
+			continue
+		}
+
+		// Dessine le drapeau.
+		op := &ebiten.DrawImageOptions{}
+		op.GeoM.Translate(float64(flagX), float64(flagY))
+		screen.DrawImage(flagImg, op)
+	}
 }
 
 // buttonAlphaByte convertit ButtonAlpha() (0.0..1.0) en composante alpha
@@ -565,7 +797,7 @@ func (t *TitleScreen) drawButton(screen *ebiten.Image) {
 	// Texte du bouton
 	btnText := t.ButtonText
 	if btnText == "" {
-		btnText = "ADVENTURE"
+		btnText = i18n.T("menu.adventure")
 	}
 	btnX := t.buttonRect.X + t.buttonRect.W/2 - textutil.MeasureWidth(btnText)/2
 	btnY := t.buttonRect.Y + t.buttonRect.H/2 + 4
@@ -624,7 +856,7 @@ func (t *TitleScreen) drawPlaytestButton(screen *ebiten.Image) {
 	)
 
 	// Texte du bouton
-	btnText := "ARCADE"
+	btnText := i18n.T("menu.arcade")
 	btnX := t.playtestButtonRect.X + t.playtestButtonRect.W/2 - textutil.MeasureWidth(btnText)/2
 	btnY := t.playtestButtonRect.Y + t.playtestButtonRect.H/2 + 4
 	textutil.Draw(screen, btnText, btnX, btnY, text)
@@ -664,7 +896,7 @@ func (t *TitleScreen) drawProfileButton(screen *ebiten.Image) {
 	)
 
 	// Texte du bouton
-	btnText := "PROFILES"
+	btnText := i18n.T("menu.profiles")
 	btnX := t.profileButtonRect.X + t.profileButtonRect.W/2 - textutil.MeasureWidth(btnText)/2
 	btnY := t.profileButtonRect.Y + t.profileButtonRect.H/2 + 4
 	textutil.Draw(screen, btnText, btnX, btnY, text)

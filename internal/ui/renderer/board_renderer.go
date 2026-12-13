@@ -17,6 +17,7 @@ import (
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/infrastructure/assets"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/actionbuttons"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/i18n"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/textutil"
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/vector"
@@ -1087,10 +1088,19 @@ func (r *BoardRenderer) renderRotatedButton(screen *ebiten.Image, btnX, btnY flo
 	borderColor := color.RGBA{200, 200, 255, 255}
 	vector.StrokeRect(r.buttonRotateBuffer, float32(offX), float32(offY), float32(btnW), float32(btnH), 1, borderColor, true)
 
-	// Label du bouton
-	labels := [4]string{"MATCH", "SKIP", "TURN", "MERGE"}
+	// Label du bouton (traduit via i18n)
+	var label string
 	if buttonID >= 0 && buttonID < 4 {
-		label := labels[buttonID]
+		switch actionbuttons.ButtonID(buttonID) {
+		case actionbuttons.BtnMatch:
+			label = i18n.T("btn.match")
+		case actionbuttons.BtnSkip:
+			label = i18n.T("btn.skip")
+		case actionbuttons.BtnEndTurn:
+			label = i18n.T("btn.turn")
+		case actionbuttons.BtnMerge:
+			label = i18n.T("btn.merge")
+		}
 		txtW := textutil.MeasureWidth(label)
 		tx := offX + (btnW-float64(txtW))/2
 		ty := offY + float64(ui.ButtonTextRelativeY) + 15

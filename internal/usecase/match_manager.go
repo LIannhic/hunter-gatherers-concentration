@@ -61,7 +61,12 @@ func (mm *MatchManager) AttemptMatch(pos board.Position) (*association.Result, e
 		ent.SetState(entity.Revealed)
 		fmt.Printf("[Sélection] Première tuile choisie : %s (ID: %s)\n", pos.String(), entityID)
 
-		mm.eventBus.PublishImmediate(event.NewEntityRevealedEvent(entity.Position(pos), string(entityID), mm.grid.ID, entity.FlipCenter))
+		// Récupère la pente de la parcelle pour le sens de bascule
+		flipDir := entity.FlipCenter
+		if plot, err := mm.grid.Get(pos); err == nil {
+			flipDir = plot.Tilt.ToFlipDirection()
+		}
+		mm.eventBus.PublishImmediate(event.NewEntityRevealedEvent(entity.Position(pos), string(entityID), mm.grid.ID, flipDir))
 		return nil, nil
 	}
 

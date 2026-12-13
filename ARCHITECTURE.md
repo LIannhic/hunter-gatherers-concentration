@@ -350,6 +350,30 @@ Les structures dolmen et obélisque sont exclues de `HideAllUnmatchedTiles`, `hi
 
 ---
 
+### Système d'internationalisation (i18n)
+
+Le système i18n (`internal/ui/i18n/manager.go`) permet de traduire l'interface utilisateur dans plusieurs langues. Les dictionnaires sont stockés dans `internal/infrastructure/assets/locales/` sous forme de fichiers JSON embarqués via `//go:embed`.
+
+#### Changement de langue
+
+Un sélecteur de langue est disponible sur l'écran titre (`internal/ui/renderer/title_screen.go`). Il affiche un bouton drapeau en bas à droite de l'écran. Un clic ouvre une fenêtre modale avec les drapeaux des langues disponibles (générée dynamiquement via `i18n.Default.AvailableLanguages()`).
+
+Le choix de langue est persistant : il est sauvegardé dans la configuration utilisateur (`UserConfig.Language`) et restauré au lancement de l'application via `setupUserConfig()` dans `internal/app/app.go`.
+
+#### Événement de changement de langue
+
+L'événement `LanguageChanged` (`internal/domain/event/event.go`) est publié lorsque la langue change. Les composants peuvent s'y abonner pour invalider leurs caches de traduction (ex: le cache des messages de butin dans `hud.go`).
+
+#### Gestion des messages de butin
+
+Les messages des capacités de butin (`internal/usecase/loot_abilities.go`) utilisent désormais des clés i18n (`loot.*`) avec des arguments, au lieu de chaînes figées. Le HUD (`internal/ui/hud/hud.go`) génère le texte final via `fmt.Sprintf(i18n.T(key), args...)` avec un cache invalidé automatiquement lors du changement de langue.
+
+#### Boutons de fermeture unifiés
+
+Toutes les fenêtres modales utilisent désormais un bouton de fermeture identique : un **carré rouge avec un "X" blanc** en haut à droite, dessiné par `drawCloseButton` dans `helper_hud.go`. La fermeture peut se faire par clic sur le bouton ou par clic hors de la fenêtre.
+
+---
+
 ### Mode Playtest
 
 Le mode Playtest est un mode de test rapide qui utilise une grille unique de type **BiomeDefault** (6x6) sans zone de départ/arrivée ni portail portable.

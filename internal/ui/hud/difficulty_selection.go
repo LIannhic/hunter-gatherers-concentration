@@ -4,6 +4,7 @@ import (
 	"image/color"
 
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/meta"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/i18n"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/textutil"
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/vector"
@@ -42,8 +43,12 @@ func (d *DifficultySelection) Render(screen *ebiten.Image) {
 	vector.DrawFilledRect(screen, d.x, d.y, d.w, d.h, color.RGBA{20, 20, 35, 255}, true)
 	vector.StrokeRect(screen, d.x, d.y, d.w, d.h, 2, color.RGBA{100, 100, 200, 255}, true)
 
-	title := "CHOOSE YOUR DESTINY"
-	textutil.Draw(screen, title, int(d.x)+100, int(d.y)+35, color.RGBA{255, 220, 100, 255})
+	// Titre de la fenêtre à gauche avec marge (charte des autres fenêtres).
+	title := i18n.T("difficulty.title")
+	textutil.Draw(screen, title, int(d.x)+15, int(d.y)+30, color.RGBA{255, 220, 100, 255})
+
+	// Bouton de fermeture (carré rouge en haut à droite).
+	d.drawCloseButton(screen, int(d.w), int(d.h))
 
 	mx, my := ebiten.CursorPosition()
 
@@ -67,7 +72,21 @@ func (d *DifficultySelection) Render(screen *ebiten.Image) {
 			vector.StrokeRect(screen, float32(rect.X), float32(rect.Y), float32(rect.W), float32(rect.H), 1, color.White, true)
 		}
 
-		textutil.Draw(screen, string(o), rect.X+110, rect.Y+20, textColor)
+		// Nom de la difficulté traduit via i18n.
+		var diffName string
+		switch o {
+		case meta.LevelEasy:
+			diffName = i18n.T("difficulty.easy")
+		case meta.LevelNormal:
+			diffName = i18n.T("difficulty.normal")
+		case meta.LevelHard:
+			diffName = i18n.T("difficulty.hard")
+		case meta.LevelInsane:
+			diffName = i18n.T("difficulty.insane")
+		default:
+			diffName = string(o)
+		}
+		textutil.Draw(screen, diffName, rect.X+110, rect.Y+20, textColor)
 	}
 }
 
@@ -100,6 +119,35 @@ func (d *DifficultySelection) HandleClick(mx, my int) (meta.DifficultyLevel, boo
 		}
 	}
 	return "", false
+}
+
+// HandleCloseClick ferme la fenêtre si le bouton de fermeture a été cliqué.
+// Retourne true si le clic a été géré par le bouton de fermeture.
+func (d *DifficultySelection) HandleCloseClick(mx, my int) bool {
+	if !d.visible {
+		return false
+	}
+	btnX := int(d.x) + int(d.w) - 30
+	btnY := int(d.y) + 10
+	btnW, btnH := 20, 20
+	if mx >= btnX && mx <= btnX+btnW && my >= btnY && my <= btnY+btnH {
+		d.visible = false
+		return true
+	}
+	// Clic hors de la fenêtre -> fermer aussi
+	if mx < int(d.x) || mx > int(d.x+d.w) || my < int(d.y) || my > int(d.y+d.h) {
+		d.visible = false
+		return true
+	}
+	return false
+}
+
+func (d *DifficultySelection) drawCloseButton(screen *ebiten.Image, winW, winH int) {
+	btnX := int(d.x) + winW - 30
+	btnY := int(d.y) + 10
+	btnW, btnH := 20, 20
+	vector.DrawFilledRect(screen, float32(btnX), float32(btnY), float32(btnW), float32(btnH), color.RGBA{150, 50, 50, 255}, true)
+	textutil.Draw(screen, i18n.T("btn.close"), btnX+6, btnY+15, color.White)
 }
 
 func (d *DifficultySelection) SetVisible(v bool) { d.visible = v }

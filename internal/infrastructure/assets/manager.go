@@ -364,6 +364,45 @@ func (m *Manager) generateUIIcons(size int) {
 	m.images["ui_flip"] = flipImg
 }
 
+// GetFlagImage retourne l'image du drapeau pour le code langue donné, générée
+// procéduralement via GenerateFlagAsset et mise en cache pour éviter de
+// régénérer l'asset à chaque frame.
+// Clé de cache : "flag_<code>_<size>".
+func (m *Manager) GetFlagImage(code string, size int) *ebiten.Image {
+	if size <= 0 {
+		size = 48
+	}
+
+	key := "flag_" + code + "_" + itoa(size)
+	if img, ok := m.images[key]; ok {
+		return img
+	}
+
+	img := GenerateFlagAsset(code, size)
+	m.images[key] = img
+	return img
+}
+
+// itoa convertit un int en string sans allocation fmt.Sprintf (pour le cache).
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	buf := make([]byte, 0, 10)
+	for n > 0 {
+		buf = append([]byte{byte('0' + n%10)}, buf...)
+		n /= 10
+	}
+	if neg {
+		buf = append([]byte{'-'}, buf...)
+	}
+	return string(buf)
+}
+
 // GetResourceIcon retourne l'icône pour une ressource selon son type et éventuellement son stade
 func (m *Manager) GetResourceIcon(resourceType string, stage string) *ebiten.Image {
 	key := "resource_" + resourceType
