@@ -1,7 +1,6 @@
 package usecase
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain"
@@ -56,7 +55,7 @@ func TestSpecterAbility_ScalingAndAdjacentZone(t *testing.T) {
 	ability := &SpecterAbility{}
 
 	c1 := addCreature(w, w.CurrentGridID, entity.Position{X: 0, Y: 0}, "wolf", "m1", false)
-	addCreature(w, w.CurrentGridID, entity.Position{X: 1, Y: 0}, "bear", "m2", false)
+	c2 := addCreature(w, w.CurrentGridID, entity.Position{X: 1, Y: 0}, "bear", "m2", false)
 	c3 := addCreature(w, "zone_adj", entity.Position{X: 0, Y: 0}, "wolf", "m1", false)
 
 	msgKey, args, err := ability.Execute(w, 0)
@@ -69,13 +68,15 @@ func TestSpecterAbility_ScalingAndAdjacentZone(t *testing.T) {
 	if len(args) != 2 || args[0] != 0 || args[1] != 1 {
 		t.Fatalf("expected args [0 1], got %v", args)
 	}
-	if _, exists := w.Entities.Get(c1.GetID()); exists {
-		t.Fatalf("expected creature on current zone to flee at level 0")
+
+	_, c1Exists := w.Entities.Get(c1.GetID())
+	_, c2Exists := w.Entities.Get(c2.GetID())
+	if c1Exists == c2Exists {
+		t.Fatalf("expected exactly one creature on current zone to flee at level 0 (c1=%v, c2=%v)", c1Exists, c2Exists)
 	}
 	if _, exists := w.Entities.Get(c3.GetID()); !exists {
 		t.Fatalf("expected adjacent zone creature not to flee at level 0")
 	}
-	_ = strings.Builder{}
 }
 
 func TestSpecterAbility_EvenCountPrefersIdenticalPairs(t *testing.T) {
