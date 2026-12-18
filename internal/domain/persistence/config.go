@@ -12,6 +12,11 @@ type UserConfig struct {
 	// Language stocke le code de langue choisi par l'utilisateur (ex: "en", "fr").
 	// Vide = langue par défaut de l'i18n Manager ("en").
 	Language string `json:"language"`
+
+	// TutorialMaxLevel stocke le niveau le plus élevé débloqué dans le module
+	// Tutoriel (orientation & bascule). Permet de reprendre là où le joueur
+	// s'est arrêté entre deux lancements du jeu.
+	TutorialMaxLevel int `json:"tutorial_max_level"`
 }
 
 // ConfigStore définit les opérations de persistance de la configuration

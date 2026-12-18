@@ -447,6 +447,7 @@ const (
 	StateMenu     GameState = "menu"
 	StatePlaying  GameState = "playing"
 	StateGameOver GameState = "game_over"
+	StateTutorial GameState = "tutorial"
 )
 
 func NewPhaseChangedEvent(from, to GameState) Event {

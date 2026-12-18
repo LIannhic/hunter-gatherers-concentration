@@ -14,8 +14,8 @@ import (
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/entity"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/event"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/meta"
-	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/player"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/persistence"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/player"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/infrastructure/assets"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/infrastructure/gamejolt"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/infrastructure/loader"
@@ -25,9 +25,10 @@ import (
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/debug"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/hud"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/i18n"
-	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/textutil"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/input"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/renderer"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/textutil"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/tutorial"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/usecase"
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/inpututil"
@@ -59,6 +60,11 @@ type Application struct {
 	Input          *input.Handler
 	HUD            *hud.HUD
 	DebugWindow    *debug.DebugWindow
+
+	// Module Tutoriel
+	TutorialScreen   *tutorial.TutorialScreen
+	TutorialManager  *tutorial.TutorialManager
+	TutorialExercise *tutorial.Exercise
 
 	// External APIs
 	GameJolt *gamejolt.Client
@@ -201,7 +207,7 @@ func NewApplication() (*Application, error) {
 	app.Input.OnFillInventory = func() {
 		fmt.Println("[DEBUG] Remplissage de l'inventaire avec divers objets.")
 		items := []*player.LootItem{
-		    player.NewBurrowerItem(2),
+			player.NewBurrowerItem(2),
 			player.NewCrystalShardItem(2),
 			player.NewDreamberryItem(2),
 			player.NewEchoCrystalItem(2),
@@ -230,10 +236,42 @@ func NewApplication() (*Application, error) {
 	// 8. Liaison des abonnements événementiels pour les animations visuelles
 	app.setupEventSubscriptions()
 
-	// 9. Initialisation des métriques de Débogage
+	// 9. Initialisation du module Tutoriel
+	app.TutorialManager = tutorial.NewTutorialManager()
+	app.TutorialScreen = tutorial.NewTutorialScreen()
+	app.TutorialExercise = tutorial.NewExercise(app.Renderer, app.TutorialManager, app.Assets)
+	app.TutorialScreen.SetCallbacks(
+		func() { app.enterTutorialOrientation() },
+		func() { app.returnToMenuFromTutorial() },
+	)
+	app.TutorialExercise.SetCallbacks(
+		func() { app.backToTutorialMenu() },
+	)
+	app.TutorialExercise.SetSelectLevelCallback(func(level int) {
+		app.selectTutorialLevel(level)
+	})
+
+	// Restaure le niveau de tutoriel maximal débloqué depuis la config.
+	// Valeur 0 = jamais sauvegardé (premier lancement) : on garde 1.
+	if app.UserConfig.TutorialMaxLevel > 0 {
+		app.TutorialManager.MaxUnlockedLevel = app.UserConfig.TutorialMaxLevel
+		fmt.Printf("[CONFIG] Niveau de tutoriel restauré : %d\n", app.TutorialManager.MaxUnlockedLevel)
+	}
+
+	// Sauvegarde le niveau de tutoriel quand il progresse.
+	app.TutorialManager.OnMaxUnlockedLevelChanged = func(level int) {
+		app.UserConfig.TutorialMaxLevel = level
+		if err := app.ConfigStore.Save(app.UserConfig); err != nil {
+			fmt.Printf("[CONFIG] Échec de sauvegarde du niveau tutoriel : %v\n", err)
+			return
+		}
+		fmt.Printf("[CONFIG] Niveau tutoriel persistant : %d (config.json)\n", level)
+	}
+
+	// 10. Initialisation des métriques de Débogage
 	app.debug = NewDebugStats()
 
-	// 10. Fixation de l'état initial : Affichage du Menu Principal
+	// 11. Fixation de l'état initial : Affichage du Menu Principal
 	app.State = domain.StateMenu
 	app.checkSaves()
 	fmt.Println("[STATE] État initial : MENU")
@@ -579,34 +617,34 @@ func (app *Application) setupDebugCallbacks() {
 
 // setupEventSubscriptions connecte l'EventBus aux animations graphiques du Renderer.
 func (app *Application) setupEventSubscriptions() {
-    app.World.EventBus.SubscribeFunc(event.TileMatched, func(e event.Event) {
-       app.World.Player.GainExperience(10)
+	app.World.EventBus.SubscribeFunc(event.TileMatched, func(e event.Event) {
+		app.World.Player.GainExperience(10)
 
-       if app.World.IsPlaytest {
-           gridID, _ := e.Payload["grid_id"].(string)
-           if gridID != "" {
-               app.World.MatchesSinceLastLevel++
-               fmt.Printf("[PLAYTEST] Match ! %d/%d pour niveau %d\n", app.World.MatchesSinceLastLevel, app.World.SpawnLevel, app.World.SpawnLevel+1)
+		if app.World.IsPlaytest {
+			gridID, _ := e.Payload["grid_id"].(string)
+			if gridID != "" {
+				app.World.MatchesSinceLastLevel++
+				fmt.Printf("[PLAYTEST] Match ! %d/%d pour niveau %d\n", app.World.MatchesSinceLastLevel, app.World.SpawnLevel, app.World.SpawnLevel+1)
 
-               if app.World.SpawnLevel < 18 && app.World.MatchesSinceLastLevel >= app.World.SpawnLevel {
-                   app.World.SpawnLevel++
-                   app.World.MatchesSinceLastLevel = 0
-                   fmt.Printf("[PLAYTEST] OBJECTIF ATTEINT -> SpawnLevel passe à %d. Compteur remis à 0.\n", app.World.SpawnLevel)
-               }
-           }
-       }
-    })
+				if app.World.SpawnLevel < 18 && app.World.MatchesSinceLastLevel >= app.World.SpawnLevel {
+					app.World.SpawnLevel++
+					app.World.MatchesSinceLastLevel = 0
+					fmt.Printf("[PLAYTEST] OBJECTIF ATTEINT -> SpawnLevel passe à %d. Compteur remis à 0.\n", app.World.SpawnLevel)
+				}
+			}
+		}
+	})
 
-    app.World.EventBus.SubscribeFunc(event.TileMerged, func(e event.Event) {
-       if app.World.IsPlaytest {
-           gridID, _ := e.Payload["grid_id"].(string)
-           if gridID != "" {
-               // Pour les fusions, on ne compte pas cela comme un "match" final pour le level up
-               // afin d'éviter les doubles incréments ou la confusion.
-               // On vérifie juste si le jeu peut continuer.
-           }
-       }
-    })
+	app.World.EventBus.SubscribeFunc(event.TileMerged, func(e event.Event) {
+		if app.World.IsPlaytest {
+			gridID, _ := e.Payload["grid_id"].(string)
+			if gridID != "" {
+				// Pour les fusions, on ne compte pas cela comme un "match" final pour le level up
+				// afin d'éviter les doubles incréments ou la confusion.
+				// On vérifie juste si le jeu peut continuer.
+			}
+		}
+	})
 
 	app.World.EventBus.SubscribeFunc(event.TileRevealed, func(e event.Event) {
 		position, ok1 := e.Payload["position"].(entity.Position)
@@ -696,6 +734,8 @@ func (app *Application) Update() error {
 		return app.updatePlaying()
 	case domain.StateGameOver:
 		return app.updateGameOver()
+	case domain.StateTutorial:
+		return app.updateTutorial()
 	}
 	return nil
 }
@@ -781,6 +821,8 @@ func (app *Application) updateMenu() error {
 			metas, _ := app.Persistence.GetSaveSummaries()
 			app.SaveMenu.UpdateMetas(metas)
 			app.SaveMenu.SetVisible(true)
+		} else if app.TitleScreen.IsTutorialButtonClicked(x, y) {
+			app.enterTutorialMenu()
 		}
 	}
 	return nil
@@ -826,7 +868,7 @@ func (app *Application) updatePlaying() error {
 		return nil
 	}
 
-    oldLevel := app.World.Player.Stats.Level
+	oldLevel := app.World.Player.Stats.Level
 
 	// Toggle Debug Window
 	if inpututil.IsKeyJustPressed(ebiten.KeyF12) {
@@ -949,14 +991,14 @@ func (app *Application) updatePlaying() error {
 
 	app.HUD.HandleScroll(mx, my)
 
-    err := app.Input.Update()
+	err := app.Input.Update()
 
-    if app.World.Player.Stats.Level > oldLevel {
-       fmt.Printf("[PROGRES] LevelUp détecté en fin de frame ! Niveau %d\n", app.World.Player.Stats.Level)
-       app.World.EventBus.Publish(event.NewLevelUpEvent(app.World.Player.Stats.Level))
-    }
+	if app.World.Player.Stats.Level > oldLevel {
+		fmt.Printf("[PROGRES] LevelUp détecté en fin de frame ! Niveau %d\n", app.World.Player.Stats.Level)
+		app.World.EventBus.Publish(event.NewLevelUpEvent(app.World.Player.Stats.Level))
+	}
 
-    return err
+	return err
 }
 
 // updateGameOver gère les clics et interactions sur l'écran d'échec.
@@ -1211,6 +1253,8 @@ func (app *Application) Draw(screen *ebiten.Image) {
 		app.drawPlaying(screen)
 	case domain.StateGameOver:
 		app.drawGameOver(screen)
+	case domain.StateTutorial:
+		app.drawTutorial(screen)
 	}
 }
 
@@ -1484,5 +1528,102 @@ func (app *Application) Layout(outsideWidth, outsideHeight int) (int, int) {
 		return ui.ScreenWidth, ui.ScreenHeight
 	}
 
+	if app.State == domain.StateTutorial {
+		return ui.ScreenWidth, ui.ScreenHeight
+	}
+
 	return 1280, 720
+}
+
+// --- Module Tutoriel ---
+
+// resetTutorialManager ramène le gestionnaire à un état propre pour un niveau
+// donné (utilisé à l'ouverture, au retour menu et à la sélection directe).
+func (app *Application) resetTutorialManager(level int) {
+	m := app.TutorialManager
+	m.State = tutorial.StateWaiting
+	m.Level = level
+	m.ConsecutiveSuccess = 0
+	m.IsAttacking = false
+	m.AttackTimer = 0
+	m.AttackTick = 0
+	m.InExercise = false
+	m.ApplyLevelRules()
+}
+
+// enterTutorialMenu ouvre l'écran de sélection d'exercices du tutoriel.
+func (app *Application) enterTutorialMenu() {
+	app.State = domain.StateTutorial
+	app.resetTutorialManager(1)
+	app.TutorialManager.PickNewInstruction()
+}
+
+// enterTutorialOrientation lance l'exercice principal Orientation & Bascule.
+func (app *Application) enterTutorialOrientation() {
+	app.TutorialManager.InExercise = true
+	app.TutorialExercise.Start()
+}
+
+// selectTutorialLevel sélectionne directement un niveau depuis les boutons latéraux.
+func (app *Application) selectTutorialLevel(level int) {
+	if !app.TutorialManager.IsLevelUnlocked(level) {
+		return
+	}
+	app.resetTutorialManager(level)
+	app.TutorialManager.PickNewInstruction()
+	app.TutorialManager.InExercise = true
+	app.TutorialExercise.Start()
+	fmt.Printf("[TUTORIAL] Sélection directe du niveau %d\n", level)
+}
+
+// backToTutorialMenu revient à l'écran de sélection du tutoriel depuis l'exercice.
+func (app *Application) backToTutorialMenu() {
+	app.TutorialManager.Reset()
+	// On reste dans l'état StateTutorial ; drawTutorial affichera l'écran
+	// de sélection car InExercise est faux.
+}
+
+// returnToMenuFromTutorial revient au menu principal depuis le tutoriel.
+func (app *Application) returnToMenuFromTutorial() {
+	app.State = domain.StateMenu
+	app.resetTutorialManager(1)
+}
+
+// updateTutorial fait progresser le tutoriel (exercice central) chaque frame.
+func (app *Application) updateTutorial() error {
+	mx, my := ebiten.CursorPosition()
+
+	if !app.TutorialManager.InExercise {
+		// Écran de sélection d'exercices.
+		app.TutorialScreen.Update(mx, my)
+		if app.Input.IsJustPressed() {
+			x, y := app.Input.GetInteractionPosition()
+			app.TutorialScreen.HandleClick(x, y)
+		}
+		return nil
+	}
+
+	// Exercice central en cours.
+	app.TutorialExercise.Update(1.0 / 60.0)
+
+	if app.Input.IsJustPressed() {
+		x, y := app.Input.GetInteractionPosition()
+		if app.TutorialExercise.HandleClick(x, y) {
+			return nil
+		}
+	}
+
+	// Les transitions de tour (fin de feedback succès/erreur, fin d'attaque)
+	// sont gérées uniquement par Exercise.Update().
+
+	return nil
+}
+
+// drawTutorial affiche l'écran du tutoriel (écran de sélection ou exercice).
+func (app *Application) drawTutorial(screen *ebiten.Image) {
+	if !app.TutorialManager.InExercise {
+		app.TutorialScreen.Render(screen)
+		return
+	}
+	app.TutorialExercise.Render(screen, app.Assets)
 }

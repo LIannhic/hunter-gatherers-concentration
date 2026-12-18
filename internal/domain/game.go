@@ -130,6 +130,7 @@ const (
 	StateMenu     = event.StateMenu
 	StatePlaying  = event.StatePlaying
 	StateGameOver = event.StateGameOver
+	StateTutorial = event.StateTutorial
 )
 
 // Factory functions

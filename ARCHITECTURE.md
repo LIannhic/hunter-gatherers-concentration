@@ -40,6 +40,7 @@ cmd/game              # Point d'entrée
     /ui               # Interface utilisateur
         /i18n         # Gestionnaire d'internationalisation (I18N)
         /renderer     # Dessin du plateau
+        /tutorial     # Module Tutoriel (écran, exercice, manager, indications)
         /input        # Gestion souris/clavier
         /hud          # Affichage infos
         /actionbuttons # Gestionnaire réactif des 4 boutons d'action du Playmat
@@ -211,7 +212,7 @@ if revealCmd.CanExecute() {
   - **Stockage de Configuration Général (`ConfigStore`)** :
     - Desktop (`JsonConfigStore`) : Fichier `./config.json`.
     - Web (`WebConfigStore`) : Clé `LocalStorage` `hgc_user_config`.
-    - Persiste les préférences globales (`UserConfig`), dont `TitleButtonsRevealed` (boutons de l'écran titre).
+    - Persiste les préférences globales (`UserConfig`) : `TitleButtonsRevealed` (boutons de l'écran titre), `Language` et `TutorialMaxLevel` (niveau maximal débloqué, 1 à 12).
     - Permet de conserver les réglages utilisateur indépendamment de la suppression des emplacements de sauvegarde de partie.
 
 
@@ -678,7 +679,28 @@ app.NewApplication() // Crée world, assets, renderer, input...
 
 La couche `App` gère également le choix du dépôt de persistance en fonction de l'environnement (WASM vs Desktop).
 
-La couche `App` gère également le flux de navigation pré-jeu, notamment la **sélection de difficulté** qui est déclenchée lors du clic sur le bouton principal **ADVENTURE** (pour les nouveaux joueurs) ou via le menu de profil. Le second bouton **ARCADE** permet de lancer directement le mode incursion rapide (ex-playtest).
+La couche `App` gère également le flux de navigation pré-jeu, notamment la **sélection de difficulté** qui est déclenchée lors du clic sur le bouton principal **ADVENTURE** (pour les nouveaux joueurs) ou via le menu de profil. Le second bouton **ARCADE** permet de lancer directement le mode incursion rapide (ex-playtest). Le troisième bouton **TUTORIEL** ouvre l'état `domain.StateTutorial`.
+
+### Module Tutoriel (`internal/ui/tutorial/`)
+
+- `TutorialManager` : état des exercices, consignes aléatoires non répétées, progression (1 à 12), feedback succès/erreur, ancrage du joueur et effets négatifs. Les niveaux pairs 4 à 12 déclenchent une attaque directionnelle (`HasActiveAttackLevel()`). À partir du niveau 3, la couronne est masquée au lancement et n'est réaffichée que par `RegisterError()` (y compris sur les niveaux avec attaque).
+- `Exercise` : tuile centrale unique, animation de flip 3D, zone de menace/impact, lunge d'attaque, couronne d'indications et boutons de sélection de niveau. `attackThreatDirections()` retire le rayon blanc de la direction touchée (remplacé par l'impact rouge), comme le jeu principal. Une seule transition de tour, centralisée dans `Exercise.Update()` (fin de feedback ou fin d'attaque à 25 ticks).
+- `TutorialScreen` : écran de sélection de l'exercice avec retour au menu.
+- `indicators.go` : calcul des 8 côtés de la couronne (`CrownLayout`), correspondance `ZoneResult` / `ZoneFlip` / `FlipToSide`. Les flèches sont informatives : le flip est choisi en cliquant sur la tuile.
+- `UserConfig.TutorialMaxLevel` : niveau débloqué persisté (callback `OnMaxUnlockedLevelChanged`) et restauré au démarrage. 3 succès consécutifs débloquent le niveau suivant **sans arrêter les exercices**.
+
+| Niveau | Effet | Attaque |
+|--------|-------|---------|
+| 1 à 3 | aucun | non |
+| 4 | aucun | oui |
+| 5 | Invert (`invert.kage`) | non |
+| 6 | Invert | oui |
+| 7 | Bulle | non |
+| 8 | Bulle | oui |
+| 9 | Flou | non |
+| 10 | Flou | oui |
+| 11 | Bulle + Flou + Invert | non |
+| 12 | Bulle + Flou + Invert | oui (palier final) |
 
 ## Patterns utilisés
 

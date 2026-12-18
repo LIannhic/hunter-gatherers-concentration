@@ -37,6 +37,7 @@ type TitleScreen struct {
 	buttonRect         Rect
 	playtestButtonRect Rect
 	profileButtonRect  Rect
+	tutorialButtonRect Rect
 	ButtonText         string // Texte dynamique du bouton
 
 	// Tuile interactive de l'écran titre
@@ -122,6 +123,13 @@ func NewTitleScreen() *TitleScreen {
 		playtestButtonRect: Rect{
 			X: 540,
 			Y: 420,
+			W: 200,
+			H: 50,
+		},
+		// Bouton Tutoriel : positionné directement sous ARCADE.
+		tutorialButtonRect: Rect{
+			X: 540,
+			Y: 480,
 			W: 200,
 			H: 50,
 		},
@@ -580,6 +588,9 @@ func (t *TitleScreen) Render(screen *ebiten.Image, hasSaves bool, renderer *Boar
 	// Bouton Playtest
 	t.drawPlaytestButton(screen)
 
+	// Bouton Tutoriel
+	t.drawTutorialButton(screen)
+
 	// Bouton drapeau de langue (seulement si les boutons sont interactifs).
 	if t.buttonsInteractive() {
 		t.drawLanguageButton(screen)
@@ -588,7 +599,7 @@ func (t *TitleScreen) Render(screen *ebiten.Image, hasSaves bool, renderer *Boar
 	// Instructions
 	hint := i18n.T("menu.hint")
 	hintX := t.width/2 - textutil.MeasureWidth(hint)/2
-	textutil.Draw(screen, hint, hintX, 500, color.RGBA{100, 100, 100, 255})
+	textutil.Draw(screen, hint, hintX, 580, color.RGBA{100, 100, 100, 255})
 }
 
 // drawLanguageButton dessine le bouton drapeau de langue (taille = asset, pas de texte).
@@ -899,6 +910,52 @@ func (t *TitleScreen) drawProfileButton(screen *ebiten.Image) {
 	btnText := i18n.T("menu.profiles")
 	btnX := t.profileButtonRect.X + t.profileButtonRect.W/2 - textutil.MeasureWidth(btnText)/2
 	btnY := t.profileButtonRect.Y + t.profileButtonRect.H/2 + 4
+	textutil.Draw(screen, btnText, btnX, btnY, text)
+}
+
+// IsTutorialButtonClicked vérifie si le bouton Tutoriel a été cliqué.
+// Le clic n'est accepté qu'une fois les boutons révélés (4e flip terminé).
+func (t *TitleScreen) IsTutorialButtonClicked(x, y int) bool {
+	return t.buttonsInteractive() && t.tutorialButtonRect.Contains(x, y)
+}
+
+// drawTutorialButton dessine le bouton Tutoriel (teinte violette/neutre).
+func (t *TitleScreen) drawTutorialButton(screen *ebiten.Image) {
+	fillA := t.buttonAlphaByte()
+	strokeA := t.strokeAlphaByte()
+	if fillA == 0 && strokeA == 0 {
+		return
+	}
+
+	// Teinte violette/neutre pour le Tutoriel, distincte d'Aventure/Arcade/Profils.
+	fill := color.NRGBA{R: 60, G: 40, B: 80, A: fillA}
+	stroke := color.NRGBA{R: 180, G: 140, B: 220, A: strokeA}
+	text := color.NRGBA{R: 255, G: 255, B: 255, A: fillA}
+
+	vector.FillRect(
+		screen,
+		float32(t.tutorialButtonRect.X),
+		float32(t.tutorialButtonRect.Y),
+		float32(t.tutorialButtonRect.W),
+		float32(t.tutorialButtonRect.H),
+		fill,
+		true,
+	)
+
+	vector.StrokeRect(
+		screen,
+		float32(t.tutorialButtonRect.X),
+		float32(t.tutorialButtonRect.Y),
+		float32(t.tutorialButtonRect.W),
+		float32(t.tutorialButtonRect.H),
+		2,
+		stroke,
+		true,
+	)
+
+	btnText := i18n.T("menu.tutorial")
+	btnX := t.tutorialButtonRect.X + t.tutorialButtonRect.W/2 - textutil.MeasureWidth(btnText)/2
+	btnY := t.tutorialButtonRect.Y + t.tutorialButtonRect.H/2 + 4
 	textutil.Draw(screen, btnText, btnX, btnY, text)
 }
 

@@ -123,7 +123,12 @@ Les créatures et le joueur marquent le terrain via des entités de traces :
 - `footprints` : Empreintes du joueur (Calque Normal)
 - `nav_footprints` : Empreintes de navigation (Calque Over) — réutilise le sprite `footprints`, placement et orientation gérés côté renderer
 - `tile_exit_*` : Tuile de sortie (navigation) avec demi-flèche. Variantes de couleur pour l'animation de pulsation : `tile_exit_green_*`, `tile_exit_blue_*`, `tile_exit_amber_*` (Calque Over)
-- `intent_beam` : Rayon d'intention d'attaque (Calque Over)
+- `intent_beam` : Rayon d'intention d'attaque (rouge, impact sur le joueur) (Calque Over)
+- `intent_beam_white` : Rayon de menace (blanc, simple zone d'intention) (Calque Over)
+
+### 4bis. Indications du Tutoriel (`tutorial.go`)
+
+Huit flèches convergentes générées procéduralement (`tutorial_indicator_n`, `_ne`, `_e`, `_se`, `_s`, `_sw`, `_w`, `_nw`), dimensionnées à la taille de la tuile et affichées autour de la tuile centrale du tutoriel. `GetTutorialIndicator(direction)` retourne le sprite correspondant, avec repli sur `default` pour une direction invalide.
 
 ### 5. Structures (`structures.go`)
 

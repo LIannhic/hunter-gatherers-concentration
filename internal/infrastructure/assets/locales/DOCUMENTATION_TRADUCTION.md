@@ -101,7 +101,8 @@ Voici la liste des catégories de clés et leur usage :
 
 | Préfixe | Usage | Exemple |
 |---------|-------|---------|
-| `menu.*` | Écran titre (boutons, titre, hint) | `menu.title`, `menu.adventure`, `menu.hint` |
+| `menu.*` | Écran titre (boutons, titre, hint) | `menu.title`, `menu.adventure`, `menu.hint`, `menu.tutorial` |
+| `tutorial.*` | Module Tutoriel (consignes, feedback, effets, niveaux) | `tutorial.title`, `tutorial.instruction.flip_to`, `tutorial.effect.invert` |
 | `language.*` | Sélecteur de langue | `language.title` |
 | `profile.*` | Menu des profils (sauvegarde) | `profile.title`, `profile.empty_slot` |
 | `difficulty.*` | Sélecteur de difficulté | `difficulty.title`, `difficulty.easy` |

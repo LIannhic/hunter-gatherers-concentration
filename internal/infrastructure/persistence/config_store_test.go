@@ -32,10 +32,18 @@ func TestJsonConfigStore(t *testing.T) {
 		if cfg.TitleButtonsRevealed {
 			t.Error("Premier lancement : TitleButtonsRevealed doit être false")
 		}
+		if cfg.Language != "" || cfg.TutorialMaxLevel != 0 {
+			t.Errorf("Premier lancement : Language=%q TutorialMaxLevel=%d, valeurs nulles attendues", cfg.Language, cfg.TutorialMaxLevel)
+		}
 	})
 
 	t.Run("Save puis Load round-trip", func(t *testing.T) {
-		if err := store.Save(&persistence.UserConfig{TitleButtonsRevealed: true}); err != nil {
+		want := &persistence.UserConfig{
+			TitleButtonsRevealed: true,
+			Language:             "fr",
+			TutorialMaxLevel:     12,
+		}
+		if err := store.Save(want); err != nil {
 			t.Fatalf("Save a échoué : %v", err)
 		}
 		cfg, err := store.Load()
@@ -44,6 +52,12 @@ func TestJsonConfigStore(t *testing.T) {
 		}
 		if !cfg.TitleButtonsRevealed {
 			t.Error("Round-trip : TitleButtonsRevealed doit être true après rechargement")
+		}
+		if cfg.Language != want.Language {
+			t.Errorf("Round-trip : Language = %q, want %q", cfg.Language, want.Language)
+		}
+		if cfg.TutorialMaxLevel != want.TutorialMaxLevel {
+			t.Errorf("Round-trip : TutorialMaxLevel = %d, want %d", cfg.TutorialMaxLevel, want.TutorialMaxLevel)
 		}
 	})
 
