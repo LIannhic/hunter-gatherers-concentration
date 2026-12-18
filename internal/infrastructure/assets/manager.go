@@ -305,6 +305,7 @@ func (m *Manager) generateAllAssets() {
 	m.images["broken_grass"] = GenerateTrackAsset("broken_grass", size)
 	m.images["footprints"] = GenerateTrackAsset("footprints", size)
 	m.images["intent_beam"] = GenerateTrackAsset("intent_beam", size)
+	m.images["intent_beam_white"] = GenerateTrackAsset("intent_beam_white", size)
 
 	// === ICÔNES DE COMPORTEMENT ===
 	m.generateBehaviorIcons(size)
@@ -318,6 +319,9 @@ func (m *Manager) generateAllAssets() {
 	m.images["minimap_cave"] = generateBiomeIcon(26, "cave")
 	m.images["minimap_desert"] = generateBiomeIcon(26, "desert")
 	m.images["minimap_swamp"] = generateBiomeIcon(26, "swamp")
+
+	// === INDICATIONS TUTORIEL (8 directions autour de la tuile centrale) ===
+	m.generateTutorialDirectionIndicators(size)
 }
 
 // generateBehaviorIcons crée les icônes pour les états de comportement des créatures

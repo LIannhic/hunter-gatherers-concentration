@@ -626,6 +626,36 @@ func TestTitleScreenButtonsFourthFlipEnd(t *testing.T) {
 	}
 }
 
+// TestTitleScreenTutorialButton vérifie que le bouton TUTORIEL suit la même
+// règle de déverrouillage que les autres boutons (invisible et non cliquable
+// avant le 4e flip, cliquable ensuite) et que sa zone de clic est distincte.
+func TestTitleScreenTutorialButton(t *testing.T) {
+	ts := NewTitleScreen()
+	am := assets.NewManager()
+	r := NewBoardRenderer(am)
+	ts.SelectRandomTile(am)
+
+	const x, y = 640, 505 // centre de tutorialButtonRect (540,480,200,50)
+	if ts.IsTutorialButtonClicked(x, y) {
+		t.Error("Avant les 4 flips : le bouton TUTORIEL ne doit pas être cliquable")
+	}
+	if ts.IsTutorialButtonClicked(539, y) {
+		t.Error("Un clic hors de la zone du bouton TUTORIEL ne doit pas être accepté")
+	}
+
+	for i := 0; i < titleRevealFlips; i++ {
+		startFlip(t, ts)
+		runFlip(ts, r)
+	}
+
+	if !ts.IsTutorialButtonClicked(x, y) {
+		t.Error("Après le 4e flip : le bouton TUTORIEL doit être cliquable")
+	}
+	if ts.IsTutorialButtonClicked(539, y) {
+		t.Error("La bordure gauche du bouton TUTORIEL doit rester exclue")
+	}
+}
+
 // TestTitleScreenButtonColorsPremultiplied vérifie que les couleurs des
 // boutons sont en alpha DIRECT (color.NRGBA) et non color.RGBA : Ebitengine
 // travaille en alpha prémultiplié et color.RGBA.RGBA() ne multiplie pas par

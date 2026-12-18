@@ -72,9 +72,10 @@ Les structures dolmen et obélisque ne sont jamais affectées par la fermeture a
 
 ### Modes de jeu à l'écran titre
 
-L'écran titre propose deux modes de jeu principaux :
+L'écran titre propose trois modes de jeu principaux :
 - **ADVENTURE (Aventure)** : L'expédition normale à travers le réseau de zones du plan onirique avec gestion de l'inventaire, des portails et de la méta-progression.
 - **ARCADE (ex-Playtest)** : Une incursion rapide et condensée sur une grille unique 6x6 sans navigation inter-zones.
+- **TUTORIEL** : Un entraînement sur tuile unique pour maîtriser le retournement, l'orientation et les situations de crise (voir ci-dessous).
 
 #### Tuile Interactive de l'Écran Titre
 L'écran titre intègre au centre une tuile de démonstration interactive :
@@ -84,7 +85,28 @@ L'écran titre intègre au centre une tuile de démonstration interactive :
 - **Illusion de Transparence (Dos Miroir)** : La face arrière affiche l'icône de l'entité inversée horizontalement (`Scale X = -1`), créant une illusion parfaite de transparence à travers une dalle en cristal/verre.
 - **Déverrouillage Progressif des Boutons** : Au tout premier lancement, les boutons du menu principal sont totalement **invisibles** (0% d'opacité) et **non-cliquables**. Manipuler la tuile 4 fois (4 flips complets) révèle progressivement les boutons (+25% d'opacité par flip). Au terme du 4e flip, les boutons deviennent pleinement cliquables et cet état est conservé définitivement dans la configuration générale (`config.json` / LocalStorage).
 
+### Mode Tutoriel
 
+Le bouton **TUTORIEL** ouvre un entraînement dédié sur une tuile centrale unique. Une consigne aléatoire demande d'obtenir une orientation donnée (« Regarder en haut/bas/à gauche/à droite »). Le joueur clique sur la tuile, dans le secteur correspondant au sens de bascule souhaité ; les huit flèches autour de la tuile indiquent le résultat attendu pour chaque côté et restent informatives (le clic se fait toujours sur la tuile, comme sur le plateau de jeu).
+
+La progression compte **3 réussites consécutives par niveau**. Atteindre le seuil **débloque le niveau suivant** pour la sélection directe (boutons latéraux) **sans interrompre les exercices** : la consigne change et l'entraînement continue, comme au niveau 4. Le niveau maximal débloqué est sauvegardé dans `UserConfig.TutorialMaxLevel` et restauré au lancement. À partir du **niveau 3**, la couronne d'indications est **masquée au lancement** du niveau et n'apparaît qu'**après une erreur** (y compris sur les niveaux avec attaque) ; elle se masque de nouveau à la réussite suivante.
+
+| Niveau | Mécanique |
+|--------|-----------|
+| 1 | Tuile sans dos distinct, indications visibles |
+| 2 | Dos distinct introduit (la tuile se cache avant chaque essai) |
+| 3 | Couronne masquée au départ, réaffichée en cas d'erreur |
+| 4 | Attaque directionnelle : réussir sans être touché (`Succès + Missed!`) |
+| 5 | Effet **Inversion** seul |
+| 6 | Effet **Inversion** + attaque directionnelle |
+| 7 | Effet **Bulle** seul |
+| 8 | Effet **Bulle** + attaque directionnelle |
+| 9 | Effet **Flou** seul |
+| 10 | Effet **Flou** + attaque directionnelle |
+| 11 | Tous les effets (**Bulle + Flou + Inversion**) |
+| 12 | Tous les effets + attaque directionnelle (palier final) |
+
+Les niveaux d'attaque (4, 6, 8, 10, 12) affichent la zone de menace du Lumifly (rayons blancs), la zone d'impact rouge si le joueur est touché et l'animation de lunge. Les rayons blancs sont placés à mi-distance entre la tuile et la case menacée virtuelle, avec le même espacement qu'une grille 4×4 du plateau principal. Quand l'attaque touche, le rayon blanc de la direction touchée est remplacé par l'impact rouge au bord de la tuile (2 rayons blancs + 1 rouge) ; une attaque manquée conserve les 3 rayons blancs. L'ancre du joueur est déterminée par le bord de la tuile cliqué, exactement comme dans le jeu principal. Les effets négatifs utilisent les mêmes shaders que les attaques de créatures (Inversion, Bulle, Flou).
 
 ### Mode Arcade (ex-Playtest)
 
@@ -710,7 +732,7 @@ Le jeu prend en charge la persistance des données avec une séparation stricte 
 Distincte des parties jouées, la configuration générale conserve les préférences globales du joueur :
 - **Desktop** : Stockée dans le fichier `./config.json` (à côté du dossier `./saves`).
 - **Web (WASM)** : Stockée dans le `LocalStorage` (`hgc_user_config`).
-- **Paramètres conservés** : `title_buttons_revealed` (état de révélation des boutons d'action sur l'écran titre).
+- **Paramètres conservés** : `title_buttons_revealed` (état de révélation des boutons d'action sur l'écran titre), `language` (langue choisie) et `tutorial_max_level` (niveau maximal débloqué dans le tutoriel, 1 à 12).
 - **Indépendance** : La suppression des sauvegardes de partie ne réinitialise pas la configuration générale, et inversement.
 
 
@@ -764,4 +786,12 @@ Distincte des parties jouées, la configuration générale conserve les préfér
 | Changer de grille active | 1 à 9 |
 | Retour menu / Abandon | \ ou Échap |
 | Remplir Inventaire (Debug) | B |
+
+#### Tutoriel
+
+| Action | Geste |
+|--------|-------|
+| Choisir l'orientation | Clic sur la tuile, dans le secteur du sens de bascule souhaité |
+| Sélectionner un niveau | Boutons latéraux `N1` à `N10` (niveaux débloqués) |
+| Retour à l'écran du tutoriel | Bouton « Retour au menu » en bas de l'écran |
 
