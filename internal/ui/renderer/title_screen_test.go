@@ -487,7 +487,7 @@ func TestTitleScreenButtonsRevealCurve(t *testing.T) {
 	if ts.IsStartButtonClicked(640, 325) {
 		t.Error("Avant tout flip : le bouton ADVENTURE ne doit pas être cliquable")
 	}
-	if ts.IsPlaytestButtonClicked(640, 445) {
+	if ts.IsArcadeButtonClicked(640, 445) {
 		t.Error("Avant tout flip : le bouton ARCADE ne doit pas être cliquable")
 	}
 	if ts.IsProfileButtonClicked(640, 385) {
@@ -618,7 +618,7 @@ func TestTitleScreenButtonsFourthFlipEnd(t *testing.T) {
 	if !ts.IsStartButtonClicked(640, 325) {
 		t.Error("Après le 4e flip : le bouton ADVENTURE doit être cliquable")
 	}
-	if !ts.IsPlaytestButtonClicked(640, 445) {
+	if !ts.IsArcadeButtonClicked(640, 445) {
 		t.Error("Après le 4e flip : le bouton ARCADE doit être cliquable")
 	}
 	if !ts.IsProfileButtonClicked(640, 385) {
@@ -728,7 +728,7 @@ func TestTitleScreenButtonsSecondLaunch(t *testing.T) {
 	if !ts.IsStartButtonClicked(640, 325) {
 		t.Error("SetButtonsRevealed(true) : le bouton ADVENTURE doit être cliquable dès l'ouverture")
 	}
-	if !ts.IsPlaytestButtonClicked(640, 445) {
+	if !ts.IsArcadeButtonClicked(640, 445) {
 		t.Error("SetButtonsRevealed(true) : le bouton ARCADE doit être cliquable dès l'ouverture")
 	}
 	if !ts.IsProfileButtonClicked(640, 385) {

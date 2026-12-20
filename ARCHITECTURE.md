@@ -144,8 +144,8 @@ Le domaine utilise une architecture **Entity-Component-System (ECS)** amélioré
   - `TotalComboBonus` : Somme spécifique des points gagnés via le système de combo.
   - `Experience` : XP relative au niveau actuel, utilisée pour le système de Level-up.
 
-- **Mode Playtest** :
-  - `IsPlaytest bool` : Indique si la partie est en mode Playtest (grille unique BiomeDefault, pas de navigation).
+- **Mode Arcade** :
+  - `IsArcade bool` : Indique si la partie est en mode Arcade (grille unique BiomeDefault, pas de navigation).
   - **SpawnPairs(gridID, pairCount)** : Ajoute des paires de manière progressive. Pool étendu avec toutes les créatures et ressources exclusives de tous les biomes (19 types).
   - **HasValidPair(gridID)** : Vérifie s'il existe au moins une paire valide dans la grille (utilisé pour la détection d'impossibilité).
   - **GridRefilled** : Événement publié lors du remplissage progressif de la grille.
@@ -223,7 +223,7 @@ La structure `DifficultySettings` (dans `domain/meta/difficulty.go`) inclut dés
 ```go
 type DifficultySettings struct {
 	PreviewDuration    float64 // Durée d'affichage de la prévisualisation (s)
-	PreviewRatio       float64 // % de tuiles montrées (1.0 = 100%)
+	PreviewRatio       float64 // Part des tuiles montrées (1.0 = 100 %, 0.5 = moitié)
 	NavThreshold       float64 // % de paires pour ouvrir les sorties
 	TurnTimerDuration  float64 // Durée max du timer par tour (s)
 	MaxSafeReveals     int     // Nb révélations sûres avant agressivité 100%
@@ -231,12 +231,14 @@ type DifficultySettings struct {
 }
 ```
 
-| Niveau   | Timer | Preview | NavThreshold | MaxSafeReveals | AggressionMult |
-|----------|-------|---------|--------------|----------------|----------------|
-| Easy     | 15.0  | 1.3s    | 0.5          | 3              | 0.5            |
-| Normal   | 10.0  | 0.8s    | 0.6          | 2              | 1.0            |
-| Hard     | 5.0   | 0.3s    | 0.7          | 1              | 1.5            |
-| Insane   | 5.0   | 0.1s    | 0.8          | 0              | 2.0            |
+| Niveau   | Timer | Preview | PreviewRatio | NavThreshold | MaxSafeReveals | AggressionMult |
+|----------|-------|---------|--------------|--------------|----------------|----------------|
+| Easy     | 15.0  | 5.0s    | 1.0          | 0.5          | 3              | 0.5            |
+| Normal   | 10.0  | 3.0s    | 1.0          | 0.6          | 2              | 1.0            |
+| Hard     | 5.0   | 1.0s    | 1.0          | 0.7          | 1              | 1.5            |
+| Insane   | 5.0   | 1.0s    | 0.5          | 0.8          | 0              | 2.0            |
+
+La conversion en ticks utilise 60 FPS : `int(PreviewDuration * 60)`. Quand `PreviewRatio < 1.0`, les tuiles révélées sont choisies par `SelectPreviewTiles(gridID, grid, ratio, seed)` : tri déterministe par hash FNV de la position, puis prefix de taille `round(n * ratio)`. Le seed est dérivé de l'ID de grille, ce qui évite tout scintillement entre frames. Seules ces tuiles sont masquées à la fin du délai.
 
 **Logique MaxSafeReveals** : Chaque révélation joueur ajoute `100 / (MaxSafeReveals + 1)` % d'agressivité. À 0 (Insane), 1 clic = 100% = attaque immédiate.
 
@@ -249,15 +251,18 @@ Le `TurnTimer` adapte sa vitesse selon le contexte dans `Engine.UpdateFrame(dt)`
 | Condition | Time Scale | Comportement |
 |-----------|------------|--------------|
 | **Grille vide** (aucune Resource/Creature) | 0.0 | Timer **arrêté** (`Stop()`) |
-| **Prévisualisation active** (`PreviewSystem.IsPreviewActive`) | 0.5 | Timer **ralenti 50%** |
+| **Prévisualisation active** (`PreviewSystem.IsPreviewActive`) | 0.0 | Timer **suspendu** : ni décrémenté ni arrêté, il reprend là où il en était |
 | **Animation active** (`World.ActiveAnimationCount > 0`) | 0.5 | Timer **ralenti 50%** |
 | **Normal** | 1.0 | Vitesse normale |
 
-**Priorité** : Grille vide > Animation/Preview > Normal.
+**Priorité** : Grille vide / Prévisualisation > Animation > Normal.
 
 **Implémentation** :
 - `World.ActiveAnimationCount` : Incrémenté par `AnimationStarted`, décrémenté par `AnimationEnded` (handlers dans `BoardRenderer.SubscribeToEvents`).
 - `PreviewSystem.IsPreviewActive(gridID)` : Vérifie `previewTimers[gridID] > 0`.
+- `PreviewSystem.PreviewProgress(gridID)` : fraction restante `ticks restants / total`, bornée dans `[0,1]`, utilisée par la jauge des boutons (palette cyan, puis ambre sous 0.25).
+- `PreviewSystem.HidePreview(world, gridID)` : arrêt anticipé idempotent, masque immédiatement les tuiles sélectionnées. Exposé via `Engine.HidePreview`, `IsPreviewActive` et `PreviewProgress`.
+- `PreviewSystem.previewEntities` : le masquage suit les **identifiants d'entités** et non les positions mémorisées ; une entité déplacée pendant l'aperçu est donc retrouvée à sa case courante et bien masquée. Dans la zone de départ, les `start_portal` sont enregistrés dans ce lot et passent en `Hidden | Blocked` à la fin du délai de 2 s (verrouillage restauré).
 - Détection grille vide : Aucune entité `TypeResource` ou `TypeCreature` sur la grille actuelle.
 
 ---
@@ -290,7 +295,7 @@ Le `LayoutGenerator` (`internal/domain/board/generator.go`) est responsable de l
 Le monde n'est plus généré au lancement de l'application (`NewApplication`). L'appel à `setupGrids()` y a été désactivé. La génération a lieu uniquement au démarrage de chaque partie :
 
 - `StartGameWithSlot()` : appelle `World.GenerateLayout("dream_plane_1")`
-- `StartPlaytestGame()` : appelle `World.GeneratePlaytestLayout("playtest_plane")`
+- `StartArcadeGame()` : appelle `World.GenerateArcadeLayout("arcade_plane")`
 
 Ensuite `StartGame()` peuplement les grilles via `spawnInitialEntities()` (structures + remplissage aléatoire).
 
@@ -375,17 +380,17 @@ Toutes les fenêtres modales utilisent désormais un bouton de fermeture identiq
 
 ---
 
-### Mode Playtest
+### Mode Arcade
 
-Le mode Playtest est un mode de test rapide qui utilise une grille unique de type **BiomeDefault** (6x6) sans zone de départ/arrivée ni portail portable.
+Le mode Arcade est un mode de test rapide qui utilise une grille unique de type **BiomeDefault** (6x6) sans zone de départ/arrivée ni portail portable.
 
 #### Fonctionnalités
 - **Pool étendu** : Toutes les créatures et ressources exclusives de tous les biomes (Forest, Cave, Swamp, Desert) sont incluses, soit **19 types** au total.
 - **Progressive Spawn** : Le mode commence avec **1 paire** initiale. Chaque match ou merge ajoute **+2 paires** supplémentaires.
 - **Détection d'impossibilité** : Si aucune paire valide n'existe dans la grille, le jeu se termine immédiatement (Game Over).
-- **Tiles révélées** : Les tuiles sont générées face révélées pour permettre une prévisualisation. Elles se cachent automatiquement lors d'un End Turn ou Skip.
+- **Prévisualisation des nouvelles tuiles** : `SpawnPairs()` enregistre les positions dans `World.LastSpawnedTiles` et appelle `Engine.PreviewSpawnedTiles()`. Le lot est révélé puis masqué après `PreviewDuration` (3 s en Arcade, avec override F12). Si un lot est déjà actif, les positions sont fusionnées et le timer redémarre. Les tuiles nées de la propagation (`PropagationSystem`) ne sont pas concernées. Les boutons affichent `Cacher`/`Hide` avec la jauge cyan→ambre, et un End Turn/Skip clôt l'aperçu via `HidePreview()`. `SpawnPairs()` appelle `World.ClearPlayerPosition()` avant le spawn : `AggressionSystem.onAnimationEnded` peut toujours signaler une créature excédée, mais `triggerExceededAttack` ne trouve pas de cible et n'applique aucun dégât.
 
-#### Pool de Spawn (Playtest)
+#### Pool de Spawn (Arcade)
 | Type | Catégorie | Biome d'origine |
 |------|-----------|-----------------|
 | Lumifly | Créature | Global |
@@ -409,7 +414,7 @@ Le mode Playtest est un mode de test rapide qui utilise une grille unique de typ
 
 #### Événement GridRefilled
 
-L'événement `GridRefilled` est publié lors du remplissage progressif de la grille en mode Playtest :
+L'événement `GridRefilled` est publié lors du remplissage progressif de la grille en mode Arcade :
 
 ```go
 GridRefilled  // payload: grid_id, pair_count
@@ -420,10 +425,10 @@ GridRefilled  // payload: grid_id, pair_count
 - **HasValidPair(gridID)** : Vérifie s'il existe au moins une paire valide dans la grille (utilisé pour la détection d'impossibilité).
 
 #### Pool de Spawn
-Le pool de spawn pour le mode Playtest inclut toutes les créatures et ressources exclusives de tous les biomes :
+Le pool de spawn pour le mode Arcade inclut toutes les créatures et ressources exclusives de tous les biomes :
 
 ```go
-func buildPlaytestPool() []entity.Type {
+func buildArcadePool() []entity.Type {
     return []entity.Type{
         // Créatures globales
         entity.TypeLumifly, entity.TypeShadowstalker, entity.TypeStonewarden,
@@ -679,7 +684,7 @@ app.NewApplication() // Crée world, assets, renderer, input...
 
 La couche `App` gère également le choix du dépôt de persistance en fonction de l'environnement (WASM vs Desktop).
 
-La couche `App` gère également le flux de navigation pré-jeu, notamment la **sélection de difficulté** qui est déclenchée lors du clic sur le bouton principal **ADVENTURE** (pour les nouveaux joueurs) ou via le menu de profil. Le second bouton **ARCADE** permet de lancer directement le mode incursion rapide (ex-playtest). Le troisième bouton **TUTORIEL** ouvre l'état `domain.StateTutorial`.
+La couche `App` gère également le flux de navigation pré-jeu, notamment la **sélection de difficulté** qui est déclenchée lors du clic sur le bouton principal **ADVENTURE** (pour les nouveaux joueurs) ou via le menu de profil. Le second bouton **ARCADE** permet de lancer directement le mode incursion rapide. Le troisième bouton **TUTORIEL** ouvre l'état `domain.StateTutorial`.
 
 ### Module Tutoriel (`internal/ui/tutorial/`)
 

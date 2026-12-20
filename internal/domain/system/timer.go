@@ -52,7 +52,7 @@ func (t *TurnTimer) IsExpired() bool {
 	return t.Remaining <= 0
 }
 
-// Progress retourne le ratio de remplissage (0.0 = vide, 1.0 = plein/temps écoulé).
+// Progress retourne la fraction de temps restant (0.0 = écoulé, 1.0 = plein).
 func (t *TurnTimer) Progress() float64 {
 	if t.MaxTime <= 0 {
 		return 1.0
@@ -67,9 +67,10 @@ func (t *TurnTimer) Progress() float64 {
 	return p
 }
 
-// IsPanic retourne true s'il reste moins de 3 secondes (phase d'urgence).
+// IsPanic retourne true si le timer est actif et qu'il reste moins de 3 secondes
+// (phase d'urgence). Un timer arrêté ou expiré n'est jamais en panique.
 func (t *TurnTimer) IsPanic() bool {
-	return t.Remaining > 0 && t.Remaining < 3.0
+	return t.Running && t.Remaining > 0 && t.Remaining < 3.0
 }
 
 // SetMaxTime change la durée maximale (utile lors d'un changement de difficulté).

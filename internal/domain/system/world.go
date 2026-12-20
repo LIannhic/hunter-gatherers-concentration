@@ -76,11 +76,12 @@ type World struct {
 	// Compteur de créatures révélées par espèce (pour species_anger en O(1))
 	RevealedBySpecies map[string]int
 
-	// Playtest mode
-	IsPlaytest            bool
+	// Mode Arcade
+	IsArcade              bool
 	IsCheated             bool
-	SpawnLevel            int // Niveau de progression du spawn en playtest (1 à 18)
-	MatchesSinceLastLevel int  // Réussites depuis le dernier level-up (seuil = SpawnLevel)
+	SpawnLevel            int              // Niveau de progression du spawn en arcade (1 à 18)
+	MatchesSinceLastLevel int              // Réussites depuis le dernier level-up (seuil = SpawnLevel)
+	LastSpawnedTiles      []board.Position // Positions du dernier lot de tuiles ajoutées par SpawnPairs
 
 	// Debug
 	Debug DebugState
@@ -263,7 +264,7 @@ func NewWorld() *World {
 		DolmenSequence:       make([]StructureSequenceStep, 0),
 		ObeliskSequence:      make([]StructureSequenceStep, 0),
 		Debug: DebugState{
-			Difficulty: meta.GetSettings(meta.LevelNormal),
+			Difficulty:   meta.GetSettings(meta.LevelNormal),
 			MessageSpeed: 1.0,
 			AllowedCreatures: map[string]bool{
 				"lumifly":         true,
@@ -290,7 +291,7 @@ func NewWorld() *World {
 				"obelisk":         true,
 				"portable_portal": true,
 			},
-			ActiveShaders: make(map[string]bool),
+			ActiveShaders:   make(map[string]bool),
 			DisabledShaders: make(map[string]bool),
 			DisabledEffects: make(map[string]bool),
 		},

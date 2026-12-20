@@ -70,20 +70,20 @@ func (s *LifecycleSystem) Update(world *World) {
 ### Implémentation
 
 - **`system/`** : Logique centrale du domaine
-  - `World` : Structure World (Cœur de l'état global). Contient `IsPlaytest bool` pour le mode test et `IsCheated bool` pour le suivi de l'anti-triche.
+  - `World` : Structure World (Cœur de l'état global). Contient `IsArcade bool` pour le mode Arcade, `LastSpawnedTiles` pour le dernier lot de tuiles ajoutées et `IsCheated bool` pour le suivi de l'anti-triche.
   - `Engine` : Orchestrateur des systèmes ECS.
   - `ECS Systems` : Implémentations (IA, Mouvement, Lifecycle, Loot...).
   - `AggressionSystem` : Gère le calcul modulaire de l'agressivité (Base + Facteurs : révélations, patience, inventaire, colère d'espèce). Déclenche les attaques à 100%.
   - `CreatureAttackEffectSystem` : Centralise les effets mondiaux déclenchés par les attaques réussies (ex: rotation de grille, troubles cognitifs Aphasia/Ataxia/Agnosia/Amnesia/Vertigo).
   - `Mechanics` : Flip, Match, Merge.
   - `Navigation` : Gestion des grids et navigation.
-  - `Population` : `SpawnPairs(gridID, pairCount)` et `HasValidPair(gridID)` pour le mode Playtest. Pool étendu avec toutes les créatures et ressources exclusives.
+  - `Population` : `SpawnPairs(gridID, pairCount)` et `HasValidPair(gridID)` pour le mode Arcade. Pool étendu avec toutes les créatures et ressources exclusives.
   - `Portal` : Système de portail portable (`world_portal.go`) — déploiement 3x3, effet séisme, pénalités (Rêve Brisé), vortex shader, prévisualisation curseur.
   - `Query` : Fonctions de recherche.
   - `TriggerLumiflyEffect` : Publie l'événement `lumifly_effect_triggered` avec les positions des Lumifly, le rayon et la durée restante du tour (`TurnTimer.Remaining`).
 - **`board/`** : Gestion de la géométrie et de la structure du monde
   - `generator.go` : `LayoutGenerator` crée le réseau de zones du monde (Dream Plane) selon la difficulté.
-  - La génération a lieu au démarrage de chaque partie (`StartGameWithSlot` / `StartPlaytestGame`), pas au lancement de l'application.
+  - La génération a lieu au démarrage de chaque partie (`StartGameWithSlot` / `StartArcadeGame`), pas au lancement de l'application.
   - Les tailles de grilles augmentent progressivement du départ vers l'arrivée sur le chemin principal.
   - `structure_flip_system.go` : `StructureFlipSystem` gère le basculement séquentiel des dolmens (zone de départ) et obélisques (zone de fin).
 - **`entity/`** : Gestion des identités (`ID`, `Type`), des états (`TileState`), et du manager
@@ -451,10 +451,10 @@ Le moteur gère une unification réelle des transformations géométriques :
 ### Niveaux de Difficulté
 
 Le domaine définit quatre niveaux de difficulté influençant la génération, le rythme et l'agressivité :
-- **Easy** : Timer 15s, prévisualisation 1.3s, `MaxSafeReveals: 3`, `AggressionMult: 0.5`. Grilles : 3×3, 3×4, 4×3, 4×4.
-- **Normal** : Timer 10s, prévisualisation 0.8s, `MaxSafeReveals: 2`, `AggressionMult: 1.0`. Grilles : 3×4, 4×3, 4×4, 4×5, 5×4.
-- **Hard** : Timer 5s, prévisualisation 0.3s, `MaxSafeReveals: 1`, `AggressionMult: 1.5`. Grilles : 5×5, 5×6, 6×5, 6×6.
-- **Insane** : Timer 5s, prévisualisation 0.1s, `MaxSafeReveals: 0`, `AggressionMult: 2.0`. Grilles : 6×6 uniquement.
+- **Easy** : Timer 15s, prévisualisation 5s (100 % des tuiles), `MaxSafeReveals: 3`, `AggressionMult: 0.5`. Grilles : 3×3, 3×4, 4×3, 4×4.
+- **Normal** : Timer 10s, prévisualisation 3s (100 %), `MaxSafeReveals: 2`, `AggressionMult: 1.0`. Grilles : 3×4, 4×3, 4×4, 4×5, 5×4.
+- **Hard** : Timer 5s, prévisualisation 1s (100 %), `MaxSafeReveals: 1`, `AggressionMult: 1.5`. Grilles : 5×5, 5×6, 6×5, 6×6.
+- **Insane** : Timer 5s, prévisualisation 1s (50 % des tuiles, sélection déterministe), `MaxSafeReveals: 0`, `AggressionMult: 2.0`. Grilles : 6×6 uniquement.
 
 La zone de départ et la zone de fin restent fixes à **6×6** pour accueillir les portails, quel que soit le niveau.
 Sur le chemin principal, la taille des grilles augmente progressivement du départ vers l'arrivée.
@@ -585,17 +585,17 @@ func TestCreatureAI(t *testing.T) {
 
 ---
 
-## Mode Arcade (ex-Playtest)
+## Mode Arcade
 
-Le mode **Arcade** (nommé techniquement Playtest dans le domaine) est un mode d'incursion rapide qui utilise une grille unique de type **BiomeDefault** (6x6) sans zone de départ/arrivée ni portail portable.
+Le mode **Arcade** est un mode d'incursion rapide qui utilise une grille unique de type **BiomeDefault** (6x6) sans zone de départ/arrivée ni portail portable.
 
 ### Fonctionnalités
 - **Pool étendu** : Toutes les créatures et ressources exclusives de tous les biomes (Forest, Cave, Swamp, Desert) sont incluses, soit **19 types** au total.
 - **Progressive Spawn** : Le mode commence avec **1 paire** initiale. Chaque match ou merge ajoute **+2 paires** supplémentaires.
 - **Détection d'impossibilité** : Si aucune paire valide n'existe dans la grille, le jeu se termine immédiatement (Game Over).
-- **Tiles révélées** : Les tuiles sont générées face révélées pour permettre une prévisualisation. Elles se cachent automatiquement lors d'un End Turn ou Skip.
+- **Prévisualisation des nouvelles tuiles** : `SpawnPairs()` remplit `World.LastSpawnedTiles` et appelle `PreviewSystem.PreviewSpawnedTiles()` (via `Engine`). Le lot est révélé puis masqué après `PreviewDuration` (3 s en Arcade). Un second lot fusionne avec le premier et redémarre le timer. Le masquage suit les identifiants d'entités (et non les positions) : une tuile déplacée pendant l'aperçu est retrouvée et masquée à sa nouvelle case. La propagation d'une ressource existante ne déclenche pas cet aperçu. End Turn/Skip appelle `HidePreview()` pour clore immédiatement la prévisualisation.
 
-### Pool de Spawn (Playtest)
+### Pool de Spawn (Arcade)
 | Type | Catégorie | Biome d'origine |
 |------|-----------|-----------------|
 | Lumifly | Créature | Global |
@@ -619,7 +619,7 @@ Le mode **Arcade** (nommé techniquement Playtest dans le domaine) est un mode d
 
 ### Événement GridRefilled
 
-L'événement `GridRefilled` est publié lors du remplissage progressif de la grille en mode Playtest :
+L'événement `GridRefilled` est publié lors du remplissage progressif de la grille en mode Arcade :
 
 ```go
 GridRefilled  // payload: grid_id, pair_count
@@ -630,10 +630,10 @@ GridRefilled  // payload: grid_id, pair_count
 - **HasValidPair(gridID)** : Vérifie s'il existe au moins une paire valide dans la grille (utilisé pour la détection d'impossibilité).
 
 ### Pool de Spawn
-Le pool de spawn pour le mode Playtest inclut toutes les créatures et ressources exclusives de tous les biomes :
+Le pool de spawn pour le mode Arcade inclut toutes les créatures et ressources exclusives de tous les biomes :
 
 ```go
-func buildPlaytestPool() []entity.Type {
+func buildArcadePool() []entity.Type {
     return []entity.Type{
         // Créatures globales
         entity.TypeLumifly, entity.TypeShadowstalker, entity.TypeStonewarden,

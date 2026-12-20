@@ -7,34 +7,54 @@ import (
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/entity"
 )
 
-func TestFillGridRandomly_TrapsInPool(t *testing.T) {
+func TestSpawnPairsClearsPlayerPosition(t *testing.T) {
 	w := NewWorld()
-	w.CreateGrid("test", 6, 6, board.BiomeForest)
-
-	w.FillGridRandomly("test")
-
-	grid, ok := w.GetGrid("test")
-	if !ok {
-		t.Fatal("Grid 'test' should exist")
+	w.CreateGrid("g", 6, 6, board.BiomeDefault)
+	w.SetPlayerOnBoard(true)
+	w.SetPlayerPosition(entity.Position{X: 2, Y: 2})
+	if !w.HasPlayerPosition() {
+		t.Fatal("position joueur attendue avant le spawn")
 	}
 
-	// Count traps on the grid
-	trapCount := 0
-	for _, plot := range grid.Plots {
-		for _, id := range plot.EntitiesID {
-			ent, ok := w.Entities.Get(entity.ID(id))
-			if ok && ent.GetType() == entity.TypeTrap {
-				trapCount++
+	w.SpawnPairs("g", 1)
+
+	if w.HasPlayerPosition() {
+		t.Error("SpawnPairs doit rendre la position du joueur indéterminée")
+	}
+	if !w.IsPlayerOnBoard() {
+		t.Error("le joueur doit rester sur le tapis (feedback d'agressivité conservé)")
+	}
+}
+
+func TestFillGridRandomly_TrapsInPool(t *testing.T) {
+	// Le pool est tiré au hasard : une seule grille peut ne contenir aucun
+	// piège. On vérifie donc la présence de pièges sur plusieurs tirages.
+	totalTraps := 0
+	for i := 0; i < 20; i++ {
+		w := NewWorld()
+		w.CreateGrid("test", 6, 6, board.BiomeForest)
+		w.FillGridRandomly("test")
+
+		grid, ok := w.GetGrid("test")
+		if !ok {
+			t.Fatal("Grid 'test' should exist")
+		}
+
+		for _, plot := range grid.Plots {
+			for _, id := range plot.EntitiesID {
+				ent, ok := w.Entities.Get(entity.ID(id))
+				if ok && ent.GetType() == entity.TypeTrap {
+					totalTraps++
+				}
 			}
 		}
 	}
 
-	// Traps should be present in the grid (drawn from the global pool)
-	if trapCount == 0 {
-		t.Error("Expected at least some traps in the grid from global pool")
+	if totalTraps == 0 {
+		t.Error("Expected traps in the global pool across several generations")
 	}
 
-	t.Logf("Grid populated with %d traps (from global pool)", trapCount)
+	t.Logf("Grilles générées avec %d pièges au total (pool global)", totalTraps)
 }
 
 func TestFillGridRandomly_NoFixedTrapPairs(t *testing.T) {

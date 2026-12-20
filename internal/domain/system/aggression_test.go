@@ -138,3 +138,42 @@ func TestAggressionSystem_InsaneDifficulty(t *testing.T) {
 		t.Errorf("En Folie, le joueur aurait dû prendre des dégâts dès la 1ère révélation")
 	}
 }
+
+func TestAggressionExceededWithoutPlayerPositionDoesNotHit(t *testing.T) {
+	w := NewWorld()
+	w.CreateGrid("test", 5, 5, board.BiomeDefault)
+	w.CurrentGridID = "test"
+	sys := NewAggressionSystem(w)
+
+	c, err := w.SpawnCreature("test", "burrower", entity.Position{X: 2, Y: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SetState(entity.Revealed)
+	c.Behavior.Aggression = 100
+
+	// Le joueur est sur le tapis mais sans position (cas du spawn aléatoire).
+	w.SetPlayerOnBoard(true)
+	w.ClearPlayerPosition()
+	initialHP := w.Player.Stats.Health
+
+	attacked := false
+	var hitTarget interface{}
+	w.EventBus.SubscribeFunc(event.CreatureAttacked, func(e event.Event) {
+		attacked = true
+		hitTarget = e.Payload["hit_target"]
+	})
+
+	sys.triggerExceededAttack(c)
+	w.EventBus.ProcessQueue()
+
+	if attacked {
+		t.Error("aucune confrontation ne doit être publiée sans position joueur")
+	}
+	if hitTarget != nil {
+		t.Errorf("hit_target devrait être nil sans position joueur, eu %v", hitTarget)
+	}
+	if w.Player.Stats.Health != initialHP {
+		t.Errorf("le joueur ne doit pas subir de dégât sans position: %d -> %d", initialHP, w.Player.Stats.Health)
+	}
+}

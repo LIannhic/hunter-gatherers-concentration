@@ -139,15 +139,15 @@ type MatchResult struct {
 }
 
 type MatchTilesCommand struct {
-	World    *domain.World
-	AssocEng *domain.AssocEngine
-	GridID   string // GridID pour la première tuile (backward compat)
-	GridID2  string // GridID pour la seconde tuile (vide = même grid que GridID)
+	World      *domain.World
+	AssocEng   *domain.AssocEngine
+	GridID     string // GridID pour la première tuile (backward compat)
+	GridID2    string // GridID pour la seconde tuile (vide = même grid que GridID)
 	Pos1, Pos2 board.Position
-	EntityID1 string // ID de la 1ère entité révélée (prioritaire sur la résolution par position)
-	EntityID2 string // ID de la 2ème entité révélée
-	OnSuccess func()
-	OnFailure func()
+	EntityID1  string // ID de la 1ère entité révélée (prioritaire sur la résolution par position)
+	EntityID2  string // ID de la 2ème entité révélée
+	OnSuccess  func()
+	OnFailure  func()
 }
 
 func (c *MatchTilesCommand) CanExecute() bool {
@@ -287,7 +287,7 @@ func (c *MatchTilesCommand) Execute() error {
 		c.World.RemoveEntity(entity1.GetID())
 		c.World.RemoveEntity(entity2.GetID())
 
-		// Crucial pour le Playtest : on force le traitement des événements (TileMatched)
+		// Crucial pour le mode Arcade : on force le traitement des événements (TileMatched)
 		// avant d'appeler OnSuccess, car OnSuccess déclenche le spawn de nouvelles paires
 		// basé sur le SpawnLevel mis à jour par l'event.
 		c.World.EventBus.ProcessQueue()

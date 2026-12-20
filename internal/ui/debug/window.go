@@ -140,6 +140,9 @@ func (dw *DebugWindow) renderDifficulty(screen *ebiten.Image) {
 	dw.drawButton(screen, startX+180, y, "+", "prev+")
 
 	y += 30
+	textutil.Draw(screen, fmt.Sprintf("Preview Ratio: %.2f", settings.PreviewRatio), int(startX), int(y)+15, color.White)
+
+	y += 30
 	textutil.Draw(screen, fmt.Sprintf("Nav Threshold: %.0f%%", settings.NavThreshold*100), int(startX), int(y)+15, color.White)
 	dw.drawButton(screen, startX+150, y, "-", "nav-")
 	dw.drawButton(screen, startX+180, y, "+", "nav+")

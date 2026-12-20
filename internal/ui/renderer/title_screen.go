@@ -35,7 +35,7 @@ type TitleScreen struct {
 	width              int
 	height             int
 	buttonRect         Rect
-	playtestButtonRect Rect
+	arcadeButtonRect   Rect
 	profileButtonRect  Rect
 	tutorialButtonRect Rect
 	ButtonText         string // Texte dynamique du bouton
@@ -120,7 +120,7 @@ func NewTitleScreen() *TitleScreen {
 			W: 200,
 			H: 50,
 		},
-		playtestButtonRect: Rect{
+		arcadeButtonRect: Rect{
 			X: 540,
 			Y: 420,
 			W: 200,
@@ -514,7 +514,7 @@ func (t *TitleScreen) handleLanguageWindowClick(x, y int) bool {
 	// Calculer la position de chaque drapeau.
 	flagSize := 48
 	flagSpacing := 20
-	flagStartX := windowX + (windowW - (len(langs)*flagSize + (len(langs)-1)*flagSpacing)) / 2
+	flagStartX := windowX + (windowW-(len(langs)*flagSize+(len(langs)-1)*flagSpacing))/2
 	flagY := windowY + 55
 
 	for i, lang := range langs {
@@ -585,8 +585,8 @@ func (t *TitleScreen) Render(screen *ebiten.Image, hasSaves bool, renderer *Boar
 		t.drawProfileButton(screen)
 	}
 
-	// Bouton Playtest
-	t.drawPlaytestButton(screen)
+	// Bouton Arcade
+	t.drawArcadeButton(screen)
 
 	// Bouton Tutoriel
 	t.drawTutorialButton(screen)
@@ -694,7 +694,7 @@ func (t *TitleScreen) drawLanguageWindow(screen *ebiten.Image) {
 
 	flagSize := 48
 	flagSpacing := 20
-	flagStartX := windowX + (windowW - (len(langs)*flagSize + (len(langs)-1)*flagSpacing)) / 2
+	flagStartX := windowX + (windowW-(len(langs)*flagSize+(len(langs)-1)*flagSpacing))/2
 	flagY := windowY + 55
 
 	for i, lang := range langs {
@@ -821,10 +821,10 @@ func (t *TitleScreen) IsStartButtonClicked(x, y int) bool {
 	return t.buttonsInteractive() && t.buttonRect.Contains(x, y)
 }
 
-// IsPlaytestButtonClicked vérifie si le bouton playtest a été cliqué.
+// IsArcadeButtonClicked vérifie si le bouton Arcade a été cliqué.
 // Le clic n'est accepté qu'une fois les boutons révélés (4e flip terminé).
-func (t *TitleScreen) IsPlaytestButtonClicked(x, y int) bool {
-	return t.buttonsInteractive() && t.playtestButtonRect.Contains(x, y)
+func (t *TitleScreen) IsArcadeButtonClicked(x, y int) bool {
+	return t.buttonsInteractive() && t.arcadeButtonRect.Contains(x, y)
 }
 
 // IsProfileButtonClicked vérifie si le bouton profil a été cliqué.
@@ -833,8 +833,8 @@ func (t *TitleScreen) IsProfileButtonClicked(x, y int) bool {
 	return t.buttonsInteractive() && t.profileButtonRect.Contains(x, y)
 }
 
-// drawPlaytestButton dessine le bouton de playtest
-func (t *TitleScreen) drawPlaytestButton(screen *ebiten.Image) {
+// drawArcadeButton dessine le bouton Arcade
+func (t *TitleScreen) drawArcadeButton(screen *ebiten.Image) {
 	fillA := t.buttonAlphaByte()
 	strokeA := t.strokeAlphaByte()
 	if fillA == 0 && strokeA == 0 {
@@ -846,10 +846,10 @@ func (t *TitleScreen) drawPlaytestButton(screen *ebiten.Image) {
 	// Fond du bouton
 	vector.FillRect(
 		screen,
-		float32(t.playtestButtonRect.X),
-		float32(t.playtestButtonRect.Y),
-		float32(t.playtestButtonRect.W),
-		float32(t.playtestButtonRect.H),
+		float32(t.arcadeButtonRect.X),
+		float32(t.arcadeButtonRect.Y),
+		float32(t.arcadeButtonRect.W),
+		float32(t.arcadeButtonRect.H),
 		fill,
 		true,
 	)
@@ -857,10 +857,10 @@ func (t *TitleScreen) drawPlaytestButton(screen *ebiten.Image) {
 	// Bordure du bouton
 	vector.StrokeRect(
 		screen,
-		float32(t.playtestButtonRect.X),
-		float32(t.playtestButtonRect.Y),
-		float32(t.playtestButtonRect.W),
-		float32(t.playtestButtonRect.H),
+		float32(t.arcadeButtonRect.X),
+		float32(t.arcadeButtonRect.Y),
+		float32(t.arcadeButtonRect.W),
+		float32(t.arcadeButtonRect.H),
 		2,
 		stroke,
 		true,
@@ -868,8 +868,8 @@ func (t *TitleScreen) drawPlaytestButton(screen *ebiten.Image) {
 
 	// Texte du bouton
 	btnText := i18n.T("menu.arcade")
-	btnX := t.playtestButtonRect.X + t.playtestButtonRect.W/2 - textutil.MeasureWidth(btnText)/2
-	btnY := t.playtestButtonRect.Y + t.playtestButtonRect.H/2 + 4
+	btnX := t.arcadeButtonRect.X + t.arcadeButtonRect.W/2 - textutil.MeasureWidth(btnText)/2
+	btnY := t.arcadeButtonRect.Y + t.arcadeButtonRect.H/2 + 4
 	textutil.Draw(screen, btnText, btnX, btnY, text)
 }
 

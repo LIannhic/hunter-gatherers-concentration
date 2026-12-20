@@ -329,7 +329,8 @@ func (w *World) GenerateLayout(id string) {
 	w.Grids = make(map[string]*board.Grid)
 	w.GridOrder = make([]string, 0)
 	w.Entities = entity.NewManager() // Reset des entités
-	w.IsPlaytest = false
+	w.IsArcade = false
+	w.LastSpawnedTiles = nil
 	w.Components = component.NewStore()
 	w.RevealedBySpecies = make(map[string]int)
 
@@ -416,19 +417,19 @@ func (w *World) PopulateZones() {
 	}
 }
 
-// GeneratePlaytestLayout génère un monde de test avec une seule paire initiale
-func (w *World) GeneratePlaytestLayout(id string) {
-	fmt.Printf("[WORLD] Génération du Layout de PLAYTEST: %s\n", id)
+// GenerateArcadeLayout génère un monde de test avec une seule paire initiale
+func (w *World) GenerateArcadeLayout(id string) {
+	fmt.Printf("[WORLD] Génération du Layout de ARCADE: %s\n", id)
 
 	gen := board.NewLayoutGenerator()
-	w.DreamPlane = gen.GeneratePlaytestPlane(id)
+	w.DreamPlane = gen.GenerateArcadePlane(id)
 
 	w.Grids = make(map[string]*board.Grid)
 	w.GridOrder = make([]string, 0)
 	w.Entities = entity.NewManager()
 	w.Components = component.NewStore()
 	w.RevealedBySpecies = make(map[string]int)
-	w.IsPlaytest = true
+	w.IsArcade = true
 	w.SpawnLevel = 1
 
 	var grid *board.Grid
@@ -441,7 +442,7 @@ func (w *World) GeneratePlaytestLayout(id string) {
 	w.CurrentGridID = grid.ID
 	w.UpdateDiscovery()
 
-	// Zone de départ ouverte par défaut (même en playtest)
+	// Zone de départ ouverte par défaut (même en arcade)
 	grid.NavigationForcedOpen = true
 	for d := entity.DirNorth; d <= entity.DirWest; d++ {
 		grid.ExitsState[d] = [2]entity.TileState{
@@ -454,7 +455,7 @@ func (w *World) GeneratePlaytestLayout(id string) {
 
 	w.SetPlayerPosition(entity.Position{X: grid.Width / 2, Y: grid.Height / 2})
 
-	fmt.Printf("[WORLD] Playtest layout prêt. Zones: %d, Entités: %d\n",
+	fmt.Printf("[WORLD] Arcade layout prêt. Zones: %d, Entités: %d\n",
 		len(w.Grids), w.Entities.Count())
 
 	w.EventBus.PublishImmediate(event.NewWorldGeneratedEvent(id, len(w.Grids)))

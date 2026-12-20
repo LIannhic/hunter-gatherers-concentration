@@ -144,8 +144,8 @@ func (w *World) FillGridRandomly(gridID string) {
 		gridID, grid.InitialMatchableCount)
 }
 
-// buildPlaytestPool construit le pool complet de toutes les entités pour le mode playtest.
-func buildPlaytestPool() []gridEntity {
+// buildArcadePool construit le pool complet de toutes les entités pour le mode Arcade.
+func buildArcadePool() []gridEntity {
 	var pool []gridEntity
 
 	// Créatures globales
@@ -178,6 +178,12 @@ func (w *World) SpawnPairs(gridID string, pairCount int) int {
 		return 0
 	}
 
+	// L'apparition est aléatoire et non anticipable : le joueur ne doit pas
+	// rester "placé" sur une case, sinon une créature excitée par la révélation
+	// pourrait l'attaquer dès le spawn. Le joueur reste sur le tapis (feedback
+	// d'agressivité conservé) et retrouvera une position à son prochain clic.
+	w.ClearPlayerPosition()
+
 	// Collecte les positions vides
 	var positions []entity.Position
 	for y := 0; y < grid.Height; y++ {
@@ -194,13 +200,14 @@ func (w *World) SpawnPairs(gridID string, pairCount int) int {
 		positions[i], positions[j] = positions[j], positions[i]
 	})
 
-	pool := buildPlaytestPool()
+	pool := buildArcadePool()
 	spawned := 0
 	posIdx := 0
+	spawnedTiles := make([]board.Position, 0, pairCount*2)
 
 	for spawned < pairCount && posIdx+1 < len(positions) {
 		if len(pool) == 0 {
-			pool = buildPlaytestPool()
+			pool = buildArcadePool()
 		}
 
 		idx := rand.Intn(len(pool))
@@ -235,14 +242,22 @@ func (w *World) SpawnPairs(gridID string, pairCount int) int {
 			}
 		}
 
-		w.RevealTile(gridID, board.Position(pos1), flipDir1, "playtest_spawn")
-		w.RevealTile(gridID, board.Position(pos2), flipDir2, "playtest_spawn")
+		w.RevealTile(gridID, board.Position(pos1), flipDir1, "arcade_spawn")
+		w.RevealTile(gridID, board.Position(pos2), flipDir2, "arcade_spawn")
 
+		spawnedTiles = append(spawnedTiles, board.Position(pos1), board.Position(pos2))
 		posIdx += 2
 		spawned++
 	}
 
-	fmt.Printf("[PLAYTEST] SpawnPairs: %d paires (%d tuiles) sur %s\n", spawned, spawned*2, gridID)
+	fmt.Printf("[ARCADE] SpawnPairs: %d paires (%d tuiles) sur %s\n", spawned, spawned*2, gridID)
+
+	// Les tuiles ajoutées par le jeu (et non par la propagation d'une tuile déjà
+	// présente) bénéficient d'une prévisualisation temporaire avant masquage.
+	w.LastSpawnedTiles = spawnedTiles
+	if w.Engine != nil {
+		w.Engine.PreviewSpawnedTiles(gridID, spawnedTiles)
+	}
 	return spawned
 }
 

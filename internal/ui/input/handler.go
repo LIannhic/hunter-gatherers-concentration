@@ -75,10 +75,14 @@ type Handler struct {
 	OnUnlockNavigation    func(gridID string)                        // F7: Cheat - désceller sorties
 	OnClearBlocked        func(gridID string)                        // F8: Cheat - retirer état bloqué
 	OnVictory             func()                                     // Callback déclenché lors de l'activation du portail final
-	OnGameOver            func()                                     // Callback pour Game Over (Playtest)
+	OnGameOver            func()                                     // Callback pour Game Over (Arcade)
 	OnTriggerQuake        func(gridID string, clockwise bool, angle float32) // Debug: déclencher l'effet séisme
 	OnHoverButton         func(mana, health, sanity int)             // Feedback de coût au survol
 	OnLongPress           func(pos board.Position, gridID string)    // Appui long tactile
+
+	// Prévisualisation de grille (arrêt anticipé, commande idempotente)
+	IsPreviewActive func() bool // true pendant la phase de prévisualisation
+	HidePreview     func()      // Masque immédiatement les tuiles et rend le contrôle au tour
 
 	// Gestionnaire réactif des boutons d'action
 	actionButtons *actionbuttons.Manager
@@ -538,6 +542,14 @@ func (h *Handler) executePrimaryActionAt(x, y int) error {
 	if h.actionButtons != nil {
 	   states := h.actionButtons.ComputeStates()
 	   if btnID, ok := h.actionButtons.HitTest(x, y, states); ok {
+		  // Pendant la prévisualisation, tous les boutons affichent "Cacher"/"Hide" :
+		  // n'importe lequel interrompt la prévisualisation sans consommer le tour.
+		  if h.IsPreviewActive != nil && h.IsPreviewActive() {
+			 if h.HidePreview != nil {
+				h.HidePreview()
+			 }
+			 return nil
+		  }
 		  h.handleActionButtonClick(btnID)
 		  return nil
 	   }
@@ -1095,6 +1107,20 @@ func (h *Handler) handleActionButtonClick(btnID actionbuttons.ButtonID) {
 // Si le joueur n'a retourné aucune tuile ce tour, sa position sur le plateau de jeu
 // redevient indéterminée (nil) : il est présent sur le tapis mais sans position de jeu forcée.
 func (h *Handler) endTurn() {
+	h.closeTurn(true)
+}
+
+// closeTurn termine la partie "UI/état" d'un tour. Le paramètre notify permet
+// de différer Engine.Update : en Arcade, il faut d'abord clore l'ancien tour,
+// puis spawn les nouvelles paires (qui démarrent leur propre prévisualisation),
+// et seulement ensuite notifier le moteur. Sinon endTurn annulerait le preview
+// tout juste créé et le refill automatique pourrait se déclencher à vide.
+func (h *Handler) closeTurn(notify bool) {
+	// Un tour qui se termine clôt toute prévisualisation en cours : sinon les
+	// boutons continueraient d'afficher "Cacher" alors que tout est masqué.
+	if h.HidePreview != nil {
+		h.HidePreview()
+	}
 	h.hideAllTilesInGrid()
 	h.world.SetPlayerOnBoard(h.isMovedThisTurn)
 	if !h.isMovedThisTurn {
@@ -1102,10 +1128,28 @@ func (h *Handler) endTurn() {
 	}
 	// Nettoie les empreintes du tour précédent non remplacées ; garde les fraîches de ce tour.
 	h.ClearFootsteps()
-	if h.OnTurnEnd != nil {
+	if notify && h.OnTurnEnd != nil {
 		h.OnTurnEnd()
 	}
 	h.isMovedThisTurn = false
+}
+
+// finishArcadeTurn gère le spawn progressif et la détection de fin de partie
+// après la clôture UI d'un tour Arcade (Engine.Update n'est pas encore appelé).
+func (h *Handler) finishArcadeTurn(gridID string) {
+	// On ne spawn de nouvelles paires QUE si l'objectif vient d'être atteint
+	// (le compteur a été remis à 0 par app.go via ProcessQueue juste avant).
+	if h.world.MatchesSinceLastLevel == 0 {
+		h.world.SpawnPairs(gridID, h.world.SpawnLevel)
+	}
+
+	// On vérifie s'il reste des paires possibles APRÈS le spawn éventuel
+	if !h.world.HasValidPair(gridID) {
+		fmt.Println("[ARCADE] Plus de paire possible après traitement - Game Over")
+		if h.OnGameOver != nil {
+			h.OnGameOver()
+		}
+	}
 }
 
 // processSkip recache les tuiles révélées et termine le tour.
@@ -1335,22 +1379,15 @@ func (h *Handler) processMergeAttempt() {
 			h.revealedGridIDs = nil
 			h.isProcessing = false
 			h.ClearSelection()
-			if h.world.IsPlaytest {
-				// On ne spawn de nouvelles paires QUE si l'objectif vient d'être atteint
-				// (le compteur a été remis à 0 par app.go via ProcessQueue juste avant)
-				if h.world.MatchesSinceLastLevel == 0 {
-					h.world.SpawnPairs(gridID, h.world.SpawnLevel)
-				}
-
-				// On vérifie s'il reste des paires possibles APRÈS le spawn éventuel
-				if !h.world.HasValidPair(gridID) {
-					fmt.Println("[PLAYTEST] Plus de paire possible après traitement - Game Over")
-					if h.OnGameOver != nil {
-						h.OnGameOver()
-					}
-				}
+			// Clôt l'ancien tour avant le spawn : le preview des nouvelles tuiles
+			// ne doit pas être annulé par endTurn().
+			h.closeTurn(false)
+			if h.world.IsArcade {
+				h.finishArcadeTurn(gridID)
 			}
-			h.endTurn()
+			if h.OnTurnEnd != nil {
+				h.OnTurnEnd()
+			}
 		},
 		OnFailure: func() {
 			fmt.Printf("[MERGE] ❌ Échec !\n")
@@ -1442,22 +1479,15 @@ func (h *Handler) processMatchAttempt() {
 			h.revealedGridIDs = nil
 			h.isProcessing = false
 			h.ClearSelection()
-			if h.world.IsPlaytest {
-				// On ne spawn de nouvelles paires QUE si l'objectif vient d'être atteint
-				// (le compteur a été remis à 0 par app.go via ProcessQueue juste avant)
-				if h.world.MatchesSinceLastLevel == 0 {
-					h.world.SpawnPairs(gridID1, h.world.SpawnLevel)
-				}
-
-				// On vérifie s'il reste des paires possibles APRÈS le spawn éventuel
-				if !h.world.HasValidPair(gridID1) {
-					fmt.Println("[PLAYTEST] Plus de paire possible après traitement - Game Over")
-					if h.OnGameOver != nil {
-						h.OnGameOver()
-					}
-				}
+			// Clôt l'ancien tour avant le spawn : le preview des nouvelles tuiles
+			// ne doit pas être annulé par endTurn().
+			h.closeTurn(false)
+			if h.world.IsArcade {
+				h.finishArcadeTurn(gridID1)
 			}
-			h.endTurn()
+			if h.OnTurnEnd != nil {
+				h.OnTurnEnd()
+			}
 		},
 		OnFailure: func() {
 			fmt.Printf("[MATCH] ❌ Échec ! %s et %s ne correspondent pas.\n", h.getEntityInfo(e1), h.getEntityInfo(e2))
@@ -1480,6 +1510,15 @@ func (h *Handler) processMatchAttempt() {
 }
 
 func (h *Handler) handleKeyboard() {
+	// Espace = raccourci "Cacher"/"Hide" pendant la prévisualisation :
+	// on interrompt l'aperçu au lieu de déclencher un Skip/End Turn.
+	if inpututil.IsKeyJustPressed(ebiten.KeySpace) && h.IsPreviewActive != nil && h.IsPreviewActive() {
+		if h.HidePreview != nil {
+			h.HidePreview()
+		}
+		return
+	}
+
 	if inpututil.IsKeyJustPressed(ebiten.KeyI) {
 		if h.OnToggleDetails != nil {
 			h.OnToggleDetails()

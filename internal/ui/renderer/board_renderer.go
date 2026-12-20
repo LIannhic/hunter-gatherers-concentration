@@ -95,7 +95,7 @@ type BoardRenderer struct {
 
 // LumiflyEffect représente l'onde lumineuse circulaire du Lumifly
 type LumiflyEffect struct {
-    GridID       string
+	GridID       string
 	Centers      []entity.Position // Positions des lumifly émetteurs (en cases)
 	Radius       float64           // Rayon maximal de l'onde (en cases)
 	WaveDuration float64           // Durée de l'onde animée (fixe, ~0.5s)
@@ -408,24 +408,24 @@ func (r *BoardRenderer) SubscribeToEvents(world *domain.World) {
 	})
 
 	world.EventBus.SubscribeFunc(event.Type("lumifly_effect_triggered"), func(e event.Event) {
-    	centers, _ := e.Payload["centers"].([]entity.Position)
-    	radius, _ := e.Payload["radius"].(float64)
-    	waveDuration, _ := e.Payload["duration"].(float64)
+		centers, _ := e.Payload["centers"].([]entity.Position)
+		radius, _ := e.Payload["radius"].(float64)
+		waveDuration, _ := e.Payload["duration"].(float64)
 
-    	gridID, _ := e.Payload["grid_id"].(string)
-    	if gridID == "" && world != nil {
-    		gridID = world.CurrentGridID
-    	}
+		gridID, _ := e.Payload["grid_id"].(string)
+		if gridID == "" && world != nil {
+			gridID = world.CurrentGridID
+		}
 
-    	r.lumiflyEffect = &LumiflyEffect{
-    		GridID:       gridID,
-    		Centers:      centers,
-    		Radius:       radius,
-    		WaveDuration: waveDuration,
-    		WaveElapsed:  0.0,
-    	}
-    	fmt.Printf("[LUMIFLY] Onde dorée déclenchée (%s): %d centre(s), rayon=%.1f, durée=%.1fs\n", gridID, len(centers), radius, waveDuration)
-    })
+		r.lumiflyEffect = &LumiflyEffect{
+			GridID:       gridID,
+			Centers:      centers,
+			Radius:       radius,
+			WaveDuration: waveDuration,
+			WaveElapsed:  0.0,
+		}
+		fmt.Printf("[LUMIFLY] Onde dorée déclenchée (%s): %d centre(s), rayon=%.1f, durée=%.1fs\n", gridID, len(centers), radius, waveDuration)
+	})
 
 	// Démarre les animations de translation quand une créature se déplace
 	world.EventBus.SubscribeFunc(event.CreatureMoved, func(e event.Event) {
@@ -838,6 +838,14 @@ func (r *BoardRenderer) renderSingleButton(screen *ebiten.Image, s actionbuttons
 		} else if s.IsAtaxia {
 			// Remplissage orangé/terracotta pour le désert
 			fillColor = color.RGBA{215, 130, 60, 200}
+		} else if s.FillMode == actionbuttons.FillModePreview {
+			// Prévisualisation : bleu-sarcelle, puis ambre dans les 25 % finales.
+			// Palette volontairement distincte du violet/rouge brique du Turn Timer.
+			if s.FillAlert {
+				fillColor = color.RGBA{245, 158, 11, 210} // #F59E0B
+			} else {
+				fillColor = color.RGBA{46, 196, 182, 200} // #2EC4B6
+			}
 		} else if s.FillAlert {
 			fillColor = color.RGBA{180, 50, 50, 200}
 		} else {
