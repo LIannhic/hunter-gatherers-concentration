@@ -43,7 +43,7 @@ const (
 	// Amnésie
 	AmnesiaStarted Type = "amnesia_started"
 	AmnesiaEnded   Type = "amnesia_ended"
-	// Playtest
+	// Arcade
 	GridRefilled Type = "grid_refilled"
 
 	// Langue
@@ -231,9 +231,9 @@ func NewEntityRevealedEvent(tilePos entity.Position, entityID string, gridID str
 		}
 	}
 	return Event{
-		Type:     TileRevealed,
-		SourceID: entityID,
-		Payload:  p,
+		Type:      TileRevealed,
+		SourceID:  entityID,
+		Payload:   p,
 		Timestamp: time.Now(),
 	}
 }
@@ -298,8 +298,8 @@ func NewItemMessageKeyedEvent(key string, args ...any) Event {
 		Type:     ItemMessageKeyed,
 		SourceID: "item_message",
 		Payload: map[string]interface{}{
-			"key":      key,
-			"args":     args,
+			"key":  key,
+			"args": args,
 		},
 		Timestamp: time.Now(),
 	}
@@ -513,9 +513,9 @@ func NewAmnesiaStartedEvent(source string, duration int) Event {
 // NewAmnesiaEndedEvent crée un événement signalant la fin d'un état d'amnésie.
 func NewAmnesiaEndedEvent(source string) Event {
 	return Event{
-		Type:     AmnesiaEnded,
-		SourceID: source,
-		Payload:  map[string]interface{}{},
+		Type:      AmnesiaEnded,
+		SourceID:  source,
+		Payload:   map[string]interface{}{},
 		Timestamp: time.Now(),
 	}
 }

@@ -1,10 +1,12 @@
 package system
 
 import (
+	"testing"
+
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/board"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/entity"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/event"
-	"testing"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/meta"
 )
 
 func TestNewEngine(t *testing.T) {
@@ -89,4 +91,38 @@ func TestEngineReset(t *testing.T) {
 
 	// For PreviewSystem, we check if s.previewed is empty (indirectly via a second call)
 	// We'd need to expose more or check behavior.
+}
+
+func TestUpdateFrameDoesNotConsumeTurnTimerDuringPreview(t *testing.T) {
+	w := NewWorld()
+	w.CreateGrid("g", 4, 4, board.BiomeDefault)
+	w.Difficulty = meta.GetSettings(meta.LevelInsane)
+	w.CurrentGridID = "g"
+	w.TurnTimer = NewTurnTimer(5.0)
+	w.TurnTimer.Start()
+
+	engine := NewEngine(w)
+	engine.previewSystem.OnEnterGrid(w, "g")
+	if !engine.IsPreviewActive("g") {
+		t.Fatal("prévisualisation attendue")
+	}
+
+	for i := 0; i < 30; i++ {
+		engine.UpdateFrame(1.0 / 60.0)
+	}
+
+	if w.TurnTimer.Remaining != 5.0 {
+		t.Errorf("TurnTimer a consommé le tour pendant la prévisualisation: %v, want 5.0", w.TurnTimer.Remaining)
+	}
+
+	engine.HidePreview("g")
+	if engine.IsPreviewActive("g") {
+		t.Error("HidePreview devait interrompre la prévisualisation")
+	}
+
+	// Le tour reprend normalement après l'arrêt de la prévisualisation.
+	engine.UpdateFrame(1.0 / 60.0)
+	if w.TurnTimer.Remaining >= 5.0 {
+		t.Errorf("TurnTimer devrait reprendre après la prévisualisation: %v", w.TurnTimer.Remaining)
+	}
 }

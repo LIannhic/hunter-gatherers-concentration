@@ -5,6 +5,7 @@ import (
 
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/player"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/i18n"
 )
 
 func TestNewManager(t *testing.T) {
@@ -18,6 +19,8 @@ func TestNewManager(t *testing.T) {
 		func() bool { return false },
 		func() bool { return false },
 		func() bool { return false },
+		func() bool { return false }, // isPreviewing
+		func() float64 { return 0 },  // previewProgress
 	)
 	states := m.ComputeStates()
 	if len(states) != 4 {
@@ -36,6 +39,8 @@ func TestButtonActivationAtRest(t *testing.T) {
 		func() bool { return false },
 		func() bool { return false },
 		func() bool { return false },
+		func() bool { return false }, // isPreviewing
+		func() float64 { return 0 },  // previewProgress
 	)
 	states := m.ComputeStates()
 
@@ -66,6 +71,8 @@ func TestButtonActivationWhenTwoTilesRevealed(t *testing.T) {
 		func() bool { return false },
 		func() bool { return false },
 		func() bool { return false },
+		func() bool { return false }, // isPreviewing
+		func() float64 { return 0 },  // previewProgress
 	)
 	states := m.ComputeStates()
 
@@ -88,6 +95,8 @@ func TestBaseCoordinates(t *testing.T) {
 		func() bool { return false },
 		func() bool { return false },
 		func() bool { return false },
+		func() bool { return false }, // isPreviewing
+		func() float64 { return 0 },  // previewProgress
 	)
 	states := m.ComputeStates()
 
@@ -120,6 +129,8 @@ func TestImpairmentScrambling(t *testing.T) {
 		func() bool { return false },
 		func() bool { return false },
 		func() bool { return false },
+		func() bool { return false }, // isPreviewing
+		func() float64 { return 0 },  // previewProgress
 	)
 	states := m.ComputeStates()
 
@@ -146,6 +157,8 @@ func TestHitTest(t *testing.T) {
 		func() bool { return false },
 		func() bool { return false },
 		func() bool { return false },
+		func() bool { return false }, // isPreviewing
+		func() float64 { return 0 },  // previewProgress
 	)
 	states := m.ComputeStates()
 
@@ -175,6 +188,8 @@ func TestVictoryEndTurn(t *testing.T) {
 		func() bool { return true },
 		func() bool { return false },
 		func() bool { return false },
+		func() bool { return false }, // isPreviewing
+		func() float64 { return 0 },  // previewProgress
 	)
 	states := m.ComputeStates()
 	if states[BtnEndTurn].Label != "END GAME" {
@@ -199,6 +214,8 @@ func TestTimerPanicSetsSkipAlert(t *testing.T) {
 		func() bool { return false },
 		func() bool { return false },
 		func() bool { return false },
+		func() bool { return false }, // isPreviewing
+		func() float64 { return 0 },  // previewProgress
 	)
 	states := m.ComputeStates()
 	if !states[BtnSkip].FillAlert {
@@ -220,6 +237,8 @@ func TestAgnosiaSetsAllScrambled(t *testing.T) {
 		func() bool { return false },
 		func() bool { return false },
 		func() bool { return false },
+		func() bool { return false }, // isPreviewing
+		func() float64 { return 0 },  // previewProgress
 	)
 	states := m.ComputeStates()
 	for i := 0; i < 4; i++ {
@@ -243,6 +262,8 @@ func TestAphasiaAltersLabels(t *testing.T) {
 		func() bool { return false },
 		func() bool { return false },
 		func() bool { return false },
+		func() bool { return false }, // isPreviewing
+		func() float64 { return 0 },  // previewProgress
 	)
 
 	// Force un glitch immédiat en avançant le temps ou en appelant ComputeStates plusieurs fois
@@ -276,6 +297,8 @@ func TestRevealedEntitiesPropagation(t *testing.T) {
 		func() bool { return false },
 		func() bool { return false },
 		func() bool { return false },
+		func() bool { return false }, // isPreviewing
+		func() float64 { return 0 },  // previewProgress
 	)
 	states := m.ComputeStates()
 	for i := 0; i < 4; i++ {
@@ -299,6 +322,8 @@ func TestPortalMatchLabels(t *testing.T) {
 		func() bool { return false },
 		func() bool { return true }, // portal match
 		func() bool { return false },
+		func() bool { return false }, // isPreviewing
+		func() float64 { return 0 },  // previewProgress
 	)
 	states := m.ComputeStates()
 
@@ -313,5 +338,101 @@ func TestPortalMatchLabels(t *testing.T) {
 	}
 	if states[BtnEndTurn].Label != "STAY" {
 		t.Errorf("Expected BtnEndTurn label STAY, got %s", states[BtnEndTurn].Label)
+	}
+}
+
+func TestPreviewButtonsOverride(t *testing.T) {
+	tests := []struct {
+		name      string
+		progress  float64
+		wantAlert bool
+	}{
+		{"debut", 0.75, false},
+		{"25 pourcent finaux", 0.2, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := NewManager(
+				func() int { return 2 },
+				func() []string { return nil },
+				func() *player.Player { return player.New("test") },
+				func() float64 { return 0.9 }, // timer du tour : ne doit pas être utilisé
+				func() bool { return true },
+				func() float64 { return 0 },
+				func() bool { return true }, // victoire active : override aussi
+				func() bool { return true }, // portail
+				func() bool { return true }, // proposition obélisque
+				func() bool { return true }, // isPreviewing
+				func() float64 { return tt.progress },
+			)
+			states := m.ComputeStates()
+			wantLabel := i18n.T("preview_hide")
+			for i := 0; i < btnCount; i++ {
+				s := states[i]
+				if s.Label != wantLabel {
+					t.Errorf("bouton %d: label = %q, want %q", i, s.Label, wantLabel)
+				}
+				if !s.Active {
+					t.Errorf("bouton %d devrait être actif pendant la prévisualisation", i)
+				}
+				if s.FillMode != FillModePreview {
+					t.Errorf("bouton %d: FillMode = %v, want FillModePreview", i, s.FillMode)
+				}
+				if s.FillProgress != tt.progress {
+					t.Errorf("bouton %d: FillProgress = %v, want %v", i, s.FillProgress, tt.progress)
+				}
+				if s.FillAlert != tt.wantAlert {
+					t.Errorf("bouton %d: FillAlert = %v, want %v", i, s.FillAlert, tt.wantAlert)
+				}
+			}
+		})
+	}
+}
+
+func TestPreviewLabelsAffectedByImpairments(t *testing.T) {
+	tests := []struct {
+		name       string
+		setup      func(*player.Player)
+		wantLabel  string
+		wantScramb bool
+	}{
+		{"aphasie", func(p *player.Player) { p.AphasiaTurns = 3 }, "", false},
+		{"agnosie", func(p *player.Player) { p.AgnosiaTurns = 3 }, "BUTTON", true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := player.New("test")
+			tt.setup(p)
+			m := NewManager(
+				func() int { return 0 },
+				func() []string { return nil },
+				func() *player.Player { return p },
+				func() float64 { return 0 },
+				func() bool { return false },
+				func() float64 { return 0 },
+				func() bool { return false },
+				func() bool { return false },
+				func() bool { return false },
+				func() bool { return true },
+				func() float64 { return 0.5 },
+			)
+			states := m.ComputeStates()
+			for i := 0; i < btnCount; i++ {
+				if tt.wantScramb && !states[i].Scrambled {
+					t.Errorf("bouton %d devrait être brouillé", i)
+				}
+				if tt.wantLabel != "" && states[i].Label != tt.wantLabel {
+					t.Errorf("bouton %d: label = %q, want %q", i, states[i].Label, tt.wantLabel)
+				}
+				if tt.wantLabel == "" && states[i].Label == i18n.T("preview_hide") {
+					t.Errorf("bouton %d: le libellé de prévisualisation devrait être affecté par l'aphasie", i)
+				}
+				if states[i].FillProgress != 0.5 || states[i].FillMode != FillModePreview {
+					t.Errorf("bouton %d: la jauge de prévisualisation doit rester active", i)
+				}
+			}
+		})
 	}
 }

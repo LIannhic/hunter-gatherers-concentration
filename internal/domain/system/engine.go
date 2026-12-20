@@ -15,12 +15,12 @@ type System interface {
 
 // Engine orchestre tous les systèmes
 type Engine struct {
-	systems        []System
-	world          *World
-	movementSystem *CreatureMovementSystem // Référence directe pour les mises à jour
-	previewSystem  *PreviewSystem          // Référence pour les événements
-	lootSystem     *LootSystem
-	comboSystem    *ComboSystem
+	systems             []System
+	world               *World
+	movementSystem      *CreatureMovementSystem // Référence directe pour les mises à jour
+	previewSystem       *PreviewSystem          // Référence pour les événements
+	lootSystem          *LootSystem
+	comboSystem         *ComboSystem
 	structureFlipSystem *StructureFlipSystem // Séquence des structures (dolmen/obelisk)
 	// Cache: true si la grille courante contient au moins une entité matchable (défaut: true = non vide)
 	hasMatchableEntities bool
@@ -51,10 +51,10 @@ func NewEngine(world *World) *Engine {
 			lootSys,
 			comboSys,
 		},
-		movementSystem: moveSys,
-		previewSystem:  prevSys,
-		lootSystem:     lootSys,
-		comboSystem:    comboSys,
+		movementSystem:      moveSys,
+		previewSystem:       prevSys,
+		lootSystem:          lootSys,
+		comboSystem:         comboSys,
 		structureFlipSystem: structFlipSys,
 	}
 
@@ -189,8 +189,8 @@ func (e *Engine) recomputeMatchableCount() {
 		}
 	}
 
-	if hadMatchables && !e.hasMatchableEntities && !hasAnyEntity && e.world.IsPlaytest {
-		fmt.Println("[PLAYTEST] Grille vide - refill automatique")
+	if hadMatchables && !e.hasMatchableEntities && !hasAnyEntity && e.world.IsArcade {
+		fmt.Println("[ARCADE] Grille vide - refill automatique")
 		e.world.SpawnPairs(e.world.CurrentGridID, 18)
 		e.world.EventBus.PublishImmediate(event.NewGridRefilledEvent(e.world.CurrentGridID, 18))
 	}
@@ -209,10 +209,10 @@ func (e *Engine) UpdateFrame(dt float64) {
 
 	// 4. Calculer le facteur de temps
 	timeScale := 1.0
-	if isEmptyGrid {
-		timeScale = 0.0 // Timer arrêté
-	} else if isPreviewing || isAnimating {
-		timeScale = 0.5 // 50% vitesse
+	if isEmptyGrid || isPreviewing {
+		timeScale = 0.0 // Le tour ne progresse ni sur grille vide, ni pendant la prévisualisation
+	} else if isAnimating {
+		timeScale = 0.5 // 50% vitesse pendant les animations
 	}
 
 	// 5. Mise à jour du TurnTimer (Pression temporelle)
@@ -226,9 +226,12 @@ func (e *Engine) UpdateFrame(dt float64) {
 					SourceID: "engine",
 				})
 			}
-		} else {
+		} else if isEmptyGrid {
+			// Grille vide : le tour est réellement suspendu.
 			e.world.TurnTimer.Stop()
 		}
+		// Pendant la prévisualisation, le timer n'est ni décrémenté ni arrêté :
+		// il reprend exactement là où il en était dès que l'aperçu se termine.
 
 		targetDuration := e.world.Difficulty.TurnTimerDuration
 		if e.world.Debug.OverrideDifficulty {
@@ -271,6 +274,37 @@ func (e *Engine) IncreaseComboCheat() {
 	if e.comboSystem != nil {
 		e.comboSystem.CheatIncreaseCombo()
 	}
+}
+
+// IsPreviewActive indique si la grille est en phase de prévisualisation.
+func (e *Engine) IsPreviewActive(gridID string) bool {
+	return e.previewSystem != nil && e.previewSystem.IsPreviewActive(gridID)
+}
+
+// PreviewProgress retourne la progression du timer de prévisualisation (0.0 → 1.0).
+func (e *Engine) PreviewProgress(gridID string) float64 {
+	if e.previewSystem == nil {
+		return 0.0
+	}
+	return e.previewSystem.PreviewProgress(gridID)
+}
+
+// PreviewSpawnedTiles démarre la prévisualisation d'un lot de tuiles ajoutées
+// au plateau (mode Arcade : paires spawnées après un match ou un refill).
+func (e *Engine) PreviewSpawnedTiles(gridID string, positions []board.Position) bool {
+	if e.previewSystem == nil {
+		return false
+	}
+	return e.previewSystem.PreviewSpawnedTiles(e.world, gridID, positions)
+}
+
+// HidePreview interrompt la prévisualisation (idempotent). Retourne true si
+// l'arrêt a réellement été effectué.
+func (e *Engine) HidePreview(gridID string) bool {
+	if e.previewSystem == nil {
+		return false
+	}
+	return e.previewSystem.HidePreview(e.world, gridID)
 }
 
 // GetWorld retourne la référence du monde

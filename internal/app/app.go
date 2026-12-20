@@ -99,7 +99,7 @@ func NewApplication() (*Application, error) {
 
 	// 3. Crée et interconnecte les grilles de zones
 	// Désactivé : le monde est régénéré au démarrage de chaque partie
-	// dans StartGameWithSlot() / StartPlaytestGame(). Générer ici au
+	// dans StartGameWithSlot() / StartArcadeGame(). Générer ici au
 	// lancement de l'application est redondant.
 	// app.setupGrids()
 
@@ -159,9 +159,20 @@ func NewApplication() (*Application, error) {
 		func() bool { return app.Input.IsVictoryTimerActive() },
 		func() bool { return app.Input.IsPortalMatch() },
 		func() bool { return app.World.IsObeliskProposalActive() },
+		func() bool { return app.Engine.IsPreviewActive(app.World.CurrentGridID) },
+		func() float64 { return app.Engine.PreviewProgress(app.World.CurrentGridID) },
 	)
 	app.Renderer.ActionButtons = btnManager
 	app.Input.SetActionButtonsManager(btnManager)
+
+	// Arrêt anticipé de la prévisualisation : clic sur n'importe quel bouton
+	// du Playmat ou touche Espace (commande idempotente côté domaine).
+	app.Input.IsPreviewActive = func() bool {
+		return app.Engine.IsPreviewActive(app.World.CurrentGridID)
+	}
+	app.Input.HidePreview = func() {
+		app.Engine.HidePreview(app.World.CurrentGridID)
+	}
 
 	// 5.2 Feedback en temps réel sur le HUD (Pulsation de la jauge de Sanité)
 	app.HUD.SetTimerCallbacks(
@@ -519,7 +530,7 @@ func (app *Application) setupCallbacks() {
 	}
 
 	app.Input.OnGameOver = func() {
-		fmt.Println("[STATE] GAME OVER - Playtest (No pairs left)")
+		fmt.Println("[STATE] GAME OVER - Arcade (No pairs left)")
 		app.submitScoreAndCloseSession()
 		app.State = domain.StateGameOver
 	}
@@ -620,23 +631,23 @@ func (app *Application) setupEventSubscriptions() {
 	app.World.EventBus.SubscribeFunc(event.TileMatched, func(e event.Event) {
 		app.World.Player.GainExperience(10)
 
-		if app.World.IsPlaytest {
+		if app.World.IsArcade {
 			gridID, _ := e.Payload["grid_id"].(string)
 			if gridID != "" {
 				app.World.MatchesSinceLastLevel++
-				fmt.Printf("[PLAYTEST] Match ! %d/%d pour niveau %d\n", app.World.MatchesSinceLastLevel, app.World.SpawnLevel, app.World.SpawnLevel+1)
+				fmt.Printf("[ARCADE] Match ! %d/%d pour niveau %d\n", app.World.MatchesSinceLastLevel, app.World.SpawnLevel, app.World.SpawnLevel+1)
 
 				if app.World.SpawnLevel < 18 && app.World.MatchesSinceLastLevel >= app.World.SpawnLevel {
 					app.World.SpawnLevel++
 					app.World.MatchesSinceLastLevel = 0
-					fmt.Printf("[PLAYTEST] OBJECTIF ATTEINT -> SpawnLevel passe à %d. Compteur remis à 0.\n", app.World.SpawnLevel)
+					fmt.Printf("[ARCADE] OBJECTIF ATTEINT -> SpawnLevel passe à %d. Compteur remis à 0.\n", app.World.SpawnLevel)
 				}
 			}
 		}
 	})
 
 	app.World.EventBus.SubscribeFunc(event.TileMerged, func(e event.Event) {
-		if app.World.IsPlaytest {
+		if app.World.IsArcade {
 			gridID, _ := e.Payload["grid_id"].(string)
 			if gridID != "" {
 				// Pour les fusions, on ne compte pas cela comme un "match" final pour le level up
@@ -815,8 +826,8 @@ func (app *Application) updateMenu() error {
 					app.StartGameWithSlot(1)
 				}
 			}
-		} else if app.TitleScreen.IsPlaytestButtonClicked(x, y) {
-			app.StartPlaytestGame()
+		} else if app.TitleScreen.IsArcadeButtonClicked(x, y) {
+			app.StartArcadeGame()
 		} else if app.hasSaves && app.TitleScreen.IsProfileButtonClicked(x, y) {
 			metas, _ := app.Persistence.GetSaveSummaries()
 			app.SaveMenu.UpdateMetas(metas)
@@ -855,8 +866,8 @@ func (app *Application) updatePlaying() error {
 			switch action {
 			case "replay":
 				app.HUD.HideVictory()
-				if app.World.IsPlaytest {
-					app.StartPlaytestGame()
+				if app.World.IsArcade {
+					app.StartArcadeGame()
 				} else {
 					app.StartGameWithSlot(0)
 				}
@@ -1013,8 +1024,8 @@ func (app *Application) updateGameOver() error {
 		action := app.HUD.HandleGameOverClick(mx, my)
 		switch action {
 		case "replay":
-			if app.World.IsPlaytest {
-				app.StartPlaytestGame()
+			if app.World.IsArcade {
+				app.StartArcadeGame()
 			} else {
 				app.StartGameWithSlot(0)
 			}
@@ -1079,9 +1090,9 @@ func (app *Application) StartGameWithSlot(slotID int) {
 	}
 }
 
-// StartPlaytestGame instancie un environnement de test isolé et accéléré.
-func (app *Application) StartPlaytestGame() {
-	fmt.Println("[PLAYTEST] Starting playtest session")
+// StartArcadeGame instancie une session Arcade isolée et accélérée.
+func (app *Application) StartArcadeGame() {
+	fmt.Println("[ARCADE] Starting arcade session")
 	app.sessionStartTime = time.Now()
 
 	if app.GameJolt.IsActive() {
@@ -1095,10 +1106,10 @@ func (app *Application) StartPlaytestGame() {
 	}
 
 	app.World.Hub = meta.NewHub()
-	app.World.Player = player.New("playtest_player")
-	app.World.Difficulty = meta.GetSettings(meta.LevelPlaytest)
+	app.World.Player = player.New("arcade_player")
+	app.World.Difficulty = meta.GetSettings(meta.LevelArcade)
 
-	app.World.GeneratePlaytestLayout("playtest_plane")
+	app.World.GenerateArcadeLayout("arcade_plane")
 	app.StartGame()
 }
 
@@ -1123,13 +1134,19 @@ func (app *Application) StartGame() {
 
 	// Initialisation propre de l'inventaire via le World
 	app.World.Player.Inventory.Items = make([]*player.LootItem, 0, app.World.Player.Inventory.MaxSize)
-	if !app.World.IsPlaytest {
+	if !app.World.IsArcade {
 		_ = app.World.AddLootItem(player.NewPortablePortalItem(0))
 	}
 	app.World.Player.Inventory.ScrollOffset = 0
 
 	app.Engine.Reset()
 	fmt.Println("[ENGINE] Ready")
+
+	// En Arcade, la paire initiale est spawnée avant StartGame : Engine.Reset()
+	// vient d'effacer son état de prévisualisation, on le rejoue donc ici.
+	if app.World.IsArcade && len(app.World.LastSpawnedTiles) > 0 {
+		app.Engine.PreviewSpawnedTiles(app.World.CurrentGridID, app.World.LastSpawnedTiles)
+	}
 
 	if app.World.TurnTimer != nil {
 		app.World.TurnTimer.SetMaxTime(app.World.Difficulty.TurnTimerDuration)
@@ -1228,8 +1245,8 @@ func (app *Application) submitScoreAndCloseSession() {
 	}
 
 	tableID := gamejolt.TableIDMain
-	if app.World.IsPlaytest {
-		tableID = gamejolt.TableIDPlaytest
+	if app.World.IsArcade {
+		tableID = gamejolt.TableIDArcade
 	}
 
 	fmt.Printf("[GAMEJOLT] Submission du score final (%s) : %d XP\n", tableID, finalScore)

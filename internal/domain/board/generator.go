@@ -81,11 +81,11 @@ func (g *LayoutGenerator) GenerateDreamPlane(id string, level meta.DifficultyLev
 	return plane
 }
 
-// GeneratePlaytestPlane génère une grille 6x6 simple pour le mode playtest.
-func (g *LayoutGenerator) GeneratePlaytestPlane(id string) *DreamPlane {
+// GenerateArcadePlane génère une grille 6x6 simple pour le mode Arcade.
+func (g *LayoutGenerator) GenerateArcadePlane(id string) *DreamPlane {
 	plane := NewDreamPlane(id)
 
-	startGrid := NewGrid("zone_playtest", 6, 6, BiomeDefault)
+	startGrid := NewGrid("zone_arcade", 6, 6, BiomeDefault)
 	plane.AddZone(startGrid)
 	plane.Coords[startGrid.ID] = Position{4, 4}
 

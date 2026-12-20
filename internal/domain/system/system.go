@@ -3,8 +3,10 @@ package system
 import (
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"math"
 	"math/rand"
+	"sort"
 
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/board"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/component"
@@ -311,21 +313,107 @@ func (s *TriggerSystem) executeAction(action string, tile *board.Plot, world *Wo
 }
 
 // --- SYSTEM: PREVIEW ---
+
+// PreviewSeed dérive un seed stable de l'identifiant de grille. Il garantit que
+// la sélection des tuiles reste identique entre deux frames (pas de scintillement)
+// tout en variant d'une grille à l'autre.
+func PreviewSeed(gridID string) int64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte("hgc-preview:" + gridID))
+	return int64(h.Sum64())
+}
+
+// previewTileHash classe les tuiles éligibles de façon déterministe pour un
+// couple (grille, seed) donné.
+func previewTileHash(gridID string, seed int64, pos board.Position) uint64 {
+	h := fnv.New64a()
+	_, _ = fmt.Fprintf(h, "%s|%d|%d|%d", gridID, pos.X, pos.Y, seed)
+	return h.Sum64()
+}
+
+// SelectPreviewTiles retourne les positions à révéler pendant la prévisualisation.
+// ratio vaut 1.0 (toutes les tuiles éligibles) ou 0.5 (la moitié, arrondie au
+// plus proche). Le choix est déterministe : une même grille et un même seed
+// donnent toujours le même sous-ensemble, sans recalcul aléatoire par frame.
+func SelectPreviewTiles(gridID string, grid *board.Grid, ratio float64, seed int64) map[board.Position]bool {
+	selected := make(map[board.Position]bool)
+	if grid == nil || ratio <= 0 {
+		return selected
+	}
+
+	eligible := make([]board.Position, 0, len(grid.Plots))
+	for pos, tile := range grid.Plots {
+		if len(tile.EntitiesID) > 0 {
+			eligible = append(eligible, pos)
+		}
+	}
+	if len(eligible) == 0 {
+		return selected
+	}
+
+	if ratio >= 1.0 {
+		for _, pos := range eligible {
+			selected[pos] = true
+		}
+		return selected
+	}
+
+	sort.Slice(eligible, func(i, j int) bool {
+		hi, hj := previewTileHash(gridID, seed, eligible[i]), previewTileHash(gridID, seed, eligible[j])
+		if hi != hj {
+			return hi < hj
+		}
+		if eligible[i].X != eligible[j].X {
+			return eligible[i].X < eligible[j].X
+		}
+		return eligible[i].Y < eligible[j].Y
+	})
+
+	count := int(math.Round(float64(len(eligible)) * ratio))
+	if count < 0 {
+		count = 0
+	}
+	if count > len(eligible) {
+		count = len(eligible)
+	}
+	for _, pos := range eligible[:count] {
+		selected[pos] = true
+	}
+	return selected
+}
+
 type PreviewSystem struct {
-	previewTimers map[string]int
-	previewed     map[string]bool
+	previewTimers   map[string]int
+	previewTotals   map[string]int // Ticks initiaux, pour la jauge de remplissage
+	previewed       map[string]bool
+	previewTiles    map[string]map[board.Position]bool // Positions révélées (debug/tests)
+	previewEntities map[string]map[entity.ID]bool      // Entités à masquer, même si elles ont bougé
+	seed            int64                              // 0 = seed dérivé de l'ID de grille
 }
 
 func NewPreviewSystem() *PreviewSystem {
+	return NewPreviewSystemWithSeed(0)
+}
+
+// NewPreviewSystemWithSeed permet d'injecter un seed (tests, reproductibilité).
+// Un seed nul signifie "dériver le seed de l'ID de grille".
+func NewPreviewSystemWithSeed(seed int64) *PreviewSystem {
 	return &PreviewSystem{
-		previewTimers: make(map[string]int),
-		previewed:     make(map[string]bool),
+		previewTimers:   make(map[string]int),
+		previewTotals:   make(map[string]int),
+		previewed:       make(map[string]bool),
+		previewTiles:    make(map[string]map[board.Position]bool),
+		previewEntities: make(map[string]map[entity.ID]bool),
+		seed:            seed,
 	}
 }
 
 func (s *PreviewSystem) Reset() {
 	s.previewTimers = make(map[string]int)
+	s.previewTotals = make(map[string]int)
 	s.previewed = make(map[string]bool)
+	s.previewTiles = make(map[string]map[board.Position]bool)
+	s.previewEntities = make(map[string]map[entity.ID]bool)
 }
 
 func (s *PreviewSystem) Priority() int { return 0 }
@@ -334,12 +422,98 @@ func (s *PreviewSystem) IsPreviewActive(gridID string) bool {
 	return s.previewTimers[gridID] > 0
 }
 
+// PreviewProgress retourne la part restante de la prévisualisation
+// (ticks restants / total), bornée dans [0.0, 1.0]. La jauge se vide donc
+// jusqu'au masquage automatique.
+func (s *PreviewSystem) PreviewProgress(gridID string) float64 {
+	total := s.previewTotals[gridID]
+	remaining := s.previewTimers[gridID]
+	if total <= 0 || remaining <= 0 {
+		return 0.0
+	}
+	if remaining >= total {
+		return 1.0
+	}
+	return float64(remaining) / float64(total)
+}
+
+// PreviewSpawnedTiles démarre (ou prolonge) la prévisualisation d'un lot de
+// tuiles ajoutées au plateau par SpawnPairs. Contrairement à OnEnterGrid, ce
+// déclenchement n'est pas limité à la première entrée dans une grille.
+// Si un lot est déjà en cours, les positions sont fusionnées et le timer
+// redémarre pour que toutes les nouvelles tuiles se masquent ensemble.
+func (s *PreviewSystem) PreviewSpawnedTiles(world *World, gridID string, positions []board.Position) bool {
+	if len(positions) == 0 {
+		return false
+	}
+	grid, ok := world.GetGrid(gridID)
+	if !ok {
+		return false
+	}
+
+	settings := world.Difficulty
+	if world.Debug.OverrideDifficulty {
+		settings = world.Debug.Difficulty
+	}
+	ticks := int(settings.PreviewDuration * 60)
+	if ticks <= 0 {
+		return false
+	}
+
+	tiles := make(map[board.Position]bool)
+	entities := make(map[entity.ID]bool)
+	for pos := range s.previewTiles[gridID] {
+		tiles[pos] = true
+	}
+	for id := range s.previewEntities[gridID] {
+		entities[id] = true
+	}
+	for _, pos := range positions {
+		tile, ok := grid.Plots[pos]
+		if !ok || len(tile.EntitiesID) == 0 {
+			continue
+		}
+		topID := tile.EntitiesID[len(tile.EntitiesID)-1]
+		if e, ok := world.Entities.Get(entity.ID(topID)); ok {
+			if e.GetState()&entity.Hidden != 0 {
+				e.SetState(entity.Revealed)
+			}
+			entities[entity.ID(topID)] = true
+		}
+		tiles[pos] = true
+	}
+	if len(entities) == 0 {
+		return false
+	}
+
+	fmt.Printf("[PREVIEW] Nouvelles tuiles sur %s (%d tuiles, durée=%dticks)\n", gridID, len(entities), ticks)
+	s.startPreview(gridID, ticks, tiles, entities)
+	return true
+}
+
+// HidePreview interrompt immédiatement la prévisualisation et masque les tuiles.
+// La commande est idempotente : un second appel (clic double, raccourci répété)
+// ne rejoue pas le masquage.
+func (s *PreviewSystem) HidePreview(world *World, gridID string) bool {
+	if !s.IsPreviewActive(gridID) {
+		return false
+	}
+	s.previewTimers[gridID] = 0
+	s.hideGrid(world, gridID)
+	// Le lot est clos : un futur spawn ne doit pas réintégrer ses entités.
+	delete(s.previewTiles, gridID)
+	delete(s.previewEntities, gridID)
+	return true
+}
+
 func (s *PreviewSystem) Update(world *World) {
 	for gridID, timer := range s.previewTimers {
 		if timer > 0 {
 			s.previewTimers[gridID]--
 			if s.previewTimers[gridID] == 0 {
 				s.hideGrid(world, gridID)
+				delete(s.previewTiles, gridID)
+				delete(s.previewEntities, gridID)
 			}
 		}
 	}
@@ -358,7 +532,32 @@ func (s *PreviewSystem) OnEnterGrid(world *World, gridID string) {
 	isPortalZone := world.DreamPlane != nil && (gridID == world.DreamPlane.StartZoneID || gridID == world.DreamPlane.EndZoneID)
 	if isPortalZone {
 		if gridID == world.DreamPlane.StartZoneID {
-			s.previewTimers[gridID] = 2 * 60
+			// La zone de départ contient les portails : ils doivent être
+			// révélés puis VERROUILLÉS (Hidden|Blocked) à la fin du délai.
+			// On enregistre leurs IDs (et ceux des autres tuiles révélées)
+			// pour que hideGrid retrouve les entités, même si elles bougent.
+			entities := make(map[entity.ID]bool)
+			for pos, plot := range grid.Plots {
+				_ = pos
+				if len(plot.EntitiesID) == 0 {
+					continue
+				}
+				id := entity.ID(plot.EntitiesID[len(plot.EntitiesID)-1])
+				e, ok := world.Entities.Get(id)
+				if !ok {
+					continue
+				}
+				if e.GetType() == entity.TypeStructure {
+					if e.HasTag("start_portal") {
+						entities[id] = true
+					}
+					continue
+				}
+				if e.GetState()&entity.Revealed != 0 {
+					entities[id] = true
+				}
+			}
+			s.startPreview(gridID, 2*60, nil, entities)
 			s.previewed[gridID] = true
 		}
 		return
@@ -373,21 +572,47 @@ func (s *PreviewSystem) OnEnterGrid(world *World, gridID string) {
 		return
 	}
 
-	fmt.Printf("[PREVIEW] Première entrée sur %s (Difficulté: %s)\n", gridID, settings.Level)
+	ticks := int(settings.PreviewDuration * 60)
+	if ticks <= 0 {
+		return
+	}
 
-	for _, tile := range grid.Plots {
-		if len(tile.EntitiesID) > 0 {
-			topID := tile.EntitiesID[len(tile.EntitiesID)-1]
-			if e, ok := world.Entities.Get(entity.ID(topID)); ok {
-				if e.GetState()&entity.Hidden != 0 {
-					e.SetState(entity.Revealed)
-				}
+	seed := s.seed
+	if seed == 0 {
+		seed = PreviewSeed(gridID)
+	}
+	tiles := SelectPreviewTiles(grid.ID, grid, settings.PreviewRatio, seed)
+	fmt.Printf("[PREVIEW] Première entrée sur %s (Difficulté: %s, ratio=%.2f, tuiles=%d, durée=%dticks)\n", gridID, settings.Level, settings.PreviewRatio, len(tiles), ticks)
+
+	entities := make(map[entity.ID]bool)
+	for pos := range tiles {
+		tile, ok := grid.Plots[pos]
+		if !ok || len(tile.EntitiesID) == 0 {
+			continue
+		}
+		topID := tile.EntitiesID[len(tile.EntitiesID)-1]
+		if e, ok := world.Entities.Get(entity.ID(topID)); ok {
+			if e.GetState()&entity.Hidden != 0 {
+				e.SetState(entity.Revealed)
 			}
+			entities[entity.ID(topID)] = true
 		}
 	}
 
+	s.startPreview(gridID, ticks, tiles, entities)
 	s.previewed[gridID] = true
-	s.previewTimers[gridID] = int(settings.PreviewDuration * 60)
+}
+
+// startPreview enregistre l'état d'une prévisualisation (ticks, total, positions
+// et identifiants d'entités). Le suivi par ID est indispensable : une entité
+// peut changer de case pendant l'aperçu, une position mémorisée ne suffit pas.
+// Le marquage "déjà prévisualisée" est décidé par l'appelant : les lots de
+// tuiles spawnées peuvent réutiliser une grille déjà vue.
+func (s *PreviewSystem) startPreview(gridID string, ticks int, tiles map[board.Position]bool, entities map[entity.ID]bool) {
+	s.previewTimers[gridID] = ticks
+	s.previewTotals[gridID] = ticks
+	s.previewTiles[gridID] = tiles
+	s.previewEntities[gridID] = entities
 }
 
 func (s *PreviewSystem) hideGrid(world *World, gridID string) {
@@ -396,25 +621,47 @@ func (s *PreviewSystem) hideGrid(world *World, gridID string) {
 		return
 	}
 	fmt.Printf("[PREVIEW] Fin du délai sur %s, masquage des tuiles.\n", gridID)
-	for _, tile := range grid.Plots {
-		if len(tile.EntitiesID) > 0 {
-			topID := tile.EntitiesID[len(tile.EntitiesID)-1]
-			if e, ok := world.Entities.Get(entity.ID(topID)); ok {
-				if e.GetType() == entity.TypeStructure {
-					if e.HasTag("start_portal") {
-						flipDir := tile.Tilt.ToFlipDirection()
-						_, _ = world.FlipTile(gridID, tile.Position, flipDir, "system_hide")
-						e.SetState(entity.Hidden | entity.Blocked)
 
-						continue
-					}
-					continue
-				}
+	entities := s.previewEntities[gridID]
+	if len(entities) == 0 {
+		return
+	}
+	// On suit les entités et non les positions : une créature peut se déplacer
+	// pendant l'aperçu, et la case d'origine ne contient plus rien à masquer.
+	for id := range entities {
+		e, ok := world.Entities.Get(id)
+		if !ok {
+			continue // entité supprimée entre-temps (match, mort, ...)
+		}
+		if e.GetGridID() != "" && e.GetGridID() != gridID {
+			continue
+		}
+		pos := board.Position(e.GetPosition())
+		plot, err := grid.Get(pos)
+		if err != nil || len(plot.EntitiesID) == 0 {
+			continue
+		}
+		isTop := plot.EntitiesID[len(plot.EntitiesID)-1] == string(id)
 
-				if e.GetState()&entity.Revealed != 0 {
-					_, _ = world.FlipTile(gridID, tile.Position, tile.Tilt.ToFlipDirection(), "system_hide")
+		if e.GetType() == entity.TypeStructure {
+			if e.HasTag("start_portal") {
+				if isTop {
+					_, _ = world.FlipTile(gridID, pos, plot.Tilt.ToFlipDirection(), "system_hide")
 				}
+				e.SetState(entity.Hidden | entity.Blocked)
 			}
+			continue
+		}
+
+		if e.GetState()&entity.Revealed == 0 {
+			continue
+		}
+		if isTop {
+			_, _ = world.FlipTile(gridID, pos, plot.Tilt.ToFlipDirection(), "system_hide")
+		} else {
+			// L'entité est désormais sous une autre tuile : on masque son état
+			// logique sans déclencher de flip visuel sur la mauvaise entité.
+			e.SetState(entity.Hidden)
 		}
 	}
 }
@@ -536,7 +783,7 @@ func (w *World) TriggerLumiflyEffect(gridID string, centers []entity.Position, r
 		Type:     event.Type("lumifly_effect_triggered"),
 		SourceID: "lumifly",
 		Payload: map[string]interface{}{
-		    "grid_id":  gridID,
+			"grid_id":  gridID,
 			"centers":  centers,
 			"radius":   radius,
 			"duration": duration,
@@ -918,7 +1165,6 @@ func (s *CreatureMovementSystem) executeMove(c *creature.Creature, profile *crea
 	return s.applyMoveMode(profile.Mode, c, currentPos, newPos, world, grid)
 }
 
-
 func (s *CreatureMovementSystem) MoveSpeciesOneStepTowards(species string, target entity.Position, world *World) {
 	creatures := world.Entities.GetByType(entity.TypeCreature)
 	for _, e := range creatures {
@@ -1049,28 +1295,28 @@ func (s *CreatureMovementSystem) applyMoveMode(mode creature.MovementMode, c *cr
 					plotNew.EntitiesID = append(plotNew.EntitiesID, idStr)
 				}
 
-			swappedEntity.SetPosition(oldPos)
-			c.SetPosition(newPos)
-			world.Entities.UpdatePosition(swappedEntity.GetID(), oldPos)
-			world.Entities.UpdatePosition(c.GetID(), newPos)
+				swappedEntity.SetPosition(oldPos)
+				c.SetPosition(newPos)
+				world.Entities.UpdatePosition(swappedEntity.GetID(), oldPos)
+				world.Entities.UpdatePosition(c.GetID(), newPos)
 
-			isCloaked := false
-			if c.MovementProfile != nil {
-				isCloaked = c.MovementProfile.Perception.Stealth == creature.StealthCloaked
-			}
-			world.EventBus.Publish(event.NewCreatureMovedEvent(
-				idStr, oldPos, newPos, "swap", isCloaked, false,
-			))
+				isCloaked := false
+				if c.MovementProfile != nil {
+					isCloaked = c.MovementProfile.Perception.Stealth == creature.StealthCloaked
+				}
+				world.EventBus.Publish(event.NewCreatureMovedEvent(
+					idStr, oldPos, newPos, "swap", isCloaked, false,
+				))
 
-			otherHidden := false
-			if otherCreature, ok := swappedEntity.(*creature.Creature); ok && otherCreature.MovementProfile != nil {
-				otherHidden = otherCreature.MovementProfile.Perception.Stealth == creature.StealthCloaked
-			}
-			world.EventBus.Publish(event.NewCreatureMovedEvent(
-				topID, newPos, oldPos, "swap_under", otherHidden, false,
-			))
+				otherHidden := false
+				if otherCreature, ok := swappedEntity.(*creature.Creature); ok && otherCreature.MovementProfile != nil {
+					otherHidden = otherCreature.MovementProfile.Perception.Stealth == creature.StealthCloaked
+				}
+				world.EventBus.Publish(event.NewCreatureMovedEvent(
+					topID, newPos, oldPos, "swap_under", otherHidden, false,
+				))
 
-			return true
+				return true
 			}
 		}
 	}
@@ -1521,69 +1767,69 @@ func (s *ToxicitySystem) Update(world *World) {
 	}
 
 	for _, tile := range grid.Plots {
-			if len(tile.EntitiesID) == 0 {
-				continue
+		if len(tile.EntitiesID) == 0 {
+			continue
+		}
+
+		topID := tile.EntitiesID[len(tile.EntitiesID)-1]
+		if _, ok := world.Entities.Get(entity.ID(topID)); !ok {
+			continue
+		}
+
+		comp, ok := world.Components.Get(topID, "hazard")
+		if !ok {
+			continue
+		}
+
+		hazard := comp.(*component.Hazard)
+		if !hazard.IsConstant {
+			continue
+		}
+
+		// Vérification du stade via Lifecycle
+		currentStage := 0
+		stageName := "unknown"
+		if lcComp, ok := world.Components.Get(topID, "lifecycle"); ok {
+			lc := lcComp.(*component.Lifecycle)
+			currentStage = lc.CurrentStage
+			stageName = lc.GetCurrentStageName()
+		}
+
+		if !hazard.IsActive(currentStage) {
+			continue
+		}
+
+		// 2. Calcul de l'effet local (Proximité ou Grid-wide)
+		dist := abs(tile.Position.X-world.playerPosition.X) + abs(tile.Position.Y-world.playerPosition.Y)
+		inRange := false
+		if hazard.Radius == 0 {
+			// Rayon 0 : s'applique si sur la même grille (car le joueur est sur le bord)
+			inRange = (gridID == world.CurrentGridID)
+		} else {
+			inRange = (dist <= hazard.Radius)
+		}
+
+		if inRange {
+			// Dégâts de base
+			localDmg := hazard.BaseDamage
+
+			// Dégressivité par distance (uniquement si radius > 0)
+			if hazard.Radius > 0 && dist > 0 {
+				localDmg *= 1.0 - (float64(dist) / float64(hazard.Radius+1))
 			}
 
-			topID := tile.EntitiesID[len(tile.EntitiesID)-1]
-			if _, ok := world.Entities.Get(entity.ID(topID)); !ok {
-				continue
-			}
-
-			comp, ok := world.Components.Get(topID, "hazard")
-			if !ok {
-				continue
-			}
-
-			hazard := comp.(*component.Hazard)
-			if !hazard.IsConstant {
-				continue
-			}
-
-			// Vérification du stade via Lifecycle
-			currentStage := 0
-			stageName := "unknown"
-			if lcComp, ok := world.Components.Get(topID, "lifecycle"); ok {
-				lc := lcComp.(*component.Lifecycle)
-				currentStage = lc.CurrentStage
-				stageName = lc.GetCurrentStageName()
-			}
-
-			if !hazard.IsActive(currentStage) {
-				continue
-			}
-
-			// 2. Calcul de l'effet local (Proximité ou Grid-wide)
-			dist := abs(tile.Position.X-world.playerPosition.X) + abs(tile.Position.Y-world.playerPosition.Y)
-			inRange := false
-			if hazard.Radius == 0 {
-				// Rayon 0 : s'applique si sur la même grille (car le joueur est sur le bord)
-				inRange = (gridID == world.CurrentGridID)
+			if hazard.DamageType == "amnesia" {
+				dist := abs(tile.Position.X-world.playerPosition.X) + abs(tile.Position.Y-world.playerPosition.Y)
+				fmt.Printf("[TOXICITY] Amnésie détectée: %s (Stade: %s) à %v, Dist: %d, Radius: %d\n", topID, stageName, tile.Position, dist, hazard.Radius)
 			} else {
-				inRange = (dist <= hazard.Radius)
+				fmt.Printf("[TOXICITY] Hazard détecté: %s (Type: %s, Stade: %s) à %v\n", topID, hazard.DamageType, stageName, tile.Position)
 			}
 
-			if inRange {
-				// Dégâts de base
-				localDmg := hazard.BaseDamage
-
-				// Dégressivité par distance (uniquement si radius > 0)
-				if hazard.Radius > 0 && dist > 0 {
-					localDmg *= 1.0 - (float64(dist) / float64(hazard.Radius+1))
-				}
-
-				if hazard.DamageType == "amnesia" {
-					dist := abs(tile.Position.X-world.playerPosition.X) + abs(tile.Position.Y-world.playerPosition.Y)
-					fmt.Printf("[TOXICITY] Amnésie détectée: %s (Stade: %s) à %v, Dist: %d, Radius: %d\n", topID, stageName, tile.Position, dist, hazard.Radius)
-				} else {
-					fmt.Printf("[TOXICITY] Hazard détecté: %s (Type: %s, Stade: %s) à %v\n", topID, hazard.DamageType, stageName, tile.Position)
-				}
-
-				totalDamage += localDmg
-				stackCount++
-				if hazard.DegressionFactor > maxDegression {
-					maxDegression = hazard.DegressionFactor
-				}
+			totalDamage += localDmg
+			stackCount++
+			if hazard.DegressionFactor > maxDegression {
+				maxDegression = hazard.DegressionFactor
+			}
 		}
 	}
 

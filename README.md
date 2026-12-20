@@ -41,7 +41,7 @@ Cette répartition garantit une diversité maximale tout en laissant la part bel
 
 Le monde est généré au démarrage de chaque partie (pas au lancement de l'application) via `LayoutGenerator` :
 
-- **Moment de génération** : `StartGameWithSlot()` et `StartPlaytestGame()` appellent respectivement `World.GenerateLayout()` et `World.GeneratePlaytestLayout()`.
+- **Moment de génération** : `StartGameWithSlot()` et `StartArcadeGame()` appellent respectivement `World.GenerateLayout()` et `World.GenerateArcadeLayout()`.
 - **Zone de départ et d'arrivée** : Toujours 6×6 pour accueillir les portails, quel que soit le niveau.
 - **Progression du départ vers l'arrivée** : Sur le chemin principal, la taille des grilles augmente avec la position dans le parcours.
 - **Aucune impasse** sur la zone de fin.
@@ -74,7 +74,7 @@ Les structures dolmen et obélisque ne sont jamais affectées par la fermeture a
 
 L'écran titre propose trois modes de jeu principaux :
 - **ADVENTURE (Aventure)** : L'expédition normale à travers le réseau de zones du plan onirique avec gestion de l'inventaire, des portails et de la méta-progression.
-- **ARCADE (ex-Playtest)** : Une incursion rapide et condensée sur une grille unique 6x6 sans navigation inter-zones.
+- **ARCADE** : Une incursion rapide et condensée sur une grille unique 6x6 sans navigation inter-zones.
 - **TUTORIEL** : Un entraînement sur tuile unique pour maîtriser le retournement, l'orientation et les situations de crise (voir ci-dessous).
 
 #### Tuile Interactive de l'Écran Titre
@@ -108,7 +108,7 @@ La progression compte **3 réussites consécutives par niveau**. Atteindre le se
 
 Les niveaux d'attaque (4, 6, 8, 10, 12) affichent la zone de menace du Lumifly (rayons blancs), la zone d'impact rouge si le joueur est touché et l'animation de lunge. Les rayons blancs sont placés à mi-distance entre la tuile et la case menacée virtuelle, avec le même espacement qu'une grille 4×4 du plateau principal. Quand l'attaque touche, le rayon blanc de la direction touchée est remplacé par l'impact rouge au bord de la tuile (2 rayons blancs + 1 rouge) ; une attaque manquée conserve les 3 rayons blancs. L'ancre du joueur est déterminée par le bord de la tuile cliqué, exactement comme dans le jeu principal. Les effets négatifs utilisent les mêmes shaders que les attaques de créatures (Inversion, Bulle, Flou).
 
-### Mode Arcade (ex-Playtest)
+### Mode Arcade
 
 Le mode **Arcade** est un mode d'incursion rapide qui utilise une grille unique de type **BiomeDefault** (6x6) sans zone de départ/arrivée ni portail portable. Il permet d'expérimenter les mécaniques du jeu dans une session intense.
 
@@ -116,11 +116,11 @@ Le mode **Arcade** est un mode d'incursion rapide qui utilise une grille unique 
 - **Pool étendu** : Toutes les créatures et ressources exclusives de tous les biomes (Forest, Cave, Swamp, Desert) sont incluses, soit **19 types** au total.
 - **Progressive Spawn** : Le mode commence avec **1 paire** initiale. Chaque match ou merge ajoute **+2 paires** supplémentaires. Les paires sont piochées dans le pool étendu.
 - **Détection d'impossibilité** : Si aucune paire valide n'existe dans la grille, le jeu se termine immédiatement (Game Over).
-- **Tiles révélées** : Les tuiles sont générées face révélées pour permettre une prévisualisation. Elles se cachent automatiquement lors d'un End Turn ou Skip.
+- **Prévisualisation des nouvelles tuiles** : À chaque ajout de paires (paire initiale, spawn après match/merge, refill automatique), les tuiles sont révélées puis masquées après la durée de prévisualisation de la difficulté (3 s en Arcade), avec les boutons **Cacher** / **Hide** et une jauge cyan→ambre. Les ressources issues de la propagation d'une tuile existante ne déclenchent pas cette prévisualisation. Un End Turn / Skip clôt immédiatement l'aperçu. L'apparition étant aléatoire, la position du joueur est neutralisée pendant le spawn : les créatures peuvent devenir excédées (le message reste affiché) mais aucune confrontation ne peut le frapper à ce moment.
 - **Score** : L'affichage du score est présent même en cas de défaite (Game Over).
 - **REJOUER** : Le bouton REJOUER redémarre directement en mode Arcade.
 
-#### Pool de Spawn (Playtest)
+#### Pool de Spawn (Arcade)
 | Type | Catégorie | Biome d'origine |
 |------|-----------|-----------------|
 | Lumifly | Créature | Global |
@@ -141,7 +141,7 @@ Le mode **Arcade** est un mode d'incursion rapide qui utilise une grille unique 
 | Echo Crystal | Ressource | Marais |
 | Sand Core | Ressource | Désert |
 | Piège | Piège | Global |
-| Portail Portable | Structure | Global (exclu en playtest) |
+| Portail Portable | Structure | Global (exclu en Arcade) |
 
 ### Système d'Agressivité Modulaire (Nouveau)
 
@@ -230,10 +230,21 @@ L'attaque ne se déclenche plus systématiquement à la révélation. Elle est d
 Pour rompre le rythme classique du Memory et simuler l'urgence de la survie en plan onirique, chaque tour est soumis à une **pression temporelle dynamique** :
 
 - **Durée** : dépend de la difficulté (15s en Easy, 10s en Normal, 5s en Hard, 5s en Insane).
+- **Prévisualisation** : à la première entrée dans une grille, les tuiles éligibles sont révélées puis masquées automatiquement. Le `TurnTimer` est suspendu pendant cette phase (il reprend ensuite sans perte).
+
+| Difficulté | Prévisualisation | Ratio de tuiles révélées |
+|------------|------------------|--------------------------|
+| Easy | 5 s | 100 % |
+| Normal | 3 s | 100 % |
+| Hard | 1 s | 100 % |
+| Insane | 1 s | 50 % (sélection déterministe par grille) |
+
+- **Arrêt anticipé** : pendant la prévisualisation, les quatre boutons du Playmat affichent **Cacher** / **Hide** (touche **Espace** également). Un clic masque immédiatement les tuiles et rend le contrôle au tour, sans consommer celui-ci.
 - **Reset** : le timer se réinitialise à chaque action volontaire (retourner une tuile, Match, Skip, Fin de tour).
 - **Auto-skip** : si le timer atteint 0, le système simule automatiquement un **Skip** via l'événement `turn_timer_expired` — les tuiles retournées se referment et le tour est consommé, entraînant la pénalité de Santé Mentale associée.
 - **Feedback visuel** :
   - Le bouton **Skip** se remplit progressivement d'une couleur violette, puis passe au rouge brique en phase d'alerte.
+  - Pendant la prévisualisation, tous les boutons se remplissent en **bleu-sarcelle** (`#2EC4B6`), puis en **ambre** (`#F59E0B`) dans les 25 % finales avant masquage — palette distincte de celle du `Turn Timer`.
   - La jauge de **Santé Mentale** tremble de plus en plus fort lorsque le timer descend sous les 3 secondes (phase de panique).
 
 ### Paramètres de Difficulté Étendus
@@ -354,7 +365,7 @@ La progression du joueur est quantifiée par l'expérience (XP) acquise. En fin 
 - **Valeur Totale** : Somme de l'XP accumulée + Valeur du butin. C'est ce score global qui est affiché et transmis.
 - **Game Jolt (Social)** : Intégration automatique des sessions et des scores lorsque le jeu est hébergé sur Game Jolt. Deux tableaux distincts sont utilisés :
     - **Table "Main"** (ID `1094189`) : Pour les expéditions standards.
-    - **Table "Playtest"** (ID `1097407`) : Pour le mode Playtest.
+    - **Table "Arcade"** (ID `1097407`, anciennement "Playtest") : Pour le mode Arcade.
 - **Anti-Triche (Anti-Cheat)** :
     - L'utilisation de touches de debug (`B`, `F5-F10`, `S`, `C`) ou de navigation rapide (`1-0`) active le flag de triche.
     - Si la triche est détectée : la mention **"(triche détectée)"** apparaît en fin de partie et le score soumis à Game Jolt est forcé à **0 XP**.
