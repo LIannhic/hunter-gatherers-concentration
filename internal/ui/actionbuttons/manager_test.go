@@ -8,6 +8,29 @@ import (
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/i18n"
 )
 
+func TestEstimateActionCost(t *testing.T) {
+	tests := []struct {
+		name                 string
+		id                   ButtonID
+		revealed, level      int
+		mana, health, sanity int
+	}{
+		{"match", BtnMatch, 2, 0, 1, 0, 1},
+		{"merge niv.1", BtnMerge, 2, 1, 6, 0, 1},
+		{"skip", BtnSkip, 2, 0, 0, 0, 1},
+		{"end turn sans selection", BtnEndTurn, 0, 0, 0, 0, 1},
+		{"match au repos", BtnMatch, 0, 0, 0, 0, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mana, health, sanity := EstimateActionCost(tt.id, tt.revealed, tt.level)
+			if mana != tt.mana || health != tt.health || sanity != tt.sanity {
+				t.Errorf("cout = (%d,%d,%d), want (%d,%d,%d)", mana, health, sanity, tt.mana, tt.health, tt.sanity)
+			}
+		})
+	}
+}
+
 func TestNewManager(t *testing.T) {
 	m := NewManager(
 		func() int { return 0 },

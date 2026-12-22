@@ -13,6 +13,7 @@ import (
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/board"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/entity"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/event"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/knowledge"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/meta"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/persistence"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/player"
@@ -28,6 +29,7 @@ import (
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/input"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/renderer"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/textutil"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/tooltip"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/tutorial"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/usecase"
 	"github.com/hajimehoshi/ebiten/v2"
@@ -60,6 +62,11 @@ type Application struct {
 	Input          *input.Handler
 	HUD            *hud.HUD
 	DebugWindow    *debug.DebugWindow
+
+	// Infobulles (provider, rendu et contexte de résolution)
+	TooltipProvider *tooltip.Provider
+	TooltipRenderer *tooltip.Renderer
+	lastTooltip     tooltip.Target
 
 	// Module Tutoriel
 	TutorialScreen   *tutorial.TutorialScreen
@@ -134,6 +141,18 @@ func NewApplication() (*Application, error) {
 		app.ReturnToMenu()
 	}
 	app.DebugWindow = debug.NewDebugWindow(app.World)
+	app.TooltipProvider = tooltip.NewProvider()
+	app.TooltipRenderer = tooltip.NewRenderer()
+	protected := ui.HUDProtectedRects(8)
+	blocked := make([]tooltip.Rect, 0, len(protected))
+	for _, rect := range protected {
+		blocked = append(blocked, tooltip.Rect{X: rect.X, Y: rect.Y, W: rect.W, H: rect.H})
+	}
+	app.TooltipRenderer.SetBlockedRects(blocked)
+	app.Input.OnLongPressTooltip = func(x, y int) {
+		target, content := app.resolveTooltip(x, y)
+		app.TooltipRenderer.ToggleAt(target, content, x, y)
+	}
 
 	// Inscription du renderer aux événements de scan
 	app.Renderer.SubscribeToEvents(app.World)
@@ -283,7 +302,7 @@ func NewApplication() (*Application, error) {
 	app.debug = NewDebugStats()
 
 	// 11. Fixation de l'état initial : Affichage du Menu Principal
-	app.State = domain.StateMenu
+	app.SetState(domain.StateMenu)
 	app.checkSaves()
 	fmt.Println("[STATE] État initial : MENU")
 
@@ -382,6 +401,127 @@ func (app *Application) setupGrids() {
 	if app.World.DreamPlane != nil {
 		app.World.CurrentGridID = app.World.DreamPlane.StartZoneID
 	}
+}
+
+// SetState change d'écran et ferme toute infobulle appartenant à l'écran précédent.
+func (app *Application) SetState(state domain.GameState) {
+	app.State = state
+	if app.TooltipRenderer != nil {
+		app.TooltipRenderer.Clear()
+	}
+}
+
+// tooltipFlags convertit les statuts du joueur en altérations d'affichage.
+// Elles ne modifient jamais la mémoire persistée dans le domaine.
+func (app *Application) tooltipFlags() tooltip.Flags {
+	flags := tooltip.Flags{}
+	if app.World == nil || app.World.Player == nil {
+		return flags
+	}
+	p := app.World.Player
+	if se := p.StatusEffects; se != nil {
+		flags.Aphasia = se.HasImpairment(player.ImpairmentAphasia)
+		flags.Agnosia = se.HasImpairment(player.ImpairmentAgnosia)
+		flags.Vertigo = se.HasImpairment(player.ImpairmentVertigo)
+	}
+	flags.Amnesia = p.AmnesiaTurns > 0
+	flags.Invert = p.VisualEffects["invert"] > 0
+	return flags
+}
+
+// resolveTooltip détermine la cible survolée et construit son contenu via le
+// provider. Aucune tuile cachée du plateau n'est jamais passée au provider.
+func (app *Application) resolveTooltip(x, y int) (tooltip.Target, tooltip.Content) {
+	ctx := tooltip.Context{World: app.World}
+	if app.World == nil || app.World.Player == nil || app.TooltipProvider == nil {
+		return tooltip.Target{}, tooltip.Content{Empty: true}
+	}
+	ctx.RevealedCount = app.Input.GetRevealedTiles()
+	ctx.SelectedDifficulty = app.World.Difficulty.Level
+	if revealed := app.Input.GetRevealedEntities(); len(revealed) > 0 {
+		for _, id := range revealed {
+			if e, ok := app.World.Entities.Get(domain.ID(id)); ok {
+				switch e.GetType() {
+				case entity.TypeCreature:
+					ctx.RiskCreatureCount++
+				case entity.TypeResource:
+					ctx.RiskResourceCount++
+				}
+			}
+		}
+		if e, ok := app.World.Entities.Get(domain.ID(revealed[0])); ok {
+			ctx.CumulationLevel = e.GetCumulationLevel()
+		}
+	}
+	if app.World.TurnTimer != nil {
+		ctx.TurnRemaining = app.World.TurnTimer.Remaining
+		ctx.TurnMax = app.World.TurnTimer.MaxTime
+		ctx.TurnPanic = app.World.TurnTimer.IsPanic()
+	}
+	if app.Engine != nil {
+		ctx.PreviewActive = app.Engine.IsPreviewActive(app.World.CurrentGridID)
+		ctx.PreviewProgress = app.Engine.PreviewProgress(app.World.CurrentGridID)
+	}
+
+	// Une modale bloque les infobulles de l'écran situé derrière elle.
+	if app.HUD.DiffSelection.IsVisible() {
+		if level := app.HUD.DiffSelection.OptionAt(x, y); level != "" {
+			ctx.SelectedDifficulty = level
+			t := tooltip.Target{Kind: tooltip.KindDifficulty, ID: string(level)}
+			return t, app.TooltipProvider.Build(t, ctx)
+		}
+		return tooltip.Target{}, tooltip.Content{Empty: true}
+	}
+	if app.SaveMenu.IsVisible() {
+		return tooltip.Target{}, tooltip.Content{Empty: true}
+	}
+
+	// Compartimentation : l'écran titre n'expose que ses propres boutons.
+	// Les jauges, boutons contextuels, minicarte et inventaire n'existent
+	// qu'en jeu et ne doivent jamais produire d'infobulle en menu.
+	if app.State == domain.StateMenu {
+		if app.TitleScreen != nil {
+			if key := app.TitleScreen.ButtonAt(x, y); key != "" {
+				t := tooltip.Target{Kind: tooltip.KindMenuButton, ID: key}
+				return t, app.TooltipProvider.Build(t, ctx)
+			}
+		}
+		return tooltip.Target{}, tooltip.Content{Empty: true}
+	}
+	if app.State != domain.StatePlaying {
+		return tooltip.Target{}, tooltip.Content{Empty: true}
+	}
+
+	if app.Renderer != nil && app.Renderer.ActionButtons != nil {
+		states := app.Renderer.ActionButtons.ComputeStates()
+		// Les boutons inactifs ont aussi droit à leur infobulle ; seule la
+		// détection des clics reste réservée aux boutons actifs.
+		if id, ok := app.Renderer.ActionButtons.HitTestIncludingInactive(x, y, states); ok {
+			ctx.Active = states[id].Active
+			ctx.ActiveLabel = states[id].Label
+			ctx.CostMana, ctx.CostHealth, ctx.CostSanity = actionbuttons.EstimateActionCost(id, ctx.RevealedCount, ctx.CumulationLevel)
+			t := tooltip.Target{Kind: tooltip.KindActionButton, ID: id.Key()}
+			return t, app.TooltipProvider.Build(t, ctx)
+		}
+	}
+
+	if name := app.HUD.GaugeAt(x, y); name != "" {
+		t := tooltip.Target{Kind: tooltip.KindGauge, ID: name}
+		return t, app.TooltipProvider.Build(t, ctx)
+	}
+	if zoneID, ok := app.HUD.MinimapZoneAt(x, y); ok {
+		t := tooltip.Target{Kind: tooltip.KindMinimap, ID: zoneID}
+		return t, app.TooltipProvider.Build(t, ctx)
+	}
+	if idx := app.HUD.InventorySlotAt(x, y); idx >= 0 {
+		item := app.World.Player.Inventory.Items[idx]
+		if item != nil {
+			app.DebugWindow.SetKnowledgeSource(item.SourceID, item.GetCumulationLevel())
+			t := tooltip.Target{Kind: tooltip.KindLoot, ID: item.SourceID, Index: idx}
+			return t, app.TooltipProvider.Build(t, ctx)
+		}
+	}
+	return tooltip.Target{}, tooltip.Content{Empty: true}
 }
 
 // setupCallbacks connecte les actions de l'Input Handler aux Use Cases sous-jacents.
@@ -532,7 +672,7 @@ func (app *Application) setupCallbacks() {
 	app.Input.OnGameOver = func() {
 		fmt.Println("[STATE] GAME OVER - Arcade (No pairs left)")
 		app.submitScoreAndCloseSession()
-		app.State = domain.StateGameOver
+		app.SetState(domain.StateGameOver)
 	}
 
 	app.Input.OnVictory = func() {
@@ -753,6 +893,13 @@ func (app *Application) Update() error {
 
 // updateMenu orchestre la navigation de l'écran titre et de la sélection de sauvegarde.
 func (app *Application) updateMenu() error {
+	// Les infobulles du sélecteur de difficulté doivent aussi vivre en menu.
+	if app.TooltipRenderer != nil {
+		mx, my := app.Input.GetInteractionPosition()
+		target, content := app.resolveTooltip(mx, my)
+		app.TooltipRenderer.Update(1.0/60.0, target, content, mx, my)
+	}
+
 	// Priorité à la sélection de difficulté si elle est ouverte
 	if app.HUD.DiffSelection.IsVisible() {
 		if inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
@@ -915,6 +1062,16 @@ func (app *Application) updatePlaying() error {
 
 	app.Engine.UpdateFrame(dt)
 
+	// Infobulles : délai au survol, resolver anti-triche et glitches d'affichage.
+	// On utilise un temps de frame fixe : en zone de portail le dt de jeu vaut 0,
+	// ce qui empêcherait le délai d'apparition de progresser.
+	if app.TooltipRenderer != nil {
+		mx, my := app.Input.GetInteractionPosition()
+		target, content := app.resolveTooltip(mx, my)
+		app.lastTooltip = target
+		app.TooltipRenderer.Update(1.0/60.0, target, content, mx, my)
+	}
+
 	// Met à jour les animations d'icônes des boutons d'action
 	app.Renderer.UpdateButtonIconAnims(dt)
 
@@ -928,10 +1085,10 @@ func (app *Application) updatePlaying() error {
 
 		diff := string(app.World.Difficulty.Level)
 		duration := time.Since(app.sessionStartTime).Seconds()
-		if err := app.Persistence.HandleDeath(app.World.Hub, app.World.Player, diff, duration); err != nil {
+		if err := app.Persistence.HandleDeath(app.World.Hub, app.World.Player, app.World.Knowledge, diff, duration); err != nil {
 			fmt.Printf("[SAVE] Erreur lors de la mise à jour du compteur de décès : %v\n", err)
 		}
-		app.State = domain.StateGameOver
+		app.SetState(domain.StateGameOver)
 	}
 
 	mx, my := app.Input.GetInteractionPosition()
@@ -982,6 +1139,9 @@ func (app *Application) updatePlaying() error {
 							fmt.Printf("[ACTION] Tentative d'utilisation de %s...\n", selectedItem.Name)
 							if err := cmd.Execute(); err != nil {
 								fmt.Printf("[ERROR] Échec de l'utilisation de %s : %v\n", selectedItem.Name, err)
+								if app.TooltipRenderer != nil {
+									app.TooltipRenderer.NotifyError(60) // garde-fou anti-spam
+								}
 							} else {
 								fmt.Printf("[SUCCESS] %s utilisé avec succès.\n", selectedItem.Name)
 								app.HUD.ClearActiveLootSelection()
@@ -1060,6 +1220,14 @@ func (app *Application) StartGameWithSlot(slotID int) {
 
 		app.World.Hub = meta.NewHub()
 		app.World.Player = player.New(save.Player.ID)
+		// La mémoire des butins est restaurée depuis le slot (persistance).
+		if save.Knowledge != nil {
+			app.World.Knowledge = save.Knowledge
+		} else {
+			app.World.Knowledge = domain.NewMemory()
+		}
+		// Connaissance innée conservée quelle que soit la sauvegarde.
+		app.World.Knowledge.Force(player.PortablePortalItemSourceID, knowledge.StateMastered, 0)
 
 		// On applique la difficulté choisie si c'est une nouvelle partie,
 		// sinon on reprend celle de la sauvegarde
@@ -1116,7 +1284,7 @@ func (app *Application) StartArcadeGame() {
 // StartGame configure l'état d'initialisation commun à tout type de lancement de partie.
 func (app *Application) StartGame() {
 	oldState := app.State
-	app.State = domain.StatePlaying
+	app.SetState(domain.StatePlaying)
 	app.SaveMenu.SetVisible(false)
 	app.HUD.DiffSelection.SetVisible(false)
 
@@ -1183,13 +1351,13 @@ func (app *Application) ReturnToMenu() {
 	if app.State == domain.StatePlaying {
 		duration := time.Since(app.sessionStartTime).Seconds()
 		diff := string(app.World.Difficulty.Level)
-		if err := app.Persistence.SaveCurrentGame(app.World.Hub, app.World.Player, diff, duration); err != nil {
+		if err := app.Persistence.SaveCurrentGame(app.World.Hub, app.World.Player, app.World.Knowledge, diff, duration); err != nil {
 			fmt.Printf("[SAVE] Erreur lors de la sauvegarde auto : %v\n", err)
 		}
 	}
 
 	oldState := app.State
-	app.State = domain.StateMenu
+	app.SetState(domain.StateMenu)
 	app.checkSaves()
 	app.TitleScreen.SelectRandomTile(app.Assets)
 
@@ -1299,6 +1467,10 @@ func (app *Application) drawMenu(screen *ebiten.Image) {
 
 	// Fenêtre de sélection de langue (au premier plan, au-dessus de tout le reste).
 	app.TitleScreen.DrawLanguageWindow(screen)
+
+	if app.TooltipRenderer != nil {
+		app.TooltipRenderer.Draw(screen, app.tooltipFlags())
+	}
 }
 
 // drawPlaying gère le rendu complet de l'arène de jeu, des calques d'inputs et du HUD.
@@ -1382,6 +1554,11 @@ func (app *Application) drawPlaying(screen *ebiten.Image) {
 	// DebugWindow APRÈS les shaders biome (pas traité par les shaders = meilleure performance avec F12)
 	if app.World.Debug.Visible {
 		app.DebugWindow.Render(screen)
+	}
+
+	// Tooltip au z-index maximal : ni shaders, ni debounce ne doivent le masquer.
+	if app.TooltipRenderer != nil {
+		app.TooltipRenderer.Draw(screen, app.tooltipFlags())
 	}
 
 	if app.World.Entities.Count() == 0 {
@@ -1570,7 +1747,7 @@ func (app *Application) resetTutorialManager(level int) {
 
 // enterTutorialMenu ouvre l'écran de sélection d'exercices du tutoriel.
 func (app *Application) enterTutorialMenu() {
-	app.State = domain.StateTutorial
+	app.SetState(domain.StateTutorial)
 	app.resetTutorialManager(1)
 	app.TutorialManager.PickNewInstruction()
 }
@@ -1602,7 +1779,7 @@ func (app *Application) backToTutorialMenu() {
 
 // returnToMenuFromTutorial revient au menu principal depuis le tutoriel.
 func (app *Application) returnToMenuFromTutorial() {
-	app.State = domain.StateMenu
+	app.SetState(domain.StateMenu)
 	app.resetTutorialManager(1)
 }
 

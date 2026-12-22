@@ -4,10 +4,10 @@ package ui
 type TileActionState int
 
 const (
-	TileActionNone         TileActionState = iota // Pas de cadre
-	TileActionInteractive                         // Vert : action possible
-	TileActionImpossible                          // Rouge : action impossible
-	TileActionUnavailable                         // Orange : temporairement indisponible
+	TileActionNone        TileActionState = iota // Pas de cadre
+	TileActionInteractive                        // Vert : action possible
+	TileActionImpossible                         // Rouge : action impossible
+	TileActionUnavailable                        // Orange : temporairement indisponible
 )
 
 // Layout constants for 1280x720 screen
@@ -15,6 +15,29 @@ const (
 	ScreenWidth  = 1280
 	ScreenHeight = 720
 )
+
+// LayoutRect décrit un rectangle du layout dans le repère logique réel de la fenêtre.
+type LayoutRect struct {
+	X, Y, W, H int
+}
+
+// HUDProtectedRects retourne les holders HUD à préserver des infobulles.
+// Les coordonnées proviennent uniquement des constantes de layout/UI.
+func HUDProtectedRects(padding int) []LayoutRect {
+	rects := []LayoutRect{
+		{PortraitX, PortraitY, int(PortraitW), int(PortraitH)},
+		{InventoryX, InventoryY, int(InventoryW), int(InventoryH)},
+		{GaugesX, GaugesY, GaugesW, GaugesH},
+		{MinimapX, MinimapY, MinimapW, MinimapH},
+	}
+	for i := range rects {
+		rects[i].X -= padding
+		rects[i].Y -= padding
+		rects[i].W += 2 * padding
+		rects[i].H += 2 * padding
+	}
+	return rects
+}
 
 // Portrait Holder
 const (
@@ -60,9 +83,10 @@ const (
 	PlaymatH = 700
 
 	// Quake effect : le snapshot est plus grand pour éviter les espaces vides lors de la rotation
-	QuakePadding = 145 // 700 * sqrt(2) ≈ 990, padding = (990-700)/2 = 145
-	QuakeSnapW   = PlaymatW + QuakePadding*2 // 990
-	QuakeSnapH   = PlaymatH + QuakePadding*2 // 990
+	QuakePadding    = 145
+	QuakeRightExtra = 145
+	QuakeSnapW      = PlaymatW + QuakePadding + (QuakePadding + QuakeRightExtra) // 1135
+	QuakeSnapH      = PlaymatH + QuakePadding*2                                  // 990
 
 	ActionButtonW = 219.67
 	ActionButtonH = 39.17
@@ -82,10 +106,10 @@ const (
 	ButtonTextW         = 165.5
 	ButtonTextH         = 21.88
 
-	ButtonIconRelativeX = 180.5
+	ButtonIconRelativeX     = 180.5
 	ButtonIconLeftRelativeX = 10
-	ButtonIconRelativeY = 5
-	ButtonIconSize      = 29.17
+	ButtonIconRelativeY     = 5
+	ButtonIconSize          = 29.17
 
 	// Exits
 	ExitNorthX = 262.5
@@ -123,11 +147,11 @@ const (
 
 // Combo Zone (above gauges)
 const (
-	ComboZoneX     = 1000
-	ComboZoneY     = 10
-	ComboZoneW     = 270
-	ComboZoneH     = 40
-	ComboTextOffY  = 4 // décalage texte vers le bas dans la zone
+	ComboZoneX    = 1000
+	ComboZoneY    = 10
+	ComboZoneW    = 270
+	ComboZoneH    = 40
+	ComboTextOffY = 4 // décalage texte vers le bas dans la zone
 )
 
 // Gauges Holder
@@ -152,14 +176,14 @@ const (
 
 // Message Boxes
 const (
-	MessageBoxXLeft    = 10
-	MessageBoxYLeft    = 290
-	MessageBoxWLeft    = 270
-	MessageBoxHLeft    = 40
-	MessageBoxXRight   = 1000
-	MessageBoxYRight   = 390
-	MessageBoxWRight   = 270
-	MessageBoxHRight   = 40
+	MessageBoxXLeft  = 10
+	MessageBoxYLeft  = 290
+	MessageBoxWLeft  = 270
+	MessageBoxHLeft  = 40
+	MessageBoxXRight = 1000
+	MessageBoxYRight = 390
+	MessageBoxWRight = 270
+	MessageBoxHRight = 40
 )
 
 // Minimap
