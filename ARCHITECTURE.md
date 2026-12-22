@@ -110,7 +110,8 @@ Le domaine utilise une architecture **Entity-Component-System (ECS)** amélioré
   - **ToxicitySystem** : Calcule les dégâts de poison cumulés et dégressifs infligés au joueur par les ressources révélées (ex: Dreamberry stade 4). **Ne vérifie que la grille actuelle** (`world.CurrentGridID`).
   - **LootSystem** : Transforme les matches réussis en entités `TypeLoot` et les place sur la grille d'inventaire. Le butin hérite du niveau de cumul de la paire.
   - **TrackSystem** : Gère la décomposition temporelle des traces (décrément de `Duration` à chaque tour, suppression définitive à 0).
-  - **AggressionSystem** : Calcule l'agressivité modulaire des créatures (Priority 1, avant mouvement). S'abonne à `TileRevealed` (reason: "player_action") pour incrémenter `RevealCount` et mettre à jour le facteur "reveals". S'abonne à `CreatureMoved` pour gérer la "patience" (+2% par pas, +10% par rebond). Déclenche l'attaque si agressivité totale ≥ 100 à la fin de l'animation de flip.
+  - **RevealAttackSystem** (Priority 1, avant mouvement) : Calcule l'agressivité des créatures **uniquement** à partir de la difficulté (`MaxSafeReveals`) et du compteur de révélations manuelles de **chaque entité** (`Behavior.RevealCount`, `TileRevealed` avec `reason: "player_action"`). Sans `AggressionBase` ni `AggressionFactors` : deux créatures de la même espèce sont indépendantes. Recalcule `Behavior.Aggression = min(100, round(RevealCount * 100 / (MaxSafeReveals + 1)))`. S'abonne à `AnimationEnded` (flip vers `Revealed`) et déclenche l'attaque si `Aggression >= 100` : vérification de la zone de menace, publication de `CreatureAttacked` (`hit_target`), 10 dégâts physiques sauf Grâce et `PlayerDamaged`.
+  - **AggressionSystem** (conservé, non enregistré dans `Engine`) : ancienne version modulaire (base par espèce + facteurs `reveals`, `patience`, `inventory`, `species_anger`, `empty_plots`, `toxic_dreamberry`). Gardé intact pour une réactivation ultérieure ; aucun listener n'est actif tant qu'il n'est pas instancié.
 
 - **CreatureAttackEffectSystem** : Centralise les conséquences logiques mondiales des attaques réussies. S'abonne à `CreatureAttacked` et applique des changements permanents ou majeurs au monde (ex: rotation de grille du Stonewarden, déclenchement des troubles cognitifs Aphasia, Ataxia, Agnosia, Amnesia, Vertigo — uniquement si `hit_target` présent dans le payload, i.e. attaque qui touche le joueur).
 
@@ -226,21 +227,21 @@ type DifficultySettings struct {
 	PreviewRatio       float64 // Part des tuiles montrées (1.0 = 100 %, 0.5 = moitié)
 	NavThreshold       float64 // % de paires pour ouvrir les sorties
 	TurnTimerDuration  float64 // Durée max du timer par tour (s)
-	MaxSafeReveals     int     // Nb révélations sûres avant agressivité 100%
-	AggressionMult     float64 // Multiplicateur global d'agressivité (futur)
+	MaxSafeReveals     int     // Nb révélations sûres par tuile créature avant agressivité 100%
+	AggressionMult     float64 // Multiplicateur global d'agressivité (conservé, non appliqué)
 }
 ```
 
-| Niveau   | Timer | Preview | PreviewRatio | NavThreshold | MaxSafeReveals | AggressionMult |
-|----------|-------|---------|--------------|--------------|----------------|----------------|
-| Easy     | 15.0  | 5.0s    | 1.0          | 0.5          | 3              | 0.5            |
-| Normal   | 10.0  | 3.0s    | 1.0          | 0.6          | 2              | 1.0            |
-| Hard     | 5.0   | 1.0s    | 1.0          | 0.7          | 1              | 1.5            |
-| Insane   | 5.0   | 1.0s    | 0.5          | 0.8          | 0              | 2.0            |
+| Niveau   | Timer | Preview | PreviewRatio | NavThreshold | MaxSafeReveals | Attaque à la | AggressionMult |
+|----------|-------|---------|--------------|--------------|----------------|--------------|----------------|
+| Easy     | 15.0  | 5.0s    | 1.0          | 0.5          | 3              | 4e           | 0.5 (inactif)  |
+| Normal   | 10.0  | 3.0s    | 1.0          | 0.6          | 2              | 3e           | 1.0 (inactif)  |
+| Hard     | 5.0   | 1.0s    | 1.0          | 0.7          | 1              | 2e           | 1.5 (inactif)  |
+| Insane   | 5.0   | 1.0s    | 0.5          | 0.8          | 0              | 1re          | 2.0 (inactif)  |
 
 La conversion en ticks utilise 60 FPS : `int(PreviewDuration * 60)`. Quand `PreviewRatio < 1.0`, les tuiles révélées sont choisies par `SelectPreviewTiles(gridID, grid, ratio, seed)` : tri déterministe par hash FNV de la position, puis prefix de taille `round(n * ratio)`. Le seed est dérivé de l'ID de grille, ce qui évite tout scintillement entre frames. Seules ces tuiles sont masquées à la fin du délai.
 
-**Logique MaxSafeReveals** : Chaque révélation joueur ajoute `100 / (MaxSafeReveals + 1)` % d'agressivité. À 0 (Insane), 1 clic = 100% = attaque immédiate.
+**Logique MaxSafeReveals** : Chaque révélation manuelle d'une créature ajoute `100 / (MaxSafeReveals + 1)` % d'agressivité à **cette entité uniquement** (aucune agressivité de base, aucun facteur, aucun partage entre congénères). À 0 (Insane), 1 clic = 100 % = attaque immédiate à la fin du flip.
 
 ---
 
@@ -388,7 +389,7 @@ Le mode Arcade est un mode de test rapide qui utilise une grille unique de type 
 - **Pool étendu** : Toutes les créatures et ressources exclusives de tous les biomes (Forest, Cave, Swamp, Desert) sont incluses, soit **19 types** au total.
 - **Progressive Spawn** : Le mode commence avec **1 paire** initiale. Chaque match ou merge ajoute **+2 paires** supplémentaires.
 - **Détection d'impossibilité** : Si aucune paire valide n'existe dans la grille, le jeu se termine immédiatement (Game Over).
-- **Prévisualisation des nouvelles tuiles** : `SpawnPairs()` enregistre les positions dans `World.LastSpawnedTiles` et appelle `Engine.PreviewSpawnedTiles()`. Le lot est révélé puis masqué après `PreviewDuration` (3 s en Arcade, avec override F12). Si un lot est déjà actif, les positions sont fusionnées et le timer redémarre. Les tuiles nées de la propagation (`PropagationSystem`) ne sont pas concernées. Les boutons affichent `Cacher`/`Hide` avec la jauge cyan→ambre, et un End Turn/Skip clôt l'aperçu via `HidePreview()`. `SpawnPairs()` appelle `World.ClearPlayerPosition()` avant le spawn : `AggressionSystem.onAnimationEnded` peut toujours signaler une créature excédée, mais `triggerExceededAttack` ne trouve pas de cible et n'applique aucun dégât.
+- **Prévisualisation des nouvelles tuiles** : `SpawnPairs()` enregistre les positions dans `World.LastSpawnedTiles` et appelle `Engine.PreviewSpawnedTiles()`. Le lot est révélé puis masqué après `PreviewDuration` (3 s en Arcade, avec override F12). Si un lot est déjà actif, les positions sont fusionnées et le timer redémarre. Les tuiles nées de la propagation (`PropagationSystem`) ne sont pas concernées. Les boutons affichent `Cacher`/`Hide` avec la jauge cyan→ambre, et un End Turn/Skip clôt l'aperçu via `HidePreview()`. `SpawnPairs()` appelle `World.ClearPlayerPosition()` avant le spawn : `RevealAttackSystem.onAnimationEnded` peut toujours signaler une créature excédée, mais `triggerRevealAttack` ne trouve pas de cible et n'applique aucun dégât.
 
 #### Pool de Spawn (Arcade)
 | Type | Catégorie | Biome d'origine |
@@ -633,7 +634,7 @@ Séparation des responsabilités :
   - **Espaces de Coordonnées** :
     - **Plateau (Board)** : 525x525. Contient les tuiles et les traces.
     - **Tapis de Jeu (Playmat)** : 700x700. Contient le plateau, les boutons et les **Effets Plein Écran** (ex: Scanner de l'Echo Hound).
-  - **Barre d'Agressivité** : Sur les créatures révélées (`Aggression > 0`), dessine une barre horizontale (40x4px) en bas de la tuile. Couleur dégradée : Orange (faible) → Rouge (100%). Fond semi-transparent noir.
+  - **Barre d'Agressivité** : Sur les créatures révélées (`Aggression > 0`), dessine une barre horizontale (40x4px) en bas de la tuile reflétant la pression issue des révélations de cette entité. Couleur dégradée : Orange (faible) → Rouge (100%). Fond semi-transparent noir.
   - **Cadres d'Action** : Rendu des cadres colorés (`StrokeRect` 3px) via `RenderTileActionFrame()` et `RenderExitTileActionFrame()`. Couleurs : Vert (interactive), Rouge (impossible), Orange (indisponible). Cadre permanent sur la 1ère tuile révélée, au survol pour les autres. Les tuiles de sortie (navigation) utilisent la même logique colorée avec `computeExitTileActionState()` : rouge si navigation scellée, orange si tuile révélée en attente de paire, verte si retournable ou navigable.
 - **Input**: Capture les événements (clavier, souris, tactile), gère la navigation entre les zones et les raccourcis clavier. 
   - **Unification Cross-Platform** : Utilise `GetInteractionPosition()` (priorise le tactile sur le curseur) et `IsJustPressed()` / `IsJustReleased()` pour garantir une réactivité identique entre Desktop et WASM/Mobile.
@@ -741,7 +742,7 @@ eventBus.Publish(event.NewEntityRevealedEvent(position, entityID, gridID, flipDi
 
 **Piège `ProcessQueue`** : `ProcessQueue()` itère sur un snapshot du slice. Les événements publiés via `Publish()` pendant le traitement d'un handler sont perdus. **Tout handler qui publie un événement chaîné doit utiliser `PublishImmediate()`**.
 
-**Nouveau type d'événement** : `CreatureAttacked` — Publié par `AggressionSystem` quand l'agressivité ≥ 100 à la fin du flip. Payload : `hit_target` (*entity.Position, nil si joueur hors zone). Utilisé par le renderer pour déclencher l'animation de lunge. `AmnesiaStarted` (payload: `turns int`) et `AmnesiaEnded` — gèrent les messages HUD et l'inventaire. `ComboTriggered` — Publié par `ComboSystem` via `PublishImmediate` (sinon perdu dans `ProcessQueue`). Payload : `text`, `count`, `score`, `juiciness`.
+**Nouveau type d'événement** : `CreatureAttacked` — Publié par `RevealAttackSystem` quand le seuil de révélations de la difficulté est atteint à la fin du flip. Payload : `hit_target` (*entity.Position, nil si joueur hors zone). Utilisé par le renderer pour déclencher l'animation de lunge. `AmnesiaStarted` (payload: `turns int`) et `AmnesiaEnded` — gèrent les messages HUD et l'inventaire. `ComboTriggered` — Publié par `ComboSystem` via `PublishImmediate` (sinon perdu dans `ProcessQueue`). Payload : `text`, `count`, `score`, `juiciness`.
 
 ## Lancer le jeu
 
@@ -879,7 +880,7 @@ type MovementProfile struct {
 
 #### Bestiaire (Exemples)
 
-| Créature | Déclencheur      | Navigation             | Perception | Mode | AggressionBase |
+| Créature | Déclencheur      | Navigation             | Perception | Mode | AggressionBase (inactive) |
 |----------|------------------|------------------------|------------|------|----------------|
 | **Lumifly** | Auto             | Attraction (baie)      | Manifest | Over | 0 | Régresse les plantes (décrémente leur stade) |
 | **Shadowstalker** | Proximité (4)    | Attraction (Player)    | Cloaked | Swap | 80 | échange de place avec la cible (swap validé) |
@@ -952,42 +953,35 @@ Régit comment le monde/joueur perçoit les actions d'une entité via son `Perce
 
 ---
 
-### Système d'Agressivité (AggressionSystem)
+### Système d'Attaque par Révélation (RevealAttackSystem)
 
-**Fichier** : `internal/domain/system/aggression_system.go`  
-**Tests** : `internal/domain/system/aggression_test.go`
+**Fichier** : `internal/domain/system/reveal_attack_system.go`  
+**Tests** : `internal/domain/system/reveal_attack_test.go`
 
 #### Architecture
-L'`AggressionSystem` remplace l'ancienne logique de confrontation statique par un système modulaire et dynamique. Il s'exécute en **Priority 1** (avant le mouvement) dans l'Engine.
+Le `RevealAttackSystem` remplace l'ancienne logique de confrontation statique. Il s'exécute en **Priority 1** (avant le mouvement) dans l'Engine et repose uniquement sur la **difficulté** et le **nombre de révélations manuelles de chaque tuile** (par entité). Aucune agressivité de base ni facteur dynamique n'intervient : deux créatures de la même espèce sont indépendantes.
 
-#### Composantes de l'Agressivité
-Chaque créature a un composant `Behavior` enrichi :
-- `AggressionBase` (int) : Valeur de base par espèce (0-80).
-- `AggressionFactors` (map[string]int) : Facteurs dynamiques recalculés chaque tour.
-- `Aggression` (int) : Total = Base + ΣFacteurs, plafonné à 100.
-- `RevealCount` (int) : Compteur de révélations manuelles joueur.
-
-#### Facteurs Dynamiques (mis à jour dans `Update()`)
-| Facteur | Source | Description |
-|---------|--------|-------------|
-| `reveals` | `TileRevealed` (player_action) | `RevealCount * (100 / (MaxSafeReveals + 1))` |
-| `inventory` | Inventaire joueur | +50 par objet taggé `{species}_trophy` |
-| `species_anger` | Grille | +20 par congénère révélé |
-| `empty_plots` | Singe Mousse | % cases vides * 2 (max 100) |
-| `toxic_dreamberry` | Lumifly | 100 si Dreamberry stade 4 adjacent |
+#### Calcul de l'Agressivité
+Chaque créature possède un composant `Behavior` avec `RevealCount` (compteur de révélations manuelles de cette entité) et `Aggression` (niveau affiché) :
+- `TileRevealed` (`reason: "player_action"`) incrémente `RevealCount` uniquement pour l'entité source.
+- `Aggression = min(100, round(RevealCount * 100 / (MaxSafeReveals + 1)))`, avec `MaxSafeReveals` issu de `world.Difficulty` (ou `world.Debug.Difficulty` si `OverrideDifficulty`).
+- Seuils : Easy 4 révélations, Normal/Arcade 3, Hard 2, Insane 1.
 
 #### Déclencheur d'Attaque
 L'attaque ne se produit **pas** à la révélation, mais à la **fin de l'animation de flip** (`AnimationEnded`, type="flip", state=Revealed). Si `Aggression >= 100` :
-1. Vérifie si le joueur est dans la `ThreatZone` (même logique périphérique qu'avant).
-2. Publie `CreatureAttacked` (payload: `hit_target` = position joueur si menacé, nil sinon) → Renderer lance l'animation de lunge.
-3. Si joueur menacé et pas de *Grâce* : `TakeDamage(10, "physical")` + `PlayerDamaged` event + effets visuels (Blur Shadowstalker, Bulle Lumifly, Vertige Fleeing Sprite).
+1. Vérifie que le joueur a une position déterminée sur le plateau, puis s'il est dans la `ThreatZone` (même logique périphérique qu'avant).
+2. Publie `CreatureAttacked` (payload: `hit_target` = position joueur si menacé, nil sinon) → Renderer lance l'animation de lunge et `CreatureAttackEffectSystem` applique les effets par espèce (séisme Stonewarden, troubles cognitifs, shaders) si `hit_target` est présent.
+3. Si joueur menacé et pas de *Grâce* : `TakeDamage(10, "physical")` + `PlayerDamaged` event.
 4. À la fin du lunge (`AnimationEnded`, type=`"attack"`, `hit_target` présent), `World.initListeners` crée la trace persistante `"intent_beam"` (3 tours) pour prolonger le retour visuel au sol — **uniquement si le joueur a une position déterminée** (`playerPosition != nil`). Si l'attaque ne touche pas le joueur (`hit_target` absent/nil) ou si le joueur est en position indéterminée, aucune trace d'attaque n'est créée.
 
 #### Difficulté
-`MaxSafeReveals` et `AggressionMult` dans `DifficultySettings` contrôlent la tolérance et l'intensité globale.
+`MaxSafeReveals` dans `DifficultySettings` détermine le seuil de révélations. `AggressionMult` est conservé mais non appliqué.
 
 #### Feedback Visuel
-Le `BoardRenderer` affiche une **barre d'agressivité** (orange→rouge) sous les créatures révélées quand `Aggression > 0`.
+Le `BoardRenderer` affiche une **barre d'agressivité** (orange→rouge) sous les créatures révélées quand `Aggression > 0`, reflétant les révélations effectuées sur cette tuile.
+
+#### Ancien système conservé
+`AggressionSystem` (`internal/domain/system/aggression_system.go` et `aggression_test.go`) reste intact : agressivité modulaire (`AggressionBase` + `AggressionFactors` : `reveals`, `patience`, `inventory`, `species_anger`, `empty_plots`, `toxic_dreamberry`). Il n'est plus enregistré dans `Engine`, aucun listener n'est actif, et il peut être réactivé ultérieurement en remplaçant `NewRevealAttackSystem(world)` par `NewAggressionSystem(world)` dans `NewEngine`.
 
 #### Créer une créature avec un profil de mouvement
 

@@ -73,7 +73,8 @@ func (s *LifecycleSystem) Update(world *World) {
   - `World` : Structure World (Cœur de l'état global). Contient `IsArcade bool` pour le mode Arcade, `LastSpawnedTiles` pour le dernier lot de tuiles ajoutées et `IsCheated bool` pour le suivi de l'anti-triche.
   - `Engine` : Orchestrateur des systèmes ECS.
   - `ECS Systems` : Implémentations (IA, Mouvement, Lifecycle, Loot...).
-  - `AggressionSystem` : Gère le calcul modulaire de l'agressivité (Base + Facteurs : révélations, patience, inventaire, colère d'espèce). Déclenche les attaques à 100%.
+  - `RevealAttackSystem` : Gère l'agressivité par tuile (difficulté + compteur de révélations manuelles de l'entité, sans agressivité de base ni facteurs) et déclenche l'attaque à 100 % à la fin du flip.
+  - `AggressionSystem` : Ancien calcul modulaire (Base + Facteurs), conservé mais non enregistré dans `Engine` pour une réactivation ultérieure.
   - `CreatureAttackEffectSystem` : Centralise les effets mondiaux déclenchés par les attaques réussies (ex: rotation de grille, troubles cognitifs Aphasia/Ataxia/Agnosia/Amnesia/Vertigo).
   - `Mechanics` : Flip, Match, Merge.
   - `Navigation` : Gestion des grids et navigation.
@@ -94,7 +95,7 @@ func (s *LifecycleSystem) Update(world *World) {
   - `DebugState` : État global de débogage permettant d'outrepasser les règles de difficulté, de filtrer les entités et de forcer les shaders. Inclut `MessageSpeed float64` (défaut 1.0) contrôlable via F12 `+`/`-`.
   - `AddTag(string)`, `HasTag(string)`, `RemoveTag(string)` : Méthodes permettant de gérer les propriétés dynamiques ou visuelles des entités (ex: "moss_lure", "flying").
   - `ThreatZone` : (Creature) Liste de directions attaquées localement.
-  - `Behavior` : Composant IA enrichi — `AggressionBase` (statique), `Aggression` (total calculé), `AggressionFactors` (map[string]int : "reveals", "inventory", "species_anger", "empty_plots", "toxic_dreamberry"), `RevealCount` (compteur révélations manuelles).
+  - `Behavior` : Composant IA enrichi — `AggressionBase` (statique, inactif), `Aggression` (niveau calculé par `RevealAttackSystem` à partir des révélations), `AggressionFactors` et `RevealCount` (compteur de révélations manuelles de cette entité ; les facteurs restent utilisés uniquement par `AggressionSystem` désactivé).
 - **`component/`** : Stockage et définition des composants (`Store`)
 - **`world.go`** : Agrégateur de l'état global (Grids, Entities, Player).
 - **`engine.go`** : Orchestrateur des systèmes. Sépare la logique en trois cycles :
@@ -112,7 +113,8 @@ func (s *LifecycleSystem) Update(world *World) {
   - `LootSystem` : Gère la transformation des associations réussies en butin d'inventaire
   - `ActionSystem` : Gère les actions spécifiques des créatures (ex: `spawn_trap` du Singe Mousse)
   - `TrackSystem` : Gère la durée de vie et la disparition progressive des traces au sol
-  - `AggressionSystem` : **Nouveau** — Calcule l'agressivité totale des créatures (Base + Facteurs). S'abonne à `TileRevealed` (reason: "player_action") pour le facteur "reveals" et à `CreatureMoved` pour le facteur "patience" (+2% par pas, +10% par rebond). Déclenche l'attaque si agressivité ≥ 100 à la fin de l'animation de flip.
+  - `RevealAttackSystem` : Calcule l'agressivité des créatures uniquement selon la difficulté (`MaxSafeReveals`) et `RevealCount` de l'entité source, sur `TileRevealed` (reason: "player_action"). Sans `AggressionBase` ni facteurs : deux créatures de même espèce sont indépendantes. Déclenche l'attaque si `Aggression >= 100` à la fin de l'animation de flip (`AnimationEnded`, état `Revealed`), via `CreatureAttacked` + `PlayerDamaged` ; les effets par espèce restent gérés par `CreatureAttackEffectSystem`.
+  - `AggressionSystem` : Conservé intact mais non enregistré dans `Engine` (réactivation ultérieure possible).
   - `CreatureAttackEffectSystem` : Centralise les effets mondiaux des attaques réussies. Linke les impacts physiques aux altérations mentales (Aphasia, Ataxia, Agnosia, Amnesia, Vertigo) et transformations de terrain (Quake).
   - `ComboSystem` : Gère le système de combo (Priority 10). S'abonne à `TileMatched` pour incrémenter le compteur et calculer la juiciness (1-5). Accumule les bonus dans `Player.Stats.TotalComboBonus`. S'abonne à `TileMerged` pour publier un message sans incrémenter. S'abonne à `PlayerDamaged` pour réinitialiser le combo en cas d'erreur.
 
@@ -147,7 +149,7 @@ func (f *Factory) Create(species string, pos entity.Position) (*Creature, error)
         c.AddTag("flying")
         
     case "shadowstalker":
-        c.SetBehavior(component.Behavior{State: "hunting", Aggression: 80})
+        c.SetBehavior(component.Behavior{State: "hunting", AggressionBase: 80})
         c.AddTag("dangerous")
     }
     
@@ -262,7 +264,7 @@ ResourcePropagated // Expansion (directions cardinales uniquement)
 AssociationMade    // Paire trouvée
 PlayerDamaged      // Dégâts subis (reason: "physical", "toxicity", "match_error", etc.)
 TurnEnded          // Fin de tour
-CreatureAttacked   // Attaque de créature (agressivité ≥ 100) — payload: hit_target (*Position)
+CreatureAttacked   // Attaque de créature (révélations ≥ seuil de difficulté) — payload: hit_target (*Position)
 AmnesiaStarted     // Début d'amnésie (payload: turns int) — message droite "AMNÉSIE ! X tours."
 AmnesiaEnded       // Fin d'amnésie — message gauche "La mémoire revient..."
 ComboTriggered     // Combo actif — payload: text, count, score, juiciness (publié via PublishImmediate)
@@ -451,16 +453,16 @@ Le moteur gère une unification réelle des transformations géométriques :
 ### Niveaux de Difficulté
 
 Le domaine définit quatre niveaux de difficulté influençant la génération, le rythme et l'agressivité :
-- **Easy** : Timer 15s, prévisualisation 5s (100 % des tuiles), `MaxSafeReveals: 3`, `AggressionMult: 0.5`. Grilles : 3×3, 3×4, 4×3, 4×4.
-- **Normal** : Timer 10s, prévisualisation 3s (100 %), `MaxSafeReveals: 2`, `AggressionMult: 1.0`. Grilles : 3×4, 4×3, 4×4, 4×5, 5×4.
-- **Hard** : Timer 5s, prévisualisation 1s (100 %), `MaxSafeReveals: 1`, `AggressionMult: 1.5`. Grilles : 5×5, 5×6, 6×5, 6×6.
-- **Insane** : Timer 5s, prévisualisation 1s (50 % des tuiles, sélection déterministe), `MaxSafeReveals: 0`, `AggressionMult: 2.0`. Grilles : 6×6 uniquement.
+- **Easy** : Timer 15s, prévisualisation 5s (100 % des tuiles), `MaxSafeReveals: 3` (attaque à la 4e révélation), `AggressionMult: 0.5` (inactif). Grilles : 3×3, 3×4, 4×3, 4×4.
+- **Normal** : Timer 10s, prévisualisation 3s (100 %), `MaxSafeReveals: 2` (3e révélation), `AggressionMult: 1.0` (inactif). Grilles : 3×4, 4×3, 4×4, 4×5, 5×4.
+- **Hard** : Timer 5s, prévisualisation 1s (100 %), `MaxSafeReveals: 1` (2e révélation), `AggressionMult: 1.5` (inactif). Grilles : 5×5, 5×6, 6×5, 6×6.
+- **Insane** : Timer 5s, prévisualisation 1s (50 % des tuiles, sélection déterministe), `MaxSafeReveals: 0` (1re révélation), `AggressionMult: 2.0` (inactif). Grilles : 6×6 uniquement.
 
 La zone de départ et la zone de fin restent fixes à **6×6** pour accueillir les portails, quel que soit le niveau.
 Sur le chemin principal, la taille des grilles augmente progressivement du départ vers l'arrivée.
 
-**MaxSafeReveals** : Nombre de révélations "sûres" par créature avant que l'agressivité n'atteigne 100%. Formule : `increment = 100 / (MaxSafeReveals + 1)` par clic.
-**AggressionMult** : Multiplicateur global appliqué à l'agressivité totale (implémentation future).
+**MaxSafeReveals** : Nombre de révélations "sûres" par tuile créature avant que l'agressivité n'atteigne 100 %. Formule : `increment = 100 / (MaxSafeReveals + 1)` par révélation manuelle de cette entité, sans agressivité de base ni partage entre congénères. Attaque à la 4e (Easy), 3e (Normal/Arcade), 2e (Hard) ou 1re (Insane) révélation.
+**AggressionMult** : Champ conservé dans `DifficultySettings` mais non appliqué par `RevealAttackSystem`.
 
 ### Time Scaling (Gestion Dynamique du Temps)
 

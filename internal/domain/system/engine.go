@@ -42,7 +42,9 @@ func NewEngine(world *World) *Engine {
 		systems: []System{
 			&LifecycleSystem{},
 			&PropagationSystem{},
-			NewAggressionSystem(world),
+			// Attaques pilotées par la difficulté et les révélations de la tuile.
+			// AggressionSystem (modulaire) est conservé mais non enregistré pour une réactivation ultérieure.
+			NewRevealAttackSystem(world),
 			NewCreatureAttackEffectSystem(world),
 			&CreatureAISystem{},
 			moveSys,
