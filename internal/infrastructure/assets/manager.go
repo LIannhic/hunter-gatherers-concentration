@@ -28,6 +28,11 @@ type Manager struct {
 	themes map[string]TileTheme
 }
 
+const (
+	gaugeRiskLowAlpha  = uint8(55)
+	gaugeRiskHighAlpha = uint8(145)
+)
+
 // NewManager crée un nouveau gestionnaire d'assets
 func NewManager() *Manager {
 	m := &Manager{
@@ -47,7 +52,7 @@ func NewManager() *Manager {
 		themes: map[string]TileTheme{
 			"default": ThemeDefault,
 			"cave":    ThemeCave,
-			"desert":   ThemeDesert,
+			"desert":  ThemeDesert,
 			"forest":  ThemeForest,
 			"swamp":   ThemeSwamp,
 		},
@@ -96,6 +101,16 @@ func (m *Manager) generateAllAssets() {
 	whiteImg.Fill(color.White)
 	m.images["white"] = whiteImg
 
+	// Images de risque transparentes pour les jauges (clignotement par assets).
+	// NRGBA porte l'alpha directement, comme les fonds translucides de l'écran
+	// titre ; RGBA.RGBA() ne prémultiplie pas les composantes avec l'alpha.
+	riskLow := ebiten.NewImage(1, 1)
+	riskLow.Fill(color.NRGBA{R: 255, G: 255, B: 255, A: gaugeRiskLowAlpha})
+	m.images["gauge_risk_low"] = riskLow
+	riskHigh := ebiten.NewImage(1, 1)
+	riskHigh.Fill(color.NRGBA{R: 255, G: 255, B: 255, A: gaugeRiskHighAlpha})
+	m.images["gauge_risk_high"] = riskHigh
+
 	// === TUILES AVEC THEMES ===
 	for themeName, theme := range m.themes {
 		// Tuile cachée avec motif décoratif
@@ -141,9 +156,9 @@ func (m *Manager) generateAllAssets() {
 		m.images["tile_exit_"+themeName] = generateTileExit(size, theme)
 
 		// Variantes de couleur pour l'animation de pulsation des demi-flèches
-		m.images["tile_exit_green_"+themeName] = generateTileExitColor(size, theme, color.RGBA{100, 220, 120, 255})   // Vert vif
-		m.images["tile_exit_blue_"+themeName] = generateTileExitColor(size, theme, color.RGBA{100, 180, 240, 255})    // Bleu lumineux
-		m.images["tile_exit_amber_"+themeName] = generateTileExitColor(size, theme, color.RGBA{240, 180, 80, 255})    // Ambre/jaune
+		m.images["tile_exit_green_"+themeName] = generateTileExitColor(size, theme, color.RGBA{100, 220, 120, 255}) // Vert vif
+		m.images["tile_exit_blue_"+themeName] = generateTileExitColor(size, theme, color.RGBA{100, 180, 240, 255})  // Bleu lumineux
+		m.images["tile_exit_amber_"+themeName] = generateTileExitColor(size, theme, color.RGBA{240, 180, 80, 255})  // Ambre/jaune
 	}
 
 	// Tuiles par défaut (sans suffixe de thème)

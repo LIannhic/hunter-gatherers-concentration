@@ -90,11 +90,17 @@ type HUD struct {
 	getTimerPanic     func() bool    // true si < 3s
 	pulseFrame        int            // Compteur de frames pour l'animation de pulse
 
+	// Feedback de coût/risque au survol des boutons, dessiné sur les jauges.
+	potentialCostMana   int
+	potentialRiskHealth int
+	potentialCostSanity int
+	potentialRiskMana   int
+
 	// Système de messages défilants
-	queueLeft     []string
-	queueRight    []string
-	activeLeft    *NotificationMessage
-	activeRight   *NotificationMessage
+	queueLeft      []string
+	queueRight     []string
+	activeLeft     *NotificationMessage
+	activeRight    *NotificationMessage
 	toxicIntensity float64 // Intensité de la toxicité pour le feedback visuel
 	lastToxicTurn  int     // Dernier tour où on a reçu des dégâts de poison
 
@@ -133,8 +139,8 @@ func NewHUD(world *domain.World) *HUD {
 		overlayBuffer:    ebiten.NewImage(ui.ScreenWidth, ui.ScreenHeight),
 		modalWindowCache: ebiten.NewImage(800, 500), // Max modal size
 		// Pre-allocate offscreen buffers for message area clipping
-		messageLeftBuffer:  ebiten.NewImage(ui.MessageBoxWLeft, ui.MessageBoxHLeft),
-		messageRightBuffer: ebiten.NewImage(ui.MessageBoxWRight, ui.MessageBoxHRight),
+		messageLeftBuffer:    ebiten.NewImage(ui.MessageBoxWLeft, ui.MessageBoxHLeft),
+		messageRightBuffer:   ebiten.NewImage(ui.MessageBoxWRight, ui.MessageBoxHRight),
 		selectedLoots:        make(map[int]bool),
 		selectedLootIndex:    -1,
 		confirmClearAll:      false,
@@ -368,10 +374,24 @@ func (h *HUD) SetBoardRenderer(r BoardRenderer) {
 	h.renderer = r
 }
 
-// SetPotentialCosts reçoit le coût potentiel calculé par l'Input handler.
-// Implémentation minimale : on pourrait l'afficher dans le HUD plus tard.
-func (h *HUD) SetPotentialCosts(mana, health, sanity int) {
-	// Pour l'instant, on n'affiche rien. Méthode présente pour liaison fonctionnelle.
+// SetPotentialCosts reçoit les coûts et risques réels calculés par l'Input handler.
+func (h *HUD) SetPotentialCosts(mana, health, sanity, riskHealth, riskMana int) {
+	h.potentialCostMana = mana
+	h.potentialCostSanity = sanity
+	h.potentialRiskHealth = riskHealth
+	h.potentialRiskMana = riskMana
+}
+
+// gaugeOverlayPixels convertit un coût en hauteur de bandeau sur une jauge.
+func gaugeOverlayPixels(value, max int, total float32) float32 {
+	if value <= 0 || max <= 0 || total <= 0 {
+		return 0
+	}
+	px := (float32(value) / float32(max)) * total
+	if px > total {
+		return total
+	}
+	return px
 }
 
 func (h *HUD) SetAssetsManager(am *assets.Manager) {
@@ -1191,7 +1211,7 @@ func (h *HUD) renderInventory(screen *ebiten.Image) {
 // renderGauges dessine les jauges HP/Mana/Sanity
 func (h *HUD) renderGauges(screen *ebiten.Image) {
 	// Gauges Holder
-	vector.StrokeRect(screen, float32(ui.GaugesX), float32(ui.GaugesY), float32(ui.GaugesW), float32(ui.GaugesH), 1, color.RGBA{100, 100, 100, 255}, true)
+	h.drawRectStroke(screen, float32(ui.GaugesX), float32(ui.GaugesY), float32(ui.GaugesW), float32(ui.GaugesH), 1, color.RGBA{100, 100, 100, 255})
 
 	p := h.world.Player
 	if p == nil {
@@ -1209,10 +1229,10 @@ func (h *HUD) renderGauges(screen *ebiten.Image) {
 		hpColor.G = uint8(50 + factor*50)
 		hpColor.B = uint8(50 + factor*150)
 	}
-	h.drawVerticalGauge(screen, ui.GaugesX+ui.HealthGaugeRelativeX, ui.GaugesY+ui.HealthGaugeRelativeY, i18n.T("label.hp"), p.Stats.Health, p.Stats.MaxHealth, hpColor)
+	h.drawVerticalGauge(screen, ui.GaugesX+ui.HealthGaugeRelativeX, ui.GaugesY+ui.HealthGaugeRelativeY, i18n.T("label.hp"), p.Stats.Health, p.Stats.MaxHealth, hpColor, 0, h.potentialRiskHealth, true)
 
 	// Mana gauge
-	h.drawVerticalGauge(screen, ui.GaugesX+ui.ManaGaugeRelativeX, ui.GaugesY+ui.ManaGaugeRelativeY, i18n.T("label.mana"), p.Stats.Mana, p.Stats.MaxMana, color.RGBA{R: 50, G: 50, B: 255, A: 255})
+	h.drawVerticalGauge(screen, ui.GaugesX+ui.ManaGaugeRelativeX, ui.GaugesY+ui.ManaGaugeRelativeY, i18n.T("label.mana"), p.Stats.Mana, p.Stats.MaxMana, color.RGBA{R: 50, G: 50, B: 255, A: 255}, h.potentialCostMana, h.potentialRiskMana, true)
 
 	// Sanity gauge (avec pulse si panique)
 	var sanityX float64 = ui.GaugesX + ui.SanityGaugeRelativeX
@@ -1222,7 +1242,7 @@ func (h *HUD) renderGauges(screen *ebiten.Image) {
 		offset := h.computePanicOffset()
 		sanityX += offset
 	}
-	h.drawVerticalGauge(screen, sanityX, sanityY, i18n.T("label.sanity"), p.Stats.Sanity, p.Stats.MaxSanity, color.RGBA{R: 50, G: 255, B: 50, A: 255})
+	h.drawVerticalGauge(screen, sanityX, sanityY, i18n.T("label.sanity"), p.Stats.Sanity, p.Stats.MaxSanity, color.RGBA{R: 50, G: 255, B: 50, A: 255}, h.potentialCostSanity, 0, false)
 }
 
 // computePanicOffset calcule un décalage oscillant dont l'amplitude augmente
@@ -1242,9 +1262,9 @@ func (h *HUD) computePanicOffset() float64 {
 	return math.Sin(float64(h.pulseFrame)*freq) * maxAmp
 }
 
-func (h *HUD) drawVerticalGauge(screen *ebiten.Image, x, y float64, label string, val, max int, clr color.Color) {
+func (h *HUD) drawVerticalGauge(screen *ebiten.Image, x, y float64, label string, val, max int, clr color.Color, cost, riskValue int, risk bool) {
 	// Gauge Holder background
-	vector.DrawFilledRect(screen, float32(x), float32(y), float32(ui.GaugeW), float32(ui.GaugeH), color.RGBA{30, 30, 30, 255}, true)
+	h.drawSolidRect(screen, float32(x), float32(y), float32(ui.GaugeW), float32(ui.GaugeH), color.RGBA{30, 30, 30, 255})
 
 	// Les jauges prennent désormais toute la hauteur disponible (ui.GaugeH)
 	totalPx := float32(ui.GaugeH)
@@ -1255,18 +1275,76 @@ func (h *HUD) drawVerticalGauge(screen *ebiten.Image, x, y float64, label string
 	}
 
 	// Draw background of the actual gauge (fond gris clair pour la partie vide)
-	vector.DrawFilledRect(screen, float32(x), float32(y), float32(ui.GaugeW), totalPx, color.RGBA{50, 50, 50, 255}, true)
+	h.drawSolidRect(screen, float32(x), float32(y), float32(ui.GaugeW), totalPx, color.RGBA{50, 50, 50, 255})
 
 	// Fill from bottom
-	vector.DrawFilledRect(screen, float32(x), float32(y+float64(totalPx-fillHeight)), float32(ui.GaugeW), fillHeight, clr, true)
+	h.drawSolidRect(screen, float32(x), float32(y+float64(totalPx-fillHeight)), float32(ui.GaugeW), fillHeight, clr)
+
+	// Les overlays suivent le sommet actuel de la jauge remplie.
+	costPx := gaugeOverlayPixels(cost, max, totalPx)
+	riskPx := gaugeOverlayPixels(riskValue, max, totalPx)
+	overlayY := y + float64(totalPx-fillHeight)
+	usedPx := float32(0)
+	if costPx > 0 {
+		if overlayY+float64(costPx) > y+float64(totalPx) {
+			costPx = float32(y + float64(totalPx) - overlayY)
+		}
+		h.drawSolidRect(screen, float32(x), float32(overlayY), float32(ui.GaugeW), costPx, color.RGBA{255, 255, 255, 255})
+		usedPx = costPx
+	}
+	if riskPx > 0 {
+		riskY := overlayY + float64(usedPx)
+		if riskY+float64(riskPx) > y+float64(totalPx) {
+			riskPx = float32(y + float64(totalPx) - riskY)
+		}
+		if riskPx > 0 {
+			riskAsset := "gauge_risk_low"
+			// Alterne les deux assets toutes 90 frames (~1,5 s) afin de rendre
+			// l'estimation visible, transparente et nettement clignotante.
+			if (h.pulseFrame/90)%2 == 1 {
+				riskAsset = "gauge_risk_high"
+			}
+			h.drawAssetRect(screen, float32(x), float32(riskY), float32(ui.GaugeW), riskPx, riskAsset)
+		}
+	}
 
 	// Label
 	textutil.Draw(screen, label, int(x)+25, int(y)+int(ui.GaugeH)+15, color.White)
 }
 
+func (h *HUD) drawAssetRect(dst *ebiten.Image, x, y, w, height float32, asset string) {
+	pixel := h.assets.GetImage(asset)
+	if pixel == nil || w <= 0 || height <= 0 {
+		return
+	}
+	op := &ebiten.DrawImageOptions{}
+	op.GeoM.Scale(float64(w), float64(height))
+	op.GeoM.Translate(float64(x), float64(y))
+	dst.DrawImage(pixel, op)
+}
+
+func (h *HUD) drawSolidRect(dst *ebiten.Image, x, y, w, height float32, clr color.Color) {
+	pixel := h.assets.GetImage("white")
+	if pixel == nil || w <= 0 || height <= 0 {
+		return
+	}
+	op := &ebiten.DrawImageOptions{}
+	op.GeoM.Scale(float64(w), float64(height))
+	op.GeoM.Translate(float64(x), float64(y))
+	op.ColorScale.ScaleWithColor(clr)
+	dst.DrawImage(pixel, op)
+}
+
+func (h *HUD) drawRectStroke(dst *ebiten.Image, x, y, w, height, thickness float32, clr color.Color) {
+	h.drawSolidRect(dst, x, y, w, thickness, clr)
+	h.drawSolidRect(dst, x, y+height-thickness, w, thickness, clr)
+	h.drawSolidRect(dst, x, y, thickness, height, clr)
+	h.drawSolidRect(dst, x+w-thickness, y, thickness, height, clr)
+}
+
 func (h *HUD) renderMiniMap(screen *ebiten.Image) {
 	// Minimap Holder (270x270 at 1000, 440)
-	vector.StrokeRect(screen, float32(ui.MinimapX), float32(ui.MinimapY), float32(ui.MinimapW), float32(ui.MinimapH), 1, color.RGBA{100, 100, 100, 255}, true)
+	h.drawRectStroke(screen, float32(ui.MinimapX), float32(ui.MinimapY), float32(ui.MinimapW), float32(ui.MinimapH), 1, color.RGBA{100, 100, 100, 255})
 
 	if h.world.DreamPlane == nil {
 		return
@@ -1364,7 +1442,7 @@ func (h *HUD) renderMiniMap(screen *ebiten.Image) {
 			bgColor = adjColor
 		}
 
-		vector.DrawFilledRect(screen, nx, ny, nodeSize, nodeSize, bgColor, true)
+		h.drawSolidRect(screen, nx, ny, nodeSize, nodeSize, bgColor)
 
 		// Bordure
 		bColor := lineColor
@@ -1374,9 +1452,9 @@ func (h *HUD) renderMiniMap(screen *ebiten.Image) {
 			bWidth = 2
 			// Effet de pulsation (Halo doré)
 			pulse := float32(math.Sin(float64(h.pulseFrame)*0.1)*1.5 + 1.5)
-			vector.StrokeRect(screen, nx-pulse/2, ny-pulse/2, nodeSize+pulse, nodeSize+pulse, 1, color.RGBA{255, 220, 50, 100}, true)
+			h.drawRectStroke(screen, nx-pulse/2, ny-pulse/2, nodeSize+pulse, nodeSize+pulse, 1, color.RGBA{255, 220, 50, 100})
 		}
-		vector.StrokeRect(screen, nx, ny, nodeSize, nodeSize, bWidth, bColor, true)
+		h.drawRectStroke(screen, nx, ny, nodeSize, nodeSize, bWidth, bColor)
 
 		// Icône du biome (si Visited ou Current)
 		if state == board.StateVisited || isCurrent {
@@ -1772,7 +1850,7 @@ func (h *HUD) HandleClick(x, y int) bool {
 		return true // Consomme tout clic dans la fenêtre
 	}
 
-    if h.showHelp {
+	if h.showHelp {
 		winW, winH, _, _ := h.helpModalGeometry()
 		return h.handleModalCloseOrOutside(x, y, winW, winH, func() {
 			h.showHelp = false
@@ -2005,4 +2083,89 @@ func (h *HUD) inventoryModalGeometry() (winW, winH, winX, winY int) {
 		lines:             lines,
 		defaultLineHeight: 20,
 	})
+}
+
+// GaugeAt retourne le nom de la jauge sous le curseur, ou "".
+func (h *HUD) GaugeAt(x, y int) string {
+	tests := []struct {
+		name string
+		x, y float64
+	}{
+		{"health", ui.GaugesX + ui.HealthGaugeRelativeX, ui.GaugesY + ui.HealthGaugeRelativeY},
+		{"mana", ui.GaugesX + ui.ManaGaugeRelativeX, ui.GaugesY + ui.ManaGaugeRelativeY},
+		{"sanity", ui.GaugesX + ui.SanityGaugeRelativeX, ui.GaugesY + ui.SanityGaugeRelativeY},
+	}
+	for _, t := range tests {
+		if float64(x) >= t.x && float64(x) <= t.x+ui.GaugeW &&
+			float64(y) >= t.y && float64(y) <= t.y+ui.GaugeH {
+			return t.name
+		}
+	}
+	return ""
+}
+
+// MinimapContains indique si le point est dans la zone de la minicarte.
+func (h *HUD) MinimapContains(x, y int) bool {
+	return float64(x) >= ui.MinimapX && float64(x) <= ui.MinimapX+ui.MinimapW &&
+		float64(y) >= ui.MinimapY && float64(y) <= ui.MinimapY+ui.MinimapH
+}
+
+// MinimapZoneAt retourne l'ID de zone survolé (et true) dans la minicarte.
+func (h *HUD) MinimapZoneAt(x, y int) (string, bool) {
+	if !h.MinimapContains(x, y) || h.world == nil || h.world.DreamPlane == nil {
+		return "", false
+	}
+	plane := h.world.DreamPlane
+	current, ok := plane.Coords[h.world.CurrentGridID]
+	if !ok {
+		return "", false
+	}
+	const (
+		cellSize = 30
+		halfGrid = 4
+		nodeSize = 26
+	)
+	localX := int(float64(x-ui.MinimapX) / cellSize)
+	localY := int(float64(y-ui.MinimapY) / cellSize)
+	if localX < 0 || localY < 0 {
+		return "", false
+	}
+	for id, coords := range plane.Coords {
+		lx := halfGrid + (coords.X - current.X)
+		ly := halfGrid + (coords.Y - current.Y)
+		if lx != localX || ly != localY {
+			continue
+		}
+		nx := float32(ui.MinimapX + float64(lx*cellSize) + 2)
+		ny := float32(ui.MinimapY + float64(ly*cellSize) + 2)
+		if float64(x) >= float64(nx) && float64(x) <= float64(nx)+nodeSize &&
+			float64(y) >= float64(ny) && float64(y) <= float64(ny)+nodeSize {
+			return id, true
+		}
+	}
+	return "", false
+}
+
+// InventorySlotAt retourne l'index du butin sous le curseur, ou -1.
+func (h *HUD) InventorySlotAt(x, y int) int {
+	if h.world == nil || h.world.Player == nil {
+		return -1
+	}
+	if float64(x) < ui.InventoryX || float64(x) > ui.InventoryX+ui.InventoryW ||
+		float64(y) < ui.InventoryY+40 || float64(y) > ui.InventoryY+40+331 {
+		return -1
+	}
+	localY := float64(y) - (ui.InventoryY + 40) + h.world.Player.Inventory.ScrollOffset
+	localX := float64(x) - ui.InventoryX - 5
+	rowH := ui.LootSlotSize + ui.LootSlotPadding
+	row := int(localY / rowH)
+	col := int(localX / rowH)
+	if col < 0 || col >= ui.LootSlotsPerRow || row < 0 {
+		return -1
+	}
+	idx := row*ui.LootSlotsPerRow + col
+	if idx < 0 || idx >= len(h.world.Player.Inventory.Items) {
+		return -1
+	}
+	return idx
 }

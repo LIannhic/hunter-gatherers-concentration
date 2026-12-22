@@ -23,10 +23,10 @@ import (
 type TileActionState = ui.TileActionState
 
 const (
-	TileActionNone         = ui.TileActionNone
-	TileActionInteractive  = ui.TileActionInteractive
-	TileActionImpossible   = ui.TileActionImpossible
-	TileActionUnavailable  = ui.TileActionUnavailable
+	TileActionNone        = ui.TileActionNone
+	TileActionInteractive = ui.TileActionInteractive
+	TileActionImpossible  = ui.TileActionImpossible
+	TileActionUnavailable = ui.TileActionUnavailable
 )
 
 type Renderer interface {
@@ -62,23 +62,24 @@ type Handler struct {
 	OnSpawnRandomCreature func(gridID string) // F9: Spawn créature aléatoire
 	OnClearBoard          func(gridID string)
 	OnSwitchGrid          func(gridID string)
-	OnRotateBoard         func(delta float64)                        // Callback pour la rotation du plateau
-	OnResetRotation       func()                                     // Callback pour réinitialiser la rotation
-	OnExitToMenu          func()                                     // Callback pour retourner au menu
-	OnToggleDetails       func()                                     // Callback pour afficher les détails
-	OnToggleInvDetails    func()                                     // Callback pour afficher l'inventaire détaillé
-	OnToggleAssetsDetails func()                                     // T: Callback pour afficher l'atlas des assets
-	OnToggleHelp          func()                                     // H: Callback pour afficher l'aide
-	OnFillInventory       func()                                     // Callback pour remplir l'inventaire (debug)
-	OnRevealAll           func(gridID string)                        // F5: Cheat - révéler tout
-	OnHideAll             func(gridID string)                        // F6: Cheat - cacher tout
-	OnUnlockNavigation    func(gridID string)                        // F7: Cheat - désceller sorties
-	OnClearBlocked        func(gridID string)                        // F8: Cheat - retirer état bloqué
-	OnVictory             func()                                     // Callback déclenché lors de l'activation du portail final
-	OnGameOver            func()                                     // Callback pour Game Over (Arcade)
-	OnTriggerQuake        func(gridID string, clockwise bool, angle float32) // Debug: déclencher l'effet séisme
-	OnHoverButton         func(mana, health, sanity int)             // Feedback de coût au survol
-	OnLongPress           func(pos board.Position, gridID string)    // Appui long tactile
+	OnRotateBoard         func(delta float64)                                  // Callback pour la rotation du plateau
+	OnResetRotation       func()                                               // Callback pour réinitialiser la rotation
+	OnExitToMenu          func()                                               // Callback pour retourner au menu
+	OnToggleDetails       func()                                               // Callback pour afficher les détails
+	OnToggleInvDetails    func()                                               // Callback pour afficher l'inventaire détaillé
+	OnToggleAssetsDetails func()                                               // T: Callback pour afficher l'atlas des assets
+	OnToggleHelp          func()                                               // H: Callback pour afficher l'aide
+	OnFillInventory       func()                                               // Callback pour remplir l'inventaire (debug)
+	OnRevealAll           func(gridID string)                                  // F5: Cheat - révéler tout
+	OnHideAll             func(gridID string)                                  // F6: Cheat - cacher tout
+	OnUnlockNavigation    func(gridID string)                                  // F7: Cheat - désceller sorties
+	OnClearBlocked        func(gridID string)                                  // F8: Cheat - retirer état bloqué
+	OnVictory             func()                                               // Callback déclenché lors de l'activation du portail final
+	OnGameOver            func()                                               // Callback pour Game Over (Arcade)
+	OnTriggerQuake        func(gridID string, clockwise bool, angle float32)   // Debug: déclencher l'effet séisme
+	OnHoverButton         func(mana, health, sanity, riskHealth, riskMana int) // Feedback de coût/risque au survol
+	OnLongPress           func(pos board.Position, gridID string)              // Appui long tactile
+	OnLongPressTooltip    func(x, y int)                                       // Appui long tactile : toggle infobulle
 
 	// Prévisualisation de grille (arrêt anticipé, commande idempotente)
 	IsPreviewActive func() bool // true pendant la phase de prévisualisation
@@ -97,13 +98,13 @@ type Handler struct {
 	isLongPressFired  bool
 
 	// Gestion du tour de jeu memory
-	revealedEntities []string         // Entity IDs des tuiles révélées ce tour
+	revealedEntities          []string // Entity IDs des tuiles révélées ce tour
 	confirmedRevealedEntities []string // Entity IDs dont l'animation de reveal est terminée
-	revealedGridIDs  []string         // GridID associé à chaque tuile révélée (pour cross-zone)
-	isProcessing     bool             // Évite les clics pendant l'animation / verrouille la grille quand 2 tuiles sont retournées
-	footstepTrackIDs []string         // FIFO des empreintes de pas (max 2 visibles)
-	navFootprintTrackIDs []string   // IDs des empreintes de navigation (arrivée/départ)
-	isMovedThisTurn  bool             // true si le joueur a cliqué sur une tuile ce tour
+	revealedGridIDs           []string // GridID associé à chaque tuile révélée (pour cross-zone)
+	isProcessing              bool     // Évite les clics pendant l'animation / verrouille la grille quand 2 tuiles sont retournées
+	footstepTrackIDs          []string // FIFO des empreintes de pas (max 2 visibles)
+	navFootprintTrackIDs      []string // IDs des empreintes de navigation (arrivée/départ)
+	isMovedThisTurn           bool     // true si le joueur a cliqué sur une tuile ce tour
 
 	isTransitioning bool // Bloque les entrées pendant le changement de zone
 	transitionTimer int  // Frames restantes pour le blocage
@@ -295,47 +296,41 @@ func (h *Handler) updateButtonHover() {
 		return
 	}
 
-    x, y := ebiten.CursorPosition()
-    // SÉCURITÉ MOBILE : Pas de survol si la souris n'est pas détectée
-    if x == -1 && y == -1 {
-        return
-    }
+	x, y := ebiten.CursorPosition()
+	// SÉCURITÉ MOBILE : Pas de survol si la souris n'est pas détectée
+	if x == -1 && y == -1 {
+		return
+	}
 
 	states := h.actionButtons.ComputeStates()
 	btnID, ok := h.actionButtons.HitTest(x, y, states)
 
 	if !ok {
-		h.OnHoverButton(0, 0, 0)
+		h.OnHoverButton(0, 0, 0, 0, 0)
 		return
 	}
 
-	mana, hp, sanity := 0, 0, 0
-
-	// Calcul du coût potentiel basé sur l'état actuel (2 tuiles révélées)
-	if len(h.revealedEntities) == 2 {
-		e1, _ := h.world.Entities.Get(entity.ID(h.revealedEntities[0]))
-		e2, _ := h.world.Entities.Get(entity.ID(h.revealedEntities[1]))
-
-		if e1 != nil && e2 != nil {
-			level := e1.GetCumulationLevel()
-
-			switch btnID {
-			case actionbuttons.BtnMatch:
-				mana = 1
-			case actionbuttons.BtnMerge:
-				mana = 3 * (level + 1)
-			case actionbuttons.BtnSkip, actionbuttons.BtnEndTurn:
-				// Estimation du risque maximum (les deux tuiles sont des créatures ou ressources)
-				hp = 20     // 2 créatures x 10
-				mana = 10   // 2 ressources x 5
+	level := 0
+	if len(h.revealedEntities) > 0 {
+		if e1, ok := h.world.Entities.Get(entity.ID(h.revealedEntities[0])); ok {
+			level = e1.GetCumulationLevel()
+		}
+	}
+	mana, hp, sanity := actionbuttons.EstimateActionCost(btnID, len(h.revealedEntities), level)
+	riskHealth, riskMana := 0, 0
+	if len(h.revealedEntities) >= 2 && (btnID == actionbuttons.BtnMatch || btnID == actionbuttons.BtnMerge || btnID == actionbuttons.BtnSkip) {
+		for _, id := range h.revealedEntities {
+			if e, ok := h.world.Entities.Get(entity.ID(id)); ok {
+				switch e.GetType() {
+				case entity.TypeCreature:
+					riskHealth += 5
+				case entity.TypeResource:
+					riskMana += 5
+				}
 			}
 		}
-	} else if btnID == actionbuttons.BtnEndTurn {
-		// Pas de tuiles révélées, mais End Turn consomme toujours 1 SN par défaut
-		sanity = 1
 	}
-
-	h.OnHoverButton(mana, hp, sanity)
+	h.OnHoverButton(mana, hp, sanity, riskHealth, riskMana)
 }
 
 func (h *Handler) updateHover() {
@@ -347,10 +342,10 @@ func (h *Handler) updateHover() {
 	mx, my := h.GetInteractionPosition()
 
 	// SÉCURITÉ MOBILE : Pas de survol si aucun doigt/souris n'est actif
-    if mx == -1 && my == -1 {
-        h.renderer.DecayHoverStates(activeThisFrame)
-        return
-    }
+	if mx == -1 && my == -1 {
+		h.renderer.DecayHoverStates(activeThisFrame)
+		return
+	}
 
 	pos, gridID, ok := h.renderer.ScreenToGrid(mx, my, h.world)
 
@@ -426,101 +421,104 @@ func (h *Handler) getEntityInfo(ent entity.Entity) string {
 }
 
 func (h *Handler) handleMouse() error {
-    // Clic droit : Désélection (Maintenu pour Desktop)
-    if inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonRight) {
-       if h.selectedTile != nil {
-          fmt.Printf("[SÉLECTION] Tuile en %v désélectionnée (clic droit)\n", *h.selectedTile)
-          h.ClearSelection()
-       }
-       return nil
-    }
+	// Clic droit : Désélection (Maintenu pour Desktop)
+	if inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonRight) {
+		if h.selectedTile != nil {
+			fmt.Printf("[SÉLECTION] Tuile en %v désélectionnée (clic droit)\n", *h.selectedTile)
+			h.ClearSelection()
+		}
+		return nil
+	}
 
-    // 1. Détection du début (Appui)
-    if h.IsJustPressed() {
-       h.touchStartTime = time.Now()
-       h.isLongPressFired = false
-       h.isDragging = false
-       h.touchStartScreenX, h.touchStartScreenY = h.GetInteractionPosition()
-       h.touchLastScreenX, h.touchLastScreenY = h.touchStartScreenX, h.touchStartScreenY
-       return nil
-    }
+	// 1. Détection du début (Appui)
+	if h.IsJustPressed() {
+		h.touchStartTime = time.Now()
+		h.isLongPressFired = false
+		h.isDragging = false
+		h.touchStartScreenX, h.touchStartScreenY = h.GetInteractionPosition()
+		h.touchLastScreenX, h.touchLastScreenY = h.touchStartScreenX, h.touchStartScreenY
+		return nil
+	}
 
-    // 2. Pendant la pression (Drag, Long Press)
-    isDown := ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft) || len(ebiten.TouchIDs()) > 0
-    if isDown {
-       currX, currY := h.GetInteractionPosition()
+	// 2. Pendant la pression (Drag, Long Press)
+	isDown := ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft) || len(ebiten.TouchIDs()) > 0
+	if isDown {
+		currX, currY := h.GetInteractionPosition()
 
-       // Si on est sur mobile et qu'on récupère (-1, -1) alors que c'est pressé,
-       // on ignore cette frame pour éviter de casser les calculs
-       if currX == -1 && currY == -1 {
-          return nil
-       }
+		// Si on est sur mobile et qu'on récupère (-1, -1) alors que c'est pressé,
+		// on ignore cette frame pour éviter de casser les calculs
+		if currX == -1 && currY == -1 {
+			return nil
+		}
 
-       h.touchLastScreenX, h.touchLastScreenY = currX, currY
+		h.touchLastScreenX, h.touchLastScreenY = currX, currY
 
-       // Détection du Drag
-       dist := math.Hypot(float64(currX-h.touchStartScreenX), float64(currY-h.touchStartScreenY))
-       if dist > 30.0 { // Augmenté à 30 pour la sensibilité mobile (éviter les faux drags lors des taps)
-          h.isDragging = true
-       }
+		// Détection du Drag
+		dist := math.Hypot(float64(currX-h.touchStartScreenX), float64(currY-h.touchStartScreenY))
+		if dist > 30.0 { // Augmenté à 30 pour la sensibilité mobile (éviter les faux drags lors des taps)
+			h.isDragging = true
+		}
 
-       if h.isDragging {
-          // Défilement de l'inventaire
-          mx, my := h.GetInteractionPosition()
-          _, gridID, ok := h.renderer.ScreenToGrid(mx, my, h.world)
-          if ok && gridID == board.InventoryGridID {
-             dy := float64(h.touchStartScreenY - currY)
-             h.world.Player.Inventory.ScrollOffset += dy
-             h.touchStartScreenY = currY // Update pour le prochain delta
+		if h.isDragging {
+			// Défilement de l'inventaire
+			mx, my := h.GetInteractionPosition()
+			_, gridID, ok := h.renderer.ScreenToGrid(mx, my, h.world)
+			if ok && gridID == board.InventoryGridID {
+				dy := float64(h.touchStartScreenY - currY)
+				h.world.Player.Inventory.ScrollOffset += dy
+				h.touchStartScreenY = currY // Update pour le prochain delta
 
-             // Bornage du scroll
-             inv := &h.world.Player.Inventory
-             totalRows := float64((inv.MaxSize + ui.LootSlotsPerRow - 1) / ui.LootSlotsPerRow)
-             rowH := ui.LootSlotSize + ui.LootSlotPadding
-             totalHeight := totalRows * rowH
-             viewportHeight := 331.0
-             maxScroll := totalHeight - viewportHeight
-             if maxScroll < 0 {
-                maxScroll = 0
-             }
-             if inv.ScrollOffset < 0 {
-                inv.ScrollOffset = 0
-             }
-             if inv.ScrollOffset > maxScroll {
-                inv.ScrollOffset = maxScroll
-             }
-          }
-       } else if !h.isLongPressFired {
-          // Détection de l'appui long (500ms)
-          if time.Since(h.touchStartTime) > 500*time.Millisecond {
-             h.isLongPressFired = true
-             h.handleLongPress()
-          }
-       }
-       return nil
-    }
+				// Bornage du scroll
+				inv := &h.world.Player.Inventory
+				totalRows := float64((inv.MaxSize + ui.LootSlotsPerRow - 1) / ui.LootSlotsPerRow)
+				rowH := ui.LootSlotSize + ui.LootSlotPadding
+				totalHeight := totalRows * rowH
+				viewportHeight := 331.0
+				maxScroll := totalHeight - viewportHeight
+				if maxScroll < 0 {
+					maxScroll = 0
+				}
+				if inv.ScrollOffset < 0 {
+					inv.ScrollOffset = 0
+				}
+				if inv.ScrollOffset > maxScroll {
+					inv.ScrollOffset = maxScroll
+				}
+			}
+		} else if !h.isLongPressFired {
+			// Détection de l'appui long (500ms)
+			if time.Since(h.touchStartTime) > 500*time.Millisecond {
+				h.isLongPressFired = true
+				h.handleLongPress()
+			}
+		}
+		return nil
+	}
 
-    // 3. Relâchement (Action finale)
-    if h.IsJustReleased() {
-       // Autorise l'action si on n'est pas en drag OU si on est en mode portail portable (drag-to-deploy)
-       if (!h.isDragging && !h.isLongPressFired) || h.portablePortalMode {
-          // SUR MOBILE : Au relâchement, GetInteractionPosition() renvoie (-1, -1).
-          // On utilise donc touchLastScreenX/Y qui contiennent la dernière position valide !
-          execX, execY := h.GetInteractionPosition()
-          if execX == -1 && execY == -1 {
-             execX = h.touchLastScreenX
-             execY = h.touchLastScreenY
-          }
-          return h.executePrimaryActionAt(execX, execY)
-       }
-       h.isDragging = false
-    }
+	// 3. Relâchement (Action finale)
+	if h.IsJustReleased() {
+		// Autorise l'action si on n'est pas en drag OU si on est en mode portail portable (drag-to-deploy)
+		if (!h.isDragging && !h.isLongPressFired) || h.portablePortalMode {
+			// SUR MOBILE : Au relâchement, GetInteractionPosition() renvoie (-1, -1).
+			// On utilise donc touchLastScreenX/Y qui contiennent la dernière position valide !
+			execX, execY := h.GetInteractionPosition()
+			if execX == -1 && execY == -1 {
+				execX = h.touchLastScreenX
+				execY = h.touchLastScreenY
+			}
+			return h.executePrimaryActionAt(execX, execY)
+		}
+		h.isDragging = false
+	}
 
-    return nil
+	return nil
 }
 
 func (h *Handler) handleLongPress() {
 	x, y := h.GetInteractionPosition()
+	if h.OnLongPressTooltip != nil {
+		h.OnLongPressTooltip(x, y)
+	}
 	pos, gridID, ok := h.renderer.ScreenToGrid(x, y, h.world)
 	if !ok {
 		return
@@ -532,27 +530,27 @@ func (h *Handler) handleLongPress() {
 }
 
 func (h *Handler) executePrimaryActionAt(x, y int) error {
-    // SÉCURITÉ MOBILE : Si les coordonnées reçues suite au relâchement du doigt sont invalides
-    if x == -1 && y == -1 {
-        x = h.touchLastScreenX
-        y = h.touchLastScreenY
-    }
+	// SÉCURITÉ MOBILE : Si les coordonnées reçues suite au relâchement du doigt sont invalides
+	if x == -1 && y == -1 {
+		x = h.touchLastScreenX
+		y = h.touchLastScreenY
+	}
 
-// Priorité : gestion des clics sur les boutons d'action (même si isProcessing)
+	// Priorité : gestion des clics sur les boutons d'action (même si isProcessing)
 	if h.actionButtons != nil {
-	   states := h.actionButtons.ComputeStates()
-	   if btnID, ok := h.actionButtons.HitTest(x, y, states); ok {
-		  // Pendant la prévisualisation, tous les boutons affichent "Cacher"/"Hide" :
-		  // n'importe lequel interrompt la prévisualisation sans consommer le tour.
-		  if h.IsPreviewActive != nil && h.IsPreviewActive() {
-			 if h.HidePreview != nil {
-				h.HidePreview()
-			 }
-			 return nil
-		  }
-		  h.handleActionButtonClick(btnID)
-		  return nil
-	   }
+		states := h.actionButtons.ComputeStates()
+		if btnID, ok := h.actionButtons.HitTest(x, y, states); ok {
+			// Pendant la prévisualisation, tous les boutons affichent "Cacher"/"Hide" :
+			// n'importe lequel interrompt la prévisualisation sans consommer le tour.
+			if h.IsPreviewActive != nil && h.IsPreviewActive() {
+				if h.HidePreview != nil {
+					h.HidePreview()
+				}
+				return nil
+			}
+			h.handleActionButtonClick(btnID)
+			return nil
+		}
 	}
 
 	// Priorité : mode portail portable (même si isProcessing)
@@ -889,17 +887,17 @@ func (h *Handler) executePrimaryActionAt(x, y int) error {
 					GridID:   gridID,
 					Position: pos,
 					OnSuccess: func() {
-					h.revealedEntities = nil
-					h.confirmedRevealedEntities = nil
-					h.revealedGridIDs = nil
-					h.isProcessing = false
-					h.ClearSelection()
-					h.endTurn()
-				},
-			}
-			if err := cmd.Execute(); err != nil {
-				fmt.Printf("[ACTION] Erreur défausse : %v\n", err)
-			}
+						h.revealedEntities = nil
+						h.confirmedRevealedEntities = nil
+						h.revealedGridIDs = nil
+						h.isProcessing = false
+						h.ClearSelection()
+						h.endTurn()
+					},
+				}
+				if err := cmd.Execute(); err != nil {
+					fmt.Printf("[ACTION] Erreur défausse : %v\n", err)
+				}
 				return nil
 			}
 
@@ -1211,7 +1209,7 @@ func (h *Handler) processSkip(skipButtonID actionbuttons.ButtonID) {
 
 				if creatureCount > 0 {
 					fmt.Printf("[DEBUG] SKIP d'une paire valide contenant des créatures (%s, %s)\n", h.getEntityInfo(e1), h.getEntityInfo(e2))
-					damage := creatureCount * 10
+					damage := creatureCount * 5
 					fmt.Printf("[COMBAT] Skip d'un match VALIDE avec %d créature(s) ! Dégâts : %d\n", creatureCount, damage)
 					h.world.Player.TakeDamage(damage, "creature_fail")
 
@@ -1365,11 +1363,11 @@ func (h *Handler) processMergeAttempt() {
 	h.renderer.StartButtonIconAnim("merge", isValid, h.revealedEntities[0], h.revealedEntities[1], actionbuttons.BtnMerge, h.world)
 
 	cmd := &usecase.MergeTilesCommand{
-		World:    h.world,
-		AssocEng: h.assocEngine,
-		GridID:   gridID,
-		Pos1:     pos1,
-		Pos2:     pos2,
+		World:     h.world,
+		AssocEng:  h.assocEngine,
+		GridID:    gridID,
+		Pos1:      pos1,
+		Pos2:      pos2,
 		EntityID1: h.revealedEntities[0],
 		EntityID2: h.revealedEntities[1],
 		OnSuccess: func() {
@@ -1464,12 +1462,12 @@ func (h *Handler) processMatchAttempt() {
 	h.renderer.StartButtonIconAnim("match", isValid, h.revealedEntities[0], h.revealedEntities[1], actionbuttons.BtnMatch, h.world)
 
 	cmd := &usecase.MatchTilesCommand{
-		World:    h.world,
-		AssocEng: h.assocEngine,
-		GridID:   gridID1,
-		GridID2:  gridID2,
-		Pos1:     pos1,
-		Pos2:     pos2,
+		World:     h.world,
+		AssocEng:  h.assocEngine,
+		GridID:    gridID1,
+		GridID2:   gridID2,
+		Pos1:      pos1,
+		Pos2:      pos2,
 		EntityID1: h.revealedEntities[0],
 		EntityID2: h.revealedEntities[1],
 		OnSuccess: func() {
@@ -1811,11 +1809,11 @@ func (h *Handler) tryMatchSelected() {
 			fmt.Printf("[MATCH] Comparaison manuelle : %s vs %s\\n", h.getEntityInfo(e1), h.getEntityInfo(ent))
 
 			cmd := &usecase.MatchTilesCommand{
-				World:    h.world,
-				AssocEng: h.assocEngine,
-				GridID:   h.selectedGridID,
-				Pos1:     *h.selectedTile,
-				Pos2:     plot.Position,
+				World:     h.world,
+				AssocEng:  h.assocEngine,
+				GridID:    h.selectedGridID,
+				Pos1:      *h.selectedTile,
+				Pos2:      plot.Position,
 				EntityID1: id1,
 				EntityID2: topID,
 				OnSuccess: func() {
@@ -1839,52 +1837,52 @@ func (h *Handler) tryMatchSelected() {
 }
 
 func (h *Handler) getHoveredTile() (board.Position, string, bool) {
-    if h.renderer == nil {
-       return board.Position{}, "", false
-    }
-    // FIX MOBILE : Remplacer CursorPosition par GetInteractionPosition
-    x, y := h.GetInteractionPosition()
+	if h.renderer == nil {
+		return board.Position{}, "", false
+	}
+	// FIX MOBILE : Remplacer CursorPosition par GetInteractionPosition
+	x, y := h.GetInteractionPosition()
 
-    // Si aucun contact/souris, on s'arrête là
-    if x == -1 && y == -1 {
-       return board.Position{}, "", false
-    }
-    return h.renderer.ScreenToGrid(x, y, h.world)
+	// Si aucun contact/souris, on s'arrête là
+	if x == -1 && y == -1 {
+		return board.Position{}, "", false
+	}
+	return h.renderer.ScreenToGrid(x, y, h.world)
 }
 
 func (h *Handler) getClickedExit() (entity.Direction, int, bool) {
-    // FIX MOBILE : Remplacer CursorPosition par GetInteractionPosition
-    x, y := h.GetInteractionPosition()
-    if x == -1 && y == -1 {
-       return 0, 0, false
-    }
+	// FIX MOBILE : Remplacer CursorPosition par GetInteractionPosition
+	x, y := h.GetInteractionPosition()
+	if x == -1 && y == -1 {
+		return 0, 0, false
+	}
 
-    // Coordonnées relatives au Playmat
-    px := float64(x) - ui.PlaymatX
-    py := float64(y) - ui.PlaymatY
+	// Coordonnées relatives au Playmat
+	px := float64(x) - ui.PlaymatX
+	py := float64(y) - ui.PlaymatY
 
-    return h.checkExitClick(px, py)
+	return h.checkExitClick(px, py)
 }
 
 // calculateFlipDirection détermine la direction de flip basée sur la position du clic dans la tuile
 func (h *Handler) calculateFlipDirection(gridID string) domain.FlipDirection {
-    if h.renderer == nil {
-       return usecase.DefaultFlipDirection
-    }
+	if h.renderer == nil {
+		return usecase.DefaultFlipDirection
+	}
 
-    // FIX MOBILE : Récupère la position tactile ou souris (GetInteractionPosition)
-    cursorX, cursorY := h.GetInteractionPosition()
-    if cursorX == -1 && cursorY == -1 {
-       return usecase.DefaultFlipDirection
-    }
+	// FIX MOBILE : Récupère la position tactile ou souris (GetInteractionPosition)
+	cursorX, cursorY := h.GetInteractionPosition()
+	if cursorX == -1 && cursorY == -1 {
+		return usecase.DefaultFlipDirection
+	}
 
-    localX, localY, gID, ok := h.renderer.ScreenToLocalTile(cursorX, cursorY, h.world)
-    if !ok || gID != gridID {
-       return usecase.DefaultFlipDirection
-    }
+	localX, localY, gID, ok := h.renderer.ScreenToLocalTile(cursorX, cursorY, h.world)
+	if !ok || gID != gridID {
+		return usecase.DefaultFlipDirection
+	}
 
-    tileSize := h.renderer.GetTileSize()
-    return entity.CalculateFlipDirection(tileSize, localX, localY)
+	tileSize := h.renderer.GetTileSize()
+	return entity.CalculateFlipDirection(tileSize, localX, localY)
 }
 
 func (h *Handler) checkExitClick(px, py float64) (entity.Direction, int, bool) {
@@ -2218,9 +2216,14 @@ func (h *Handler) formatState(state entity.TileState) string {
 func (h *Handler) ResetTimerSkip() {
 	// Animation d'éjection : SKIP si 2+ tuiles révélées, TURN sinon
 	if len(h.revealedEntities) >= 2 {
-		h.renderer.StartButtonIconAnim("eject", false, h.revealedEntities[0], h.revealedEntities[1], actionbuttons.BtnSkip, h.world)
+		h.processSkip(actionbuttons.BtnSkip)
+		return
 	} else if len(h.revealedEntities) == 1 {
 		h.renderer.StartButtonIconAnim("eject", false, h.revealedEntities[0], "", actionbuttons.BtnEndTurn, h.world)
+		h.isProcessing = false
+		h.ClearSelection()
+		h.endTurn()
+		return
 	}
 
 	h.isProcessing = false
@@ -2497,24 +2500,24 @@ func (h *Handler) spawnNavFootprint(gridID string, entranceDir entity.Direction,
 	switch entranceDir {
 	case entity.DirNorth:
 		// Plateau nord : 2 tuiles horizontalement, bord intérieur vers le bas
-		centerX = ui.PlaymatX + ui.ExitNorthX + tileSize // milieu des 2 tuiles
+		centerX = ui.PlaymatX + ui.ExitNorthX + tileSize      // milieu des 2 tuiles
 		centerY = ui.PlaymatY + ui.ExitNorthY + ui.ExitNorthH // bord intérieur (bas)
-		inwardAngle = math.Pi / 2 // orteils vers le bas
+		inwardAngle = math.Pi / 2                             // orteils vers le bas
 	case entity.DirSouth:
 		// Plateau sud : bord intérieur vers le haut
 		centerX = ui.PlaymatX + ui.ExitSouthX + tileSize
 		centerY = ui.PlaymatY + ui.ExitSouthY // bord intérieur (haut)
-		inwardAngle = -math.Pi / 2 // orteils vers le haut
+		inwardAngle = -math.Pi / 2            // orteils vers le haut
 	case entity.DirEast:
 		// Plateau est : 2 tuiles verticalement, bord intérieur vers la gauche
-		centerX = ui.PlaymatX + ui.ExitEastX // bord intérieur (gauche)
+		centerX = ui.PlaymatX + ui.ExitEastX            // bord intérieur (gauche)
 		centerY = ui.PlaymatY + ui.ExitEastY + tileSize // milieu des 2 tuiles
-		inwardAngle = math.Pi // orteils vers la gauche
+		inwardAngle = math.Pi                           // orteils vers la gauche
 	case entity.DirWest:
 		// Plateau ouest : bord intérieur vers la droite
 		centerX = ui.PlaymatX + ui.ExitWestX + ui.ExitWestW // bord intérieur (droite)
-		centerY = ui.PlaymatY + ui.ExitWestY + tileSize // milieu des 2 tuiles
-		inwardAngle = 0 // orteils vers la droite
+		centerY = ui.PlaymatY + ui.ExitWestY + tileSize     // milieu des 2 tuiles
+		inwardAngle = 0                                     // orteils vers la droite
 	default:
 		return
 	}
