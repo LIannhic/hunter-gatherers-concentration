@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/knowledge"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/persistence"
 )
 
@@ -35,6 +36,33 @@ func TestJsonRepository(t *testing.T) {
 
 		if loaded.Meta.SessionCount != 5 {
 			t.Errorf("attendu SessionCount 5, obtenu %d", loaded.Meta.SessionCount)
+		}
+	})
+
+	t.Run("Knowledge round-trip", func(t *testing.T) {
+		data := persistence.NewSaveData(3)
+		data.Knowledge.Force("dreamberry", knowledge.StateMastered, 2)
+		entry := data.Knowledge.Entries["dreamberry"]
+		entry.ClearUsesCount = 4
+		entry.AnchorCount = 3
+		data.Knowledge.OnAmnesiaStart(7)
+
+		if err := repo.Save(3, data); err != nil {
+			t.Fatal(err)
+		}
+		loaded, err := repo.Load(3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if loaded.Knowledge == nil {
+			t.Fatal("mémoire absente de la sauvegarde")
+		}
+		got := loaded.Knowledge.Entries["dreamberry"]
+		if got == nil || got.State != knowledge.StateMastered || got.ClearUsesCount != 4 || got.AnchorCount != 3 || got.Level != 2 {
+			t.Fatalf("round-trip mémoire incomplet: %+v", got)
+		}
+		if got.LastAmnesiaTurn != 7 {
+			t.Errorf("LastAmnesiaTurn = %d, want 7", got.LastAmnesiaTurn)
 		}
 	})
 

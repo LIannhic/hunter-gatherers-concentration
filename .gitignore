@@ -8,6 +8,7 @@ icone-hgc-64.ico
 icone-hgc-128.ico
 icone-hgc-256.ico
 cmd/game/rsrc.syso
+cmd/game/rsrc.syso.bak
 
 # Sauvegardes
 saves/
@@ -17,6 +18,8 @@ saves/
 !internal/infrastructure/assets/locales/*.json
 # Binaires
 game
+!cmd/game/
+!cmd/game/*.go
 game.exe
 *.exe
 hgcv0.2_basic-incursion.wasm

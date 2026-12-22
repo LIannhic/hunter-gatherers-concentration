@@ -6,7 +6,9 @@ import (
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/board"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/component"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/entity"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/knowledge"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/meta"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/player"
 )
 
 func previewTestGrid(id string, positions []board.Position) *board.Grid {
@@ -32,6 +34,13 @@ func samePositionSet(a, b map[board.Position]bool) bool {
 		}
 	}
 	return true
+}
+
+func TestPortablePortalIsInitiallyMastered(t *testing.T) {
+	w := NewWorld()
+	if got := w.Knowledge.GetState(player.PortablePortalItemSourceID); got != knowledge.StateMastered {
+		t.Errorf("le portail portable doit être maîtrisé au départ, état = %s", got)
+	}
 }
 
 func TestSelectPreviewTilesRatios(t *testing.T) {

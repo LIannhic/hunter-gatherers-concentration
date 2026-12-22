@@ -815,6 +815,26 @@ func (t *TitleScreen) drawButton(screen *ebiten.Image) {
 	textutil.Draw(screen, btnText, btnX, btnY, text)
 }
 
+// ButtonAt retourne la clé du bouton de l'écran titre sous le curseur.
+func (t *TitleScreen) ButtonAt(x, y int) string {
+	if !t.buttonsInteractive() {
+		return ""
+	}
+	switch {
+	case t.IsStartButtonClicked(x, y):
+		return "start"
+	case t.IsArcadeButtonClicked(x, y):
+		return "arcade"
+	case t.IsProfileButtonClicked(x, y):
+		return "profile"
+	case t.IsTutorialButtonClicked(x, y):
+		return "tutorial"
+	case t.IsLanguageButtonClicked(x, y):
+		return "language"
+	}
+	return ""
+}
+
 // IsStartButtonClicked vérifie si le bouton démarrer a été cliqué.
 // Le clic n'est accepté qu'une fois les boutons révélés (4e flip terminé).
 func (t *TitleScreen) IsStartButtonClicked(x, y int) bool {

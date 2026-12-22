@@ -458,6 +458,40 @@ func (m *Manager) applyImpairments(p *player.Player, states *[btnCount]ButtonSta
 	}
 }
 
+// Key retourne l'identifiant stable d'un bouton pour les infobulles/i18n.
+func (id ButtonID) Key() string {
+	switch id {
+	case BtnMatch:
+		return "match"
+	case BtnSkip:
+		return "skip"
+	case BtnEndTurn:
+		return "turn"
+	case BtnMerge:
+		return "merge"
+	default:
+		return "unknown"
+	}
+}
+
+// EstimateActionCost calcule le coût potentiel d'un bouton à partir de son
+// état. Partagé entre le HUD (retour au survol) et le provider de tooltips.
+func EstimateActionCost(id ButtonID, revealedCount, cumulationLevel int) (mana, health, sanity int) {
+	if revealedCount >= 2 {
+		switch id {
+		case BtnMatch:
+			return 1, 0, 1 // 1 mana et 1 sanité
+		case BtnMerge:
+			return 3 * (cumulationLevel + 1), 0, 1
+		case BtnSkip, BtnEndTurn:
+			return 0, 0, 1 // passer coûte 1 sanité
+		}
+	} else if id == BtnEndTurn {
+		return 0, 0, 1
+	}
+	return 0, 0, 0
+}
+
 // regenerateScramble crée une nouvelle permutation des positions de boutons.
 // Le seed est dérivé du temps et des troubles actifs pour garantir
 // la reproductibilité sur une frame donnée tout en changeant régulièrement.
@@ -475,6 +509,20 @@ func (m *Manager) regenerateScramble(effects *player.StatusEffects, seed int64) 
 	for i := 0; i < btnCount; i++ {
 		m.scrambleMapping[i] = perm[i]
 	}
+}
+
+// HitTestIncludingInactive détecte un bouton même s'il est désactivé.
+// Utilisé uniquement pour les infobulles : les clics restent gérés par HitTest.
+func (m *Manager) HitTestIncludingInactive(x, y int, states [btnCount]ButtonState) (ButtonID, bool) {
+	fx, fy := float64(x), float64(y)
+	for i := 0; i < btnCount; i++ {
+		s := states[i]
+		if fx >= s.CurrentX && fx <= s.CurrentX+s.Width &&
+			fy >= s.CurrentY && fy <= s.CurrentY+s.Height {
+			return s.ID, true
+		}
+	}
+	return -1, false
 }
 
 // HitTest détecte si les coordonnées écran (x,y) sont sur un bouton actif.

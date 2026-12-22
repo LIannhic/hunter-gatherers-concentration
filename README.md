@@ -241,7 +241,7 @@ Pour rompre le rythme classique du Memory et simuler l'urgence de la survie en p
 
 - **Arrêt anticipé** : pendant la prévisualisation, les quatre boutons du Playmat affichent **Cacher** / **Hide** (touche **Espace** également). Un clic masque immédiatement les tuiles et rend le contrôle au tour, sans consommer celui-ci.
 - **Reset** : le timer se réinitialise à chaque action volontaire (retourner une tuile, Match, Skip, Fin de tour).
-- **Auto-skip** : si le timer atteint 0, le système simule automatiquement un **Skip** via l'événement `turn_timer_expired` — les tuiles retournées se referment et le tour est consommé, entraînant la pénalité de Santé Mentale associée.
+- **Auto-skip** : si le timer atteint 0, le système simule automatiquement un **Skip** via l'événement `turn_timer_expired`. Avec deux tuiles révélées, l'action utilise la même logique pénalisante qu'un Skip utilisateur ; avec moins de deux tuiles révélées, elle conserve le comportement End Turn/Skip prévu.
 - **Feedback visuel** :
   - Le bouton **Skip** se remplit progressivement d'une couleur violette, puis passe au rouge brique en phase d'alerte.
   - Pendant la prévisualisation, tous les boutons se remplissent en **bleu-sarcelle** (`#2EC4B6`), puis en **ambre** (`#F59E0B`) dans les 25 % finales avant masquage — palette distincte de celle du `Turn Timer`.
@@ -340,11 +340,11 @@ Lorsque le joueur clique sur un bouton d'action, les mini-silhouettes des entit�
 
 Le système de progression immédiate sur le plateau repose sur le choix du joueur :
 - **MERGE** : Fusionne deux tuiles identiques de même niveau.
-    - **Coût** : `3 * (Niveau + 1)` Mana.
+    - **Coût** : `3 * (Niveau + 1)` mana + 1 sanité.
     - **Résultat** : Une tuile est absorbée, l'autre devient une version **Cumulée** supérieure (Niveau max 2).
     - **Conséquence** : Termine le tour et referme toutes les tuiles.
 - **MATCH** : Capture une paire identique de même niveau.
-    - **Coût** : 1 Mana.
+    - **Coût** : 1 mana + 1 sanité.
     - **Résultat** : Les deux tuiles sont supprimées et transformées en **Butin** (Loot).
     - **Gain de Score** : Chaque match rapporte **10 XP** au score total.
     - **Scaling** : Un match de haut niveau produit un butin de plus grande valeur.
@@ -444,7 +444,8 @@ La zone est toujours rendue (fond sombre + bordure) même sans combo actif, au-d
 ### Feedback Visuel et Prudence (Hover)
 
 L'interface assiste le joueur dans sa gestion des ressources via un système de **feedback dynamique au survol** :
-- **Jauges Clignotantes** : Survoler un bouton d'action (**Match**, **Merge**, **Skip**, **Turn**) fait clignoter un segment blanc sur les jauges (Mana, Santé, Sanité) correspondant au coût ou au risque maximum de l'action.
+- **Coûts et risques sur les jauges** : les coûts sont rendus en blanc plein ; les risques estimés sont rendus avec les assets blancs transparents `gauge_risk_low` / `gauge_risk_high`, alternés toutes 90 frames (~1,5 s). Ils suivent le sommet actuel de la partie remplie de la jauge.
+- **Risque réel à l'expiration** : si le timer expire avec deux tuiles révélées, SKIP utilise la même logique pénalisante qu'un SKIP utilisateur.
 - **Anti-Triche** : Aucun feedback de coût n'est affiché au survol des tuiles cachées pour éviter de divulguer des informations sur leur nature (créature vs ressource).
 - **Rendu Sélectif** : Les tuiles cumulées n'apparaissent plus grandes et dorées que lorsqu'elles sont **Révélées**. À l'état caché, elles sont identiques aux tuiles normales. **Bordures de cumul** : Les tuiles cumulées affichent des bordures concentriques fines dont la couleur évolue avec le niveau (vert → jaune → orange → rouge).
 
@@ -482,7 +483,7 @@ L'état est calculé par `computeTileActionState()` dans `handler.go` en croisan
 
 Pour maintenir l'immersion tout en informant le joueur, le HUD intègre deux zones de messages dynamiques :
 - **Zone Gauche (Portrait/Inventaire)** : Messages narratifs et effets d'objets (ex: "Vous vous sentez évanescent", "Vous êtes déboussolé.", "Vous toussez du sang.", "La mémoire revient...", "NIVEAU X ATTEINT !").
-- **Zone Droite (Jauges/Minimap)** : Événements de combat et erreurs (ex: "CONFRONTATION ! -10 HP", "TOXICITÉ ! -X HP", "AMNÉSIE ! X tours.", "MATCH INVALIDE !", "MATCH IGNORE !").
+- **Zone Droite (Jauges/Minimap)** : Événements de combat et erreurs (ex: "CONFRONTATION ! -5 HP", "TOXICITÉ ! -X HP", "AMNÉSIE ! X tours.", "MATCH INVALIDE !", "MATCH IGNORE !").
 - **Comportement** : Les messages utilisent une file d'attente pour éviter les chevauchements et défilent de droite à gauche deux fois avant de disparaître. La vitesse de défilement est contrôlable via `MessageSpeed` dans la console de debug (F12).
 
 ### Troubles cognitifs (Status Effects)

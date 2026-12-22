@@ -156,13 +156,13 @@ func (r *EffectRenderer) DrawQuakeEffect(dst, currentSrc, ghostSrc *ebiten.Image
 	op.Images[0] = currentSrc
 	op.Images[1] = ghostSrc
 	op.Uniforms = map[string]interface{}{
-		"Time":           float32(r.count) / 60.0,
-		"Intensity":      intensity,
-		"Resolution":     resolution,
-		"Center":         center,
-		"RotationAngle":  rotationAngle,
-		"Progress":       progress,
-		"GhostSize":      ghostSize,
+		"Time":          float32(r.count) / 60.0,
+		"Intensity":     intensity,
+		"Resolution":    resolution,
+		"Center":        center,
+		"RotationAngle": rotationAngle,
+		"Progress":      progress,
+		"GhostSize":     ghostSize,
 	}
 
 	dst.DrawRectShader(w, h, shader, op)
@@ -257,7 +257,14 @@ func (r *EffectRenderer) ProcessCreatureAttackEffects(screen *ebiten.Image, para
 func (r *EffectRenderer) ProcessBiomeEffects(screen *ebiten.Image, params GlobalEffectParams) {
 	intensity := float32(math.Pow(float64(1.0-params.SanityRatio), 2))
 
-	shouldApply := intensity > 0 || params.UseRain || params.Biome != "" || params.PortalPos != nil || params.UseVortex
+	disabled := params.DisabledShaders
+	applyCave := (params.Biome == "cave" || params.UseCave) && !disabled["cave"]
+	applyWave := (params.Biome == "swamp" || params.UseWave) && !disabled["wave"]
+	applyHeat := (params.Biome == "desert" || params.UseHeat) && !disabled["heat"]
+	applyRain := (params.Biome == "forest" || params.UseRain) && !disabled["rain"]
+	applyVortex := params.UseVortex || params.PortalPos != nil
+
+	shouldApply := applyCave || applyWave || applyHeat || applyRain || applyVortex
 	if !shouldApply {
 		return
 	}
@@ -275,26 +282,23 @@ func (r *EffectRenderer) ProcessBiomeEffects(screen *ebiten.Image, params Global
 	dst := r.bufferB
 
 	anyApplied := false
-	disabled := params.DisabledShaders
-	applyCave := (params.Biome == "cave" || params.UseCave) && !disabled["cave"]
-
-	if (params.Biome == "swamp" || params.UseWave) && !disabled["wave"] {
+	if applyWave {
 		r.applyShader(src, dst, "wave", shaderIntensity, nil, params.ScreenSize)
 		src, dst = dst, src
 		anyApplied = true
 	}
-	if (params.Biome == "desert" || params.UseHeat) && !disabled["heat"] {
+	if applyHeat {
 		r.applyShader(src, dst, "heat", shaderIntensity, nil, params.ScreenSize)
 		src, dst = dst, src
 		anyApplied = true
 	}
-	if (params.Biome == "forest" || params.UseRain) && !disabled["rain"] {
+	if applyRain {
 		r.applyShader(src, dst, "rain", shaderIntensity, nil, params.ScreenSize)
 		src, dst = dst, src
 		anyApplied = true
 	}
 
-	if params.UseVortex || params.PortalPos != nil {
+	if applyVortex {
 		vortexCenter := params.PortalPos
 		if vortexCenter == nil && params.UseVortex {
 			vortexCenter = []float32{

@@ -3,6 +3,7 @@ package usecase
 import (
 	"fmt"
 
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/knowledge"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/meta"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/persistence"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/player"
@@ -69,7 +70,7 @@ func (m *PersistenceManager) IncrementSessionCount(slotID int) error {
 }
 
 // SaveCurrentGame met à jour les métadonnées de session sans persister l'état de l'expédition en cours.
-func (m *PersistenceManager) SaveCurrentGame(hub *meta.Hub, p *player.Player, difficulty string, sessionDuration float64) error {
+func (m *PersistenceManager) SaveCurrentGame(hub *meta.Hub, p *player.Player, memory *knowledge.Memory, difficulty string, sessionDuration float64) error {
 	if m.currentSlot == 0 {
 		return fmt.Errorf("aucun slot actif")
 	}
@@ -80,6 +81,8 @@ func (m *PersistenceManager) SaveCurrentGame(hub *meta.Hub, p *player.Player, di
 	}
 
 	// On ne conserve pas l'état du monde ni du joueur : chaque expédition est nouvelle.
+	// La mémoire des butins, elle, est persistante entre les expéditions.
+	save.Knowledge = memory
 	save.Meta.Difficulty = difficulty
 	save.Meta.TotalPlaytime += sessionDuration
 
@@ -93,7 +96,7 @@ func (m *PersistenceManager) SaveCurrentGame(hub *meta.Hub, p *player.Player, di
 }
 
 // HandleDeath implémente la logique de "Fail State" persistante
-func (m *PersistenceManager) HandleDeath(hub *meta.Hub, p *player.Player, difficulty string, sessionDuration float64) error {
+func (m *PersistenceManager) HandleDeath(hub *meta.Hub, p *player.Player, memory *knowledge.Memory, difficulty string, sessionDuration float64) error {
 	if m.currentSlot == 0 {
 		return fmt.Errorf("aucun slot de sauvegarde actif")
 	}
@@ -104,6 +107,7 @@ func (m *PersistenceManager) HandleDeath(hub *meta.Hub, p *player.Player, diffic
 	}
 
 	// Met à jour les statistiques de mort et les méta-données
+	save.Knowledge = memory
 	save.Meta.DeathCount++
 	save.Meta.Difficulty = difficulty
 	save.Meta.TotalPlaytime += sessionDuration

@@ -128,7 +128,7 @@ Le domaine utilise une architecture **Entity-Component-System (ECS)** amélioré
 
 - **TurnTimer** (`timer.go`) : Compte à rebours temps réel par tour
   - Décrémente à chaque frame (60 fps)
-  - Déclenche un auto-skip à l'expiration
+  - Déclenche un auto-skip à l'expiration ; avec deux tuiles révélées, l'auto-skip applique la même logique pénalisante qu'un Skip utilisateur
   - Phase de panique (< 3s) utilisée pour les feedbacks visuels (pulse Sanity Gauge)
   - Durée maximale synchronisée avec `meta.DifficultySettings.TurnTimerDuration`
   - **Remaining** : Utilisé par `TriggerLumiflyEffect` pour calculer la durée de persistance des silhouettes dorées (temps restant du tour, pas la durée totale).
@@ -642,7 +642,7 @@ Séparation des responsabilités :
 - **HUD**: Orchestre l'affichage des informations fixes et des fenêtres volantes (ex: Statistiques des zones).
   - **Système de Messages Défilants**: Gère deux zones de notification indépendantes (**Gauche** et **Droite**) avec des files d'attente prioritaires. Chaque message défile de droite à gauche deux fois avant de disparaître.
     - **Zone Gauche**: Affiche les messages narratifs et les effets d'utilisation d'objets (ex: "Vous êtes déboussolé.", "Vous toussez du sang.", "La mémoire revient...").
-    - **Zone Droite**: Affiche les feedbacks de gameplay immédiats (ex: "CONFRONTATION ! -10 HP", "TOXICITÉ ! -X HP", "AMNÉSIE ! X tours.", "MATCH INVALIDE !").
+    - **Zone Droite**: Affiche les feedbacks de gameplay immédiats (ex: "CONFRONTATION ! -5 HP", "TOXICITÉ ! -X HP", "AMNÉSIE ! X tours.", "MATCH INVALIDE !").
 - **EffectRenderer** (`renderer/effect_renderer.go`) : Gère les shaders globaux via un système de ping-pong buffers (`bufferA`, `bufferB`). L'intensité des effets est couplée dynamiquement à la **Santé Mentale** du joueur.
   - **Gestion sélective** : Supporte l'activation/désactivation individuelle des shaders via `GlobalEffectParams.DisabledShaders`.
   - **Séparation Attack/Biome** : Les shaders sont splités en deux méthodes pour un rendu correct :
@@ -653,9 +653,9 @@ Séparation des responsabilités :
   - **Silhouettes sur le Dos** : Chaque tuile affiche la silhouette de son entité sur le dos (alpha variable), utilisée par le shader Lumifly pour les effets de révélation. Les UVs du dos sont transformés par la D4 avec miroir horizontal.
 
 - **Quake Shader** (`renderer/shader/quake.kage`) : Effet visuel de séisme déclenché par le Stonewarden. Utilise un frame buffer 990×990 avec SubImage pour cropper en 700×700. Le ghost snapshot (ancienne orientation) est roté dans le shader et le résultat est nettoyement affiché sur le playmat.
-  - **Snapshot** (`playmatSnapshot`) : Capture de 990×990 (playmat 700×700 + `QuakePadding` = 145px par côté) pour éviter les espaces vides lors de la rotation.
-  - **Frame Buffer** (`quakeFrameBuffer`) : 990×990, reçoit la sortie du shader, puis `SubImage` centre 700×700 affiché à `(PlaymatX, PlaymatY)`.
-  - **Uniforms** : `RotationAngle` (Pi/2 ou -Pi/2), `Clockwise` (bool), `GhostSize` [990,990], `Resolution` [990,990].
+  - **Snapshot** (`playmatSnapshot`) : Capture de 1135×990 (playmat 700×700 placé à x=145, avec 290px supplémentaires à droite) pour préserver la zone de rotation.
+  - **Frame Buffer** (`quakeFrameBuffer`) : 1135×990, reçoit la sortie du shader, puis `SubImage` playmat 700×700 affiché à `(PlaymatX, PlaymatY)`.
+  - **Uniforms** : `RotationAngle` (Pi/2 ou -Pi/2), `Clockwise` (bool), `GhostSize` [1135,990], `Resolution` [1135,990].
   - **Rendu** : `RenderQuakeOverlay` appelé **AVANT** les shaders globaux (comme Scanner/Lumifly), puis shaders attack, puis HUD, puis shaders biome.
 
 - **Cave Shader** (`renderer/shader/cave.kage`) : Effet d'ambiance oppressive pour le biome grotte. Couplé à la **Santé Mentale** du joueur via le paramètre `Intensity` (0.0 = sane, 1.0 = folie totale).
@@ -674,6 +674,7 @@ Séparation des responsabilités :
   - **Agnosia** : Standardisation totale en Noir & Blanc. Labels forcés sur "BUTTON".
   - **Remplissage Effaceur** : Le timer se remplit de Noir vers Blanc, effaçant visuellement le contenu blanc du bouton à mesure qu'il progresse.
   - **Interaction** : Gère les transformations de coordonnées (scrambling) et l'interpolation pour des mouvements fluides. Coordonne le **Feedback de Coût** vers les jauges du HUD.
+  - **Jauges** : les coûts sont affichés en blanc plein et les risques estimés en blanc transparent via les assets `gauge_risk_low` / `gauge_risk_high`, alternés toutes 90 frames (~1,5 s) pour un clignotement plus lent.
 
 ### 5. App (Wiring)
 
@@ -1132,4 +1133,25 @@ $env:GOOS="js"; $env:GOARCH="wasm"; go build -o hgcv0.2_basic-incursion.wasm ./c
 # 3. On restaure le fichier de ressources
 Rename-Item ./cmd/game/rsrc.syso.bak rsrc.syso
 ```
+
+## Dette technique — validation de performance et reproductibilité
+
+- **Rendu DPR/quakes** : conserver une validation visuelle DPR 1 et DPR 2 avant release sur l'écran titre, la grille 6×6, le HUD/minimap et les effets d'attaque. Vérifier notamment l'absence de bleed autour des rectangles rendus depuis le pixel 1×1 et le cadrage correct du fantôme de quake : snapshot 990×990, playmat 700×700, origine `(290,10)` et padding `145`.
+- **RNG local** : les chemins de génération de grille et de peuplement utilisent encore `math/rand` global dans plusieurs packages. Les campagnes reproductibles doivent injecter une instance locale `*rand.Rand` dans ces générateurs/systèmes plutôt que de dépendre d'un seeding global ou d'une mutation de `GODEBUG`.
+
+## Tooltips et mémoire des butins
+
+- **Domaine** (`internal/domain/knowledge/`) : `State` (`Unknown`, `Unclear`, `Partial`, `Known`, `Mastered`, `Forgotten`), `Memory`, `Entry{Level, ClearUsesCount, AnchorCount, Degradation, LastAmnesiaTurn}`. Les usages valides incrémentent `ClearUsesCount` et l'ancrage ; le seuil de maîtrise est table-driven et croît avec le niveau. `EffectiveResistance = clamp(baseResistance + anchorBonus - levelPenalty, 0.05, 0.95)`, avec `RollFunc` injectable pour des tests déterministes. Aucun état n'est modifié par le rendu.
+- **Temporaire vs persistant** : `OnAmnesiaStart(turn)` snapshotte les états et incrémente `Degradation` ; `OnAmnesiaEnd(turn, severity)` tente la résistance puis dégrade. `Mastered`, `Forgotten`, `AnchorCount` et `LastAmnesiaTurn` survivent aux tours et à la réinstanciation de `World` via `SaveData.Knowledge`.
+- **Anti-triche** : le provider (`internal/ui/tooltip/`) refuse tout butin absent de l'inventaire et filtre `DiscoveryStates == StateHidden` avant de lire la minicarte. Aucune tuile cachée du plateau n'est transmise.
+- **I18N & rendu** : toutes les chaînes passent par `i18n.T` (clés `tooltip.*` en FR/EN, test de parité), `textutil.WrapText` et `utf8.RuneCountInString`. Le renderer applique un délai de 0,3 s, un clamping dynamique à l'écran (fallback 1280×720), un appui long tactile (`OnLongPressTooltip`) et un cooldown anti-spam. Le décalage d'ascence est appliqué au premier texte pour éviter qu'il ne colle au bord supérieur. Aphasia, Agnosia, Amnesia, Vertige et Invert n'altèrent que l'affichage.
+- Les infobulles des boutons contextuels disposent d'un solveur de placement adapté aux zones HUD ; les jauges, la minicarte et les butins conservent leur placement historique proche du curseur.
+- **Écran titre** : les boutons `Aventure/Continuer`, `Profil`, `Arcade`, `Tutoriel` et le drapeau de langue disposent de leur propre infobulle via `TitleScreen.ButtonAt`. Les modales (difficulté, profils) inhibent les infobulles de l'écran derrière elles.
+- **Boutons contextuels** : `HitTestIncludingInactive` permet d'afficher l'infobulle même d'un bouton désactivé ; le provider suit le libellé courant (`Cacher`/`Hide`, `EXTRACT`, `STAY`, `CAST`, `ABORT`, `END GAME`) plutôt que le seul identifiant du bouton.
+- **Contenu conditionnel** : `Content.Lines` contient des `Line{Text, Visible}`. Le renderer ignore les lignes dont le drapeau est faux (coût absent, sorties inconnues, panique inactive...), ce qui évite d'afficher des informations sur des éléments non présents. Les raccourcis clavier ne sont pas affichés dans les infobulles. Le padding haut et bas est symétrique (ascendance + descente prises en compte).
+- **Badge d'état** : les boutons contextuels affichent `ACTIF`/`INACTIF` (FR) ou `ACTIVE`/`INACTIVE` (EN) en badge dans le coin supérieur droit, plutôt qu'une ligne « Available/Not available ». La largeur du panneau réserve la place du badge pour éviter tout chevauchement avec le titre.
+- **Connaissance initiale** : `NewWorld()` force `portable_portal` en `Mastered` — c'est le dernier recours du joueur pour quitter les éclats de plan. Ce marquage est réappliqué au chargement d'un slot. `MarkUsed()` enregistre son premier déploiement : avant, l'infobulle dit « A utiliser en cas d'urgence », après « Me permet de quitter les éclats de plan ».
+- **Butins** : l'infobulle n'affiche que le nom et ce que le personnage sait ; niveau, résistance et palier de maîtrise restent silencieux pour le joueur (ils demeurent dans le domaine pour la logique et le debug).
+- **Boutons contextuels** : la première ligne affiche le **nom du bouton** avec le badge d'état aligné à droite ; viennent ensuite le rôle court puis les coûts/risques, **uniquement quand le bouton est actif**. Les libellés « Available / Not available » et les conditions d'activation ont été retirés : la couleur suffit, le détail explicite ira dans la section How to Play. Textes FR/EN : MATCH « Lier deux tuiles liées pour un butin / Pénalité si invalide », MERGE « Fusionner en tuile de rang supérieur / Pénalité si invalide », SKIP « Passer sans lier les tuiles / Pénalité si un lien était possible ». MATCH coûte 1 mana et 1 sanité ; MERGE coûte `3 * (niveau cumulé + 1)` mana et 1 sanité ; SKIP coûte 1 sanité ; END TURN affiche `Wait / Cost: 1 sanity` (FR : `Attendre / Coût : 1 sanité`) sans signe négatif.
+- **Debug F12** : section `MEMORY / LOOT` pour forcer les six états sur le butin survolé et simuler un jet d'altération.
 

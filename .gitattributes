@@ -1,0 +1,15 @@
+* text=auto
+
+*.go text eol=crlf
+*.kage text eol=crlf
+*.md text eol=crlf
+*.json text eol=crlf
+*.yml text eol=crlf
+*.yaml text eol=crlf
+*.sh text eol=lf
+
+*.exe binary
+*.wasm binary
+*.syso binary
+*.png binary
+*.ico binary

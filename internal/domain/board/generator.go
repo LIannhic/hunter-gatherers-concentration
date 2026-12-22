@@ -123,6 +123,12 @@ func (g *LayoutGenerator) getZoneSizes(level meta.DifficultyLevel) [][2]int {
 	}
 }
 
+// ZoneSizes expose les tailles de grille possibles pour une difficulté.
+// Utilisé notamment par les infobulles du sélecteur de difficulté.
+func ZoneSizes(level meta.DifficultyLevel) [][2]int {
+	return (&LayoutGenerator{}).getZoneSizes(level)
+}
+
 // pickSizeProgressive choisit une taille dans la liste en fonction de la position
 // dans le chemin (index sur total). Plus index est grand, plus la taille choisie
 // est grande, donnant une progression du départ vers l'arrivée.

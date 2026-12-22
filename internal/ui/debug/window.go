@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"image/color"
 	"sort"
+	"strings"
 
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/knowledge"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/i18n"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/textutil"
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/vector"
@@ -20,6 +23,16 @@ type DebugWindow struct {
 	sortedEntities []string
 	sortedShaders  []string
 	shaderToBiome  map[string]string // Correspondance shader name -> biome name
+
+	// Butin ciblé par les commandes de mémoire (F12)
+	knowledgeSource string
+	knowledgeLevel  int
+}
+
+// SetKnowledgeSource sélectionne le butin sur lequel les boutons mémoire agissent.
+func (dw *DebugWindow) SetKnowledgeSource(sourceID string, level int) {
+	dw.knowledgeSource = sourceID
+	dw.knowledgeLevel = level
 }
 
 func NewDebugWindow(world *domain.World) *DebugWindow {
@@ -84,6 +97,40 @@ func (dw *DebugWindow) Render(screen *ebiten.Image) {
 	dw.renderCreatures(screen)
 	dw.renderShaders(screen)
 	dw.renderImpairments(screen)
+	dw.renderMemory(screen)
+}
+
+func (dw *DebugWindow) memoryButtonRect(i int) (x, y, w, h float32) {
+	column := i % 3
+	row := i / 3
+	return dw.x + 20 + float32(column*62), dw.y + 505 + float32(row*28), 58, 20
+}
+
+func (dw *DebugWindow) memoryAlterationRect() (x, y, w, h float32) {
+	return dw.x + 20, dw.y + 565, 100, 20
+}
+
+func (dw *DebugWindow) renderMemory(screen *ebiten.Image) {
+	startX := dw.x + 20
+	startY := dw.y + 475
+	textutil.Draw(screen, "MEMORY / LOOT", int(startX), int(startY), color.RGBA{255, 255, 0, 255})
+	label := "source: " + dw.knowledgeSource
+	if dw.knowledgeSource == "" {
+		label = "source: (none - hover a loot)"
+	}
+	textutil.Draw(screen, label, int(startX), int(startY)+17, color.RGBA{180, 180, 200, 255})
+
+	for i, state := range knowledge.AllStates {
+		x, y, w, h := dw.memoryButtonRect(i)
+		vector.DrawFilledRect(screen, x, y, w, h, color.RGBA{60, 60, 90, 255}, true)
+		vector.StrokeRect(screen, x, y, w, h, 1, color.RGBA{160, 160, 220, 255}, true)
+		textutil.Draw(screen, i18n.T("debug.memory."+strings.ToLower(string(state))), int(x)+3, int(y)+15, color.White)
+	}
+
+	x, y, w, h := dw.memoryAlterationRect()
+	vector.DrawFilledRect(screen, x, y, w, h, color.RGBA{90, 60, 40, 255}, true)
+	vector.StrokeRect(screen, x, y, w, h, 1, color.RGBA{220, 150, 80, 255}, true)
+	textutil.Draw(screen, "ROLL ALTER.", int(x)+3, int(y)+15, color.White)
 }
 
 func (dw *DebugWindow) renderStats(screen *ebiten.Image) {
@@ -283,8 +330,27 @@ func (dw *DebugWindow) HandleClick(mx, my int) bool {
 	dw.handleClickShaders(fx, fy)
 	// Impairments
 	dw.handleClickImpairments(fx, fy)
+	// Memory
+	dw.handleClickMemory(fx, fy)
 
 	return true
+}
+
+func (dw *DebugWindow) handleClickMemory(mx, my float32) {
+	if dw.world.Knowledge == nil || dw.knowledgeSource == "" {
+		return
+	}
+	for i, state := range knowledge.AllStates {
+		x, y, w, h := dw.memoryButtonRect(i)
+		if dw.isInside(mx, my, x, y, w, h) {
+			dw.world.Knowledge.Force(dw.knowledgeSource, state, dw.knowledgeLevel)
+			return
+		}
+	}
+	x, y, w, h := dw.memoryAlterationRect()
+	if dw.isInside(mx, my, x, y, w, h) {
+		dw.world.Knowledge.SimulateAlteration(dw.knowledgeSource, knowledge.SeverityMild)
+	}
 }
 
 func (dw *DebugWindow) handleClickStats(mx, my float32) {
@@ -304,20 +370,36 @@ func (dw *DebugWindow) handleClickStats(mx, my float32) {
 		y := startY + 30 + float32(i*40)
 
 		// v-1
-		if dw.isInside(mx, my, startX+150, y, 20, 20) { *s.val-- }
+		if dw.isInside(mx, my, startX+150, y, 20, 20) {
+			*s.val--
+		}
 		// v+1
-		if dw.isInside(mx, my, startX+180, y, 20, 20) { *s.val++ }
+		if dw.isInside(mx, my, startX+180, y, 20, 20) {
+			*s.val++
+		}
 		// v-10
-		if dw.isInside(mx, my, startX+210, y, 35, 20) { *s.val -= 10 }
+		if dw.isInside(mx, my, startX+210, y, 35, 20) {
+			*s.val -= 10
+		}
 		// v+10
-		if dw.isInside(mx, my, startX+250, y, 35, 20) { *s.val += 10 }
+		if dw.isInside(mx, my, startX+250, y, 35, 20) {
+			*s.val += 10
+		}
 		// m-10
-		if dw.isInside(mx, my, startX+310, y, 35, 20) { *s.max -= 10 }
+		if dw.isInside(mx, my, startX+310, y, 35, 20) {
+			*s.max -= 10
+		}
 		// m+10
-		if dw.isInside(mx, my, startX+350, y, 35, 20) { *s.max += 10 }
+		if dw.isInside(mx, my, startX+350, y, 35, 20) {
+			*s.max += 10
+		}
 
-		if *s.val < 0 { *s.val = 0 }
-		if *s.val > *s.max { *s.val = *s.max }
+		if *s.val < 0 {
+			*s.val = 0
+		}
+		if *s.val > *s.max {
+			*s.val = *s.max
+		}
 	}
 }
 
@@ -340,27 +422,55 @@ func (dw *DebugWindow) handleClickDifficulty(mx, my float32) {
 
 	settings := &dw.world.Debug.Difficulty
 	y := startY + 70
-	if dw.isInside(mx, my, startX+150, y, 20, 20) { settings.TurnTimerDuration -= 0.5 }
-	if dw.isInside(mx, my, startX+180, y, 20, 20) { settings.TurnTimerDuration += 0.5 }
+	if dw.isInside(mx, my, startX+150, y, 20, 20) {
+		settings.TurnTimerDuration -= 0.5
+	}
+	if dw.isInside(mx, my, startX+180, y, 20, 20) {
+		settings.TurnTimerDuration += 0.5
+	}
 
 	y += 30
-	if dw.isInside(mx, my, startX+150, y, 20, 20) { settings.PreviewDuration -= 0.5 }
-	if dw.isInside(mx, my, startX+180, y, 20, 20) { settings.PreviewDuration += 0.5 }
+	if dw.isInside(mx, my, startX+150, y, 20, 20) {
+		settings.PreviewDuration -= 0.5
+	}
+	if dw.isInside(mx, my, startX+180, y, 20, 20) {
+		settings.PreviewDuration += 0.5
+	}
 
 	y += 30
-	if dw.isInside(mx, my, startX+150, y, 20, 20) { settings.NavThreshold -= 0.05 }
-	if dw.isInside(mx, my, startX+180, y, 20, 20) { settings.NavThreshold += 0.05 }
+	if dw.isInside(mx, my, startX+150, y, 20, 20) {
+		settings.NavThreshold -= 0.05
+	}
+	if dw.isInside(mx, my, startX+180, y, 20, 20) {
+		settings.NavThreshold += 0.05
+	}
 
-	if settings.TurnTimerDuration < 1 { settings.TurnTimerDuration = 1 }
-	if settings.PreviewDuration < 0 { settings.PreviewDuration = 0 }
-	if settings.NavThreshold < 0 { settings.NavThreshold = 0 }
-	if settings.NavThreshold > 1 { settings.NavThreshold = 1 }
+	if settings.TurnTimerDuration < 1 {
+		settings.TurnTimerDuration = 1
+	}
+	if settings.PreviewDuration < 0 {
+		settings.PreviewDuration = 0
+	}
+	if settings.NavThreshold < 0 {
+		settings.NavThreshold = 0
+	}
+	if settings.NavThreshold > 1 {
+		settings.NavThreshold = 1
+	}
 
 	y += 30
-	if dw.isInside(mx, my, startX+150, y, 20, 20) { dw.world.Debug.MessageSpeed -= 0.2 }
-	if dw.isInside(mx, my, startX+180, y, 20, 20) { dw.world.Debug.MessageSpeed += 0.2 }
-	if dw.world.Debug.MessageSpeed < 0.2 { dw.world.Debug.MessageSpeed = 0.2 }
-	if dw.world.Debug.MessageSpeed > 5.0 { dw.world.Debug.MessageSpeed = 5.0 }
+	if dw.isInside(mx, my, startX+150, y, 20, 20) {
+		dw.world.Debug.MessageSpeed -= 0.2
+	}
+	if dw.isInside(mx, my, startX+180, y, 20, 20) {
+		dw.world.Debug.MessageSpeed += 0.2
+	}
+	if dw.world.Debug.MessageSpeed < 0.2 {
+		dw.world.Debug.MessageSpeed = 0.2
+	}
+	if dw.world.Debug.MessageSpeed > 5.0 {
+		dw.world.Debug.MessageSpeed = 5.0
+	}
 }
 
 func (dw *DebugWindow) handleClickCreatures(mx, my float32) {

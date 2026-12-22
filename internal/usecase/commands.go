@@ -3,13 +3,37 @@ package usecase
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/board"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/entity"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/event"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/knowledge"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/player"
 )
+
+// knowledgeSnapshot capture l'état observable avant/après un usage de butin.
+func knowledgeSnapshot(w *domain.World, confirmed, invalid bool) knowledge.Snapshot {
+	if w == nil || w.Player == nil {
+		return knowledge.Snapshot{Invalid: true}
+	}
+	s := w.Player.Stats
+	return knowledge.Snapshot{
+		Health: s.Health, MaxHealth: s.MaxHealth,
+		Mana: s.Mana, MaxMana: s.MaxMana,
+		Sanity: s.Sanity, MaxSanity: s.MaxSanity,
+		Turn: w.Turn, Confirmed: confirmed, Invalid: invalid,
+	}
+}
+
+// isClearEffectMessage distingue un effet réussi d'un message « aucune cible ».
+func isClearEffectMessage(messageKey string) bool {
+	if messageKey == "" {
+		return false
+	}
+	return !strings.Contains(messageKey, "_no_") && !strings.HasSuffix(messageKey, "_none")
+}
 
 // DefaultFlipDirection est la direction par défaut si non spécifiée
 var DefaultFlipDirection = domain.FlipCenter
@@ -316,7 +340,7 @@ func (c *MatchTilesCommand) Execute() error {
 	}
 
 	if creatureCount > 0 {
-		damage := creatureCount * 10
+		damage := creatureCount * 5
 		fmt.Printf("[COMBAT] Match invalide avec %d créature(s) ! Dégâts : %d\n", creatureCount, damage)
 		c.World.Player.TakeDamage(damage, "creature_fail")
 
@@ -453,7 +477,7 @@ func (c *MergeTilesCommand) CanExecute() bool {
 
 	// Coût augmenté : 3 * (Niveau + 1)
 	cost := 3 * (level + 1)
-	if c.World.Player.Stats.Mana < cost {
+	if c.World.Player.Stats.Mana < cost || c.World.Player.Stats.Sanity < 1 {
 		return false
 	}
 
@@ -485,6 +509,7 @@ func (c *MergeTilesCommand) Execute() error {
 	level := e1.GetCumulationLevel()
 	cost := 3 * (level + 1)
 	c.World.Player.ConsumeMana(cost)
+	c.World.Player.ConsumeSanity(1)
 
 	// Refactorisation DDD : On utilise le moteur d'association
 	result, err := c.AssocEng.TryAssociate(e1, e2)
@@ -556,18 +581,26 @@ func (c *MergeTilesCommand) Execute() error {
 	}
 
 	// Échec : Association invalide (même punition que le match)
-	damage := 0
+	creatureCount := 0
 	if e1.GetType() == entity.TypeCreature {
-		damage += 10
+		creatureCount++
 	}
 	if e2.GetType() == entity.TypeCreature {
-		damage += 10
+		creatureCount++
 	}
 
-	if damage > 0 {
-		c.World.Player.TakeDamage(damage, "creature_fail")
-	} else {
-		c.World.Player.ConsumeMana(5)
+	resourceCount := 0
+	if e1.GetType() == entity.TypeResource {
+		resourceCount++
+	}
+	if e2.GetType() == entity.TypeResource {
+		resourceCount++
+	}
+	if creatureCount > 0 {
+		c.World.Player.TakeDamage(creatureCount*5, "creature_fail")
+	}
+	if resourceCount > 0 {
+		c.World.Player.ConsumeMana(resourceCount * 5)
 	}
 
 	// Recacher les entités — gère le cas où une entité n'est plus au sommet (swap Shadowstalker)
@@ -825,10 +858,16 @@ func (c *UsePortablePortalCommand) Execute() error {
 
 	if c.Center.X < 0 || c.Center.Y < 0 {
 		_, err := c.World.DeployPortablePortal(c.GridID)
+		if err == nil && c.World.Knowledge != nil {
+			c.World.Knowledge.MarkUsed(player.PortablePortalItemSourceID, 0)
+		}
 		return err
 	}
 
 	_, err := c.World.DeployPortablePortalAt(c.GridID, c.Center)
+	if err == nil && c.World.Knowledge != nil {
+		c.World.Knowledge.MarkUsed(player.PortablePortalItemSourceID, 0)
+	}
 	return err
 }
 
@@ -875,7 +914,13 @@ func (c *UseScannerItemCommand) Execute() error {
 		targetGrid = c.World.CurrentGridID
 	}
 
+	before := knowledgeSnapshot(c.World, false, false)
 	err = c.World.TriggerScannerEffect(targetGrid, item.GetCumulationLevel())
+	// Le scanner a un effet observable même sans delta de jauge.
+	after := knowledgeSnapshot(c.World, err == nil, err != nil)
+	if c.World.Knowledge != nil {
+		c.World.Knowledge.EvaluateUseOutcome(item.SourceID, item.GetCumulationLevel(), before, after)
+	}
 	if err != nil {
 		return fmt.Errorf("échec de l'effet de scan : %w", err)
 	}
@@ -931,7 +976,12 @@ func (c *UseLootItemCommand) Execute() error {
 		return fmt.Errorf("les conditions d'utilisation pour %s ne sont pas remplies (aucune pile trouvée ?)", item.Name)
 	}
 
+	before := knowledgeSnapshot(c.World, false, false)
 	messageKey, messageArgs, errAbility := ability.Execute(c.World, item.GetCumulationLevel())
+	after := knowledgeSnapshot(c.World, errAbility == nil && isClearEffectMessage(messageKey), errAbility != nil)
+	if c.World.Knowledge != nil {
+		c.World.Knowledge.EvaluateUseOutcome(item.SourceID, item.GetCumulationLevel(), before, after)
+	}
 	if errAbility != nil {
 		return errAbility
 	}

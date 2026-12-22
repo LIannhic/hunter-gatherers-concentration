@@ -666,10 +666,12 @@ func (r *BoardRenderer) Render(screen *ebiten.Image, world *domain.World) {
 			r.playmatSnapshot = ebiten.NewImage(snapW, snapH)
 		}
 		r.playmatSnapshot.Clear()
-		subImg := screen.SubImage(image.Rect(int(ui.PlaymatX), int(ui.PlaymatY), int(ui.PlaymatX)+int(ui.PlaymatW), int(ui.PlaymatY)+int(ui.PlaymatH))).(*ebiten.Image)
 		op := &ebiten.DrawImageOptions{}
-		op.GeoM.Translate(float64(ui.QuakePadding), float64(ui.QuakePadding))
-		r.playmatSnapshot.DrawImage(subImg, op)
+		op.GeoM.Translate(
+			float64(ui.QuakePadding-int(ui.PlaymatX)),
+			float64(ui.QuakePadding-int(ui.PlaymatY)),
+		)
+		r.playmatSnapshot.DrawImage(screen, op)
 	}
 }
 
@@ -783,12 +785,12 @@ func (r *BoardRenderer) renderEffectsOver(screen *ebiten.Image, world *domain.Wo
 // =========================================================================
 
 func (r *BoardRenderer) renderPlaymat(screen *ebiten.Image, world *domain.World) {
-	vector.StrokeRect(screen, ui.PlaymatX, ui.PlaymatY, ui.PlaymatW, ui.PlaymatH, 1, color.RGBA{100, 100, 100, 255}, true)
+	r.drawRectStroke(screen, ui.PlaymatX, ui.PlaymatY, ui.PlaymatW, ui.PlaymatH, 1, color.RGBA{100, 100, 100, 255})
 
 	// Assombrissement du reste de la zone de départ quand la navigation est ouverte
 	// (signaux visuels sans texte pour attirer l'attention sur les sorties)
 	if world.DreamPlane != nil && world.CurrentGridID == world.DreamPlane.StartZoneID && world.IsNavigationOpen(world.CurrentGridID) {
-		vector.FillRect(screen, float32(ui.PlaymatX), float32(ui.PlaymatY), float32(ui.PlaymatW), float32(ui.PlaymatH), color.RGBA{0, 0, 0, 80}, true)
+		r.drawSolidRect(screen, ui.PlaymatX, ui.PlaymatY, ui.PlaymatW, ui.PlaymatH, color.RGBA{0, 0, 0, 80})
 	}
 
 	r.renderExitTiles(screen, ui.ExitNorthX, ui.ExitNorthY, board.North, world, false, false)
@@ -805,6 +807,25 @@ func (r *BoardRenderer) renderActionButtons(screen *ebiten.Image, world *domain.
 	for i := 0; i < 4; i++ {
 		r.renderSingleButton(screen, states[i], world)
 	}
+}
+
+func (r *BoardRenderer) drawSolidRect(dst *ebiten.Image, x, y, w, h float32, clr color.Color) {
+	pixel := r.assets.GetImage("white")
+	if pixel == nil || w <= 0 || h <= 0 {
+		return
+	}
+	op := &ebiten.DrawImageOptions{}
+	op.GeoM.Scale(float64(w), float64(h))
+	op.GeoM.Translate(float64(x), float64(y))
+	op.ColorScale.ScaleWithColor(clr)
+	dst.DrawImage(pixel, op)
+}
+
+func (r *BoardRenderer) drawRectStroke(dst *ebiten.Image, x, y, w, h, thickness float32, clr color.Color) {
+	r.drawSolidRect(dst, x, y, w, thickness, clr)
+	r.drawSolidRect(dst, x, y+float32(h-thickness), w, thickness, clr)
+	r.drawSolidRect(dst, x, y, thickness, h, clr)
+	r.drawSolidRect(dst, x+float32(w-thickness), y, thickness, h, clr)
 }
 
 func (r *BoardRenderer) renderSingleButton(screen *ebiten.Image, s actionbuttons.ButtonState, world *domain.World) {
@@ -825,7 +846,7 @@ func (r *BoardRenderer) renderSingleButton(screen *ebiten.Image, s actionbuttons
 	x, y := float32(s.CurrentX), float32(s.CurrentY)
 	w, h := float32(s.Width), float32(s.Height)
 
-	vector.FillRect(screen, x, y, w, h, bgColor, true)
+	r.drawSolidRect(screen, x, y, w, h, bgColor)
 
 	if s.FillProgress > 0 {
 		fillW := w * float32(s.FillProgress)
@@ -851,7 +872,7 @@ func (r *BoardRenderer) renderSingleButton(screen *ebiten.Image, s actionbuttons
 		} else {
 			fillColor = color.RGBA{100, 80, 150, 160}
 		}
-		vector.FillRect(screen, x, y, fillW, h, fillColor, true)
+		r.drawSolidRect(screen, x, y, fillW, h, fillColor)
 	}
 
 	var borderColor color.Color
@@ -864,7 +885,7 @@ func (r *BoardRenderer) renderSingleButton(screen *ebiten.Image, s actionbuttons
 	} else {
 		borderColor = color.RGBA{80, 80, 80, 255}
 	}
-	vector.StrokeRect(screen, x, y, w, h, 1, borderColor, true)
+	r.drawRectStroke(screen, x, y, w, h, 1, borderColor)
 
 	var labelColor color.Color = color.White
 	if s.IsAgnosia {
@@ -906,19 +927,19 @@ func (r *BoardRenderer) renderSingleButton(screen *ebiten.Image, s actionbuttons
 		} else if s.IsAtaxia {
 			indicatorColor = color.RGBA{240, 170, 90, 200}
 		}
-		vector.FillRect(screen, ix, iy, float32(ui.ButtonIconSize), float32(ui.ButtonIconSize), indicatorColor, true)
+		r.drawSolidRect(screen, ix, iy, float32(ui.ButtonIconSize), float32(ui.ButtonIconSize), indicatorColor)
 	}
 
 	// --- CADRES D'ICÔNES POUR LES TUILES RÉVÉLÉES ---
 	// Cadre de gauche (1ère tuile)
 	leftFrameX := x + float32(ui.ButtonIconLeftRelativeX)
 	leftFrameY := y + float32(ui.ButtonIconRelativeY)
-	vector.StrokeRect(screen, leftFrameX, leftFrameY, float32(ui.ButtonIconSize), float32(ui.ButtonIconSize), 1, borderColor, true)
+	r.drawRectStroke(screen, leftFrameX, leftFrameY, float32(ui.ButtonIconSize), float32(ui.ButtonIconSize), 1, borderColor)
 
 	// Cadre de droite (2ème tuile) - se superpose à l'indicateur d'activation
 	rightFrameX := x + float32(ui.ButtonIconRelativeX)
 	rightFrameY := y + float32(ui.ButtonIconRelativeY)
-	vector.StrokeRect(screen, rightFrameX, rightFrameY, float32(ui.ButtonIconSize), float32(ui.ButtonIconSize), 1, borderColor, true)
+	r.drawRectStroke(screen, rightFrameX, rightFrameY, float32(ui.ButtonIconSize), float32(ui.ButtonIconSize), 1, borderColor)
 
 	// Rendu des icônes — géré par le système d'animation
 	animButtonID := r.AnimatingButtonID()
@@ -2341,8 +2362,10 @@ func (r *BoardRenderer) renderQuakeEffects(screen *ebiten.Image, gridID string, 
 		angle = -angle
 	}
 
-	centerX := float32(0.5)
-	centerY := float32(0.5)
+	// Le playmat est placé à x=QuakePadding dans le snapshot. Le pivot demandé
+	// est décalé d'une tuile vers la droite depuis le centre du playmat.
+	centerX := float32((float64(ui.QuakePadding) + float64(ui.PlaymatW)/2 + ui.TileSize) / float64(snapW))
+	centerY := float32((float64(ui.QuakePadding) + float64(ui.PlaymatH)/2) / float64(snapH))
 	resolution := []float32{float32(snapW), float32(snapH)}
 	ghostSize := []float32{float32(snapW), float32(snapH)}
 

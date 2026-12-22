@@ -8,6 +8,7 @@ import (
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/creature"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/entity"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/event"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/knowledge"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/meta"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/player"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/resource"
@@ -32,6 +33,9 @@ type World struct {
 
 	// Meta progression
 	Hub *meta.Hub
+
+	// Mémoire des butins (états persistants, indépendants du rendu)
+	Knowledge *knowledge.Memory
 
 	// Player logic
 	Player *player.Player
@@ -253,6 +257,7 @@ func NewWorld() *World {
 		CreatureFactory:      creature.NewFactory(),
 		ResourceFactory:      resource.NewFactory(),
 		Hub:                  meta.NewHub(),
+		Knowledge:            knowledge.NewMemory(),
 		Player:               p,
 		playerPosition:       nil, // Position indéterminée jusqu'à ce qu'une tuile soit retournée
 		playerOnBoard:        true,
@@ -296,6 +301,10 @@ func NewWorld() *World {
 			DisabledEffects: make(map[string]bool),
 		},
 	}
+
+	// Le portail portable est la seule connaissance maîtrisée au départ :
+	// c'est son dernier recours pour qu'il puisse quitter les éclats de plan.
+	w.Knowledge.Force(player.PortablePortalItemSourceID, knowledge.StateMastered, 0)
 
 	// Initialise la grille d'inventaire
 	// 3 colonnes, 10 lignes pour 30 slots par défaut
