@@ -9,6 +9,7 @@ import (
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/creature"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/entity"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/event"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/knowledge"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/meta"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/persistence"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/player"
@@ -84,6 +85,11 @@ type (
 	Family      = meta.Family
 	AssocEngine = association.Engine
 
+	// Knowledge (mémoire des butins)
+	Memory         = knowledge.Memory
+	KnowledgeEntry = knowledge.Entry
+	KnowledgeState = knowledge.State
+
 	// Persistence
 	SaveData = persistence.SaveData
 	SaveMeta = persistence.Metadata
@@ -157,6 +163,8 @@ var (
 	NewBus = event.NewBus
 
 	NewPlayer = player.New
+
+	NewMemory = knowledge.NewMemory
 
 	NewFamily          = meta.NewFamily
 	NewMetaProgression = meta.NewMetaProgression
