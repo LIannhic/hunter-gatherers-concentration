@@ -143,23 +143,25 @@ Le mode **Arcade** est un mode d'incursion rapide qui utilise une grille unique 
 | Piège | Piège | Global |
 | Portail Portable | Structure | Global (exclu en Arcade) |
 
-### Système d'Agressivité Modulaire (Nouveau)
+### Système d'Attaque par Révélation (par tuile)
 
-Chaque créature possède désormais une **Agressivité Totale** calculée dynamiquement, remplaçant la valeur statique précédente. Ce système modulaire permet aux créatures de réagir au comportement du joueur et à l'état du monde.
+Chaque créature possède une **Agressivité** calculée uniquement à partir du **nombre de révélations manuelles de cette tuile** et de la **difficulté** (`RevealAttackSystem`). Il n'y a **ni agressivité de base par espèce** ni facteurs dynamiques : toutes les espèces partagent la même règle, et deux créatures de la même espèce évoluent indépendamment (retourner l'une ne fait pas monter l'agressivité de l'autre).
 
-#### Composantes de l'Agressivité
-- **Base (AggressionBase)** : Valeur statique propre à l'espèce (ex: Shadowstalker 80, Lumifly 0).
-- **Facteurs Dynamiques (AggressionFactors)** : S'additionnent à la base pour former le total (plafonné à 100) :
-  - **Révélations (reveals)** : Chaque révélation manuelle par le joueur augmente l'agressivité. La tolérance dépend de la difficulté (`MaxSafeReveals`).
-  - **Patience (patience)** : Chaque mouvement de la créature augmente son énervement (+2%). Cogner un bord ou un obstacle est plus frustrant (+10% par rebond).
-  - **Inventaire (inventory)** : Porter des trophées d'une espèce énerve ses congénères (+50 par trophée).
-  - **Colère d'Espèce (species_anger)** : Voir des congénères révélés augmente l'agressivité (+20 par congénère).
-  - **Facteurs Spécifiques** :
-    - **Singe Mousse (moss_monkey)** : Proportion de cases vides sur la grille. Ignoré par le facteur patience.
-    - **Lumifly** : Présence d'une Dreamberry toxique (stade 4) dans les 8 cases voisines (agressivité 100 immédiate).
+#### Calcul de l'Agressivité
+- Seules les révélations explicites du joueur (`TileRevealed`, `reason: "player_action"`) incrémentent `Behavior.RevealCount` de l'entité concernée.
+- Chaque révélation ajoute `100 / (MaxSafeReveals + 1)` % d'agressivité, plafonnée à 100 :
+
+| Difficulté | MaxSafeReveals | Par révélation | Attaque à la |
+|------------|----------------|----------------|--------------|
+| Easy | 3 | 25 % | 4e révélation |
+| Normal / Arcade | 2 | ~33 % | 3e révélation |
+| Hard | 1 | 50 % | 2e révélation |
+| Insane | 0 | 100 % | 1re révélation |
+
+- Le compteur suit l'entité tant qu'elle existe (y compris si elle change de case), et reste cumulatif au fil des révélations.
 
 #### Seuil d'Attaque et Effets Logiques
-Lorsqu'une créature est révélée (fin d'animation de flip), si son **Agressivité Totale ≥ 100**, elle déclenche une **Attaque Immédiate** (Lunge) :
+Lorsqu'une créature est révélée (fin d'animation de flip `AnimationEnded`, état `Revealed`), si son **Agressivité ≥ 100**, elle déclenche une **Attaque Immédiate** (Lunge) :
 - Vérifie si le joueur est dans sa **Zone de Menace** (même logique que l'ancienne Confrontation).
 - **Condition de Succès** : Les dégâts et effets ne s'appliquent que si l'attaque **touche** le joueur. Si l'attaque ne touche pas, le joueur n'a rien.
 - Inflige **10 dégâts physiques** (sauf si *Grâce* active).
@@ -174,7 +176,9 @@ Lorsqu'une créature est révélée (fin d'animation de flip), si son **Agressiv
 - Publie l'événement `CreatureAttacked` pour l'animation et `PlayerDamaged` pour le HUD.
 
 #### Feedback Visuel
-Sur les tuiles révélées, une **barre d'agressivité** (orange → rouge) s'affiche en bas de la créature, permettant d'anticiper le danger.
+Sur les tuiles révélées, une **barre d'agressivité** (orange → rouge) s'affiche en bas de la créature, permettant d'anticiper le danger à partir des révélations déjà effectuées.
+
+> **Note** : l'ancien `AggressionSystem` (agressivité modulaire : base par espèce, patience, inventaire, colère d'espèce, cas spéciaux) reste présent dans le code mais n'est plus enregistré dans `Engine`, afin de pouvoir être réactivé ultérieurement.
 
 ---
 
@@ -213,11 +217,11 @@ Chaque créature possède une **Zone de Menace** (directions qu'elle attaque).
 - **Animation de Lunge** : Lors du dévoilement (Hidden -> Revealed), la créature effectue une translation brusque de quelques pixels vers sa zone de menace, suivie d'un retour lent à sa position initiale.
 - **Indicateurs de Menace** : Durant cette animation, des demi-cercles blancs (Intention de Menace) apparaissent entre la créature et les cases qu'elle menace. Ces indicateurs s'affichent même si la cible est en dehors de la grille (sur le tapis de jeu).
 
-#### Nouveau : Attaque par Agressivité (Remplace l'ancienne Confrontation)
-L'attaque ne se déclenche plus systématiquement à la révélation. Elle est désormais conditionnée par le **Système d'Agressivité** :
-1. Le joueur révèle une créature.
-2. L'**AggressionSystem** incrémente le compteur de révélations de cette créature.
-3. À la fin de l'animation de flip (`AnimationEnded`), si **Agressivité Totale ≥ 100** :
+#### Attaque par Agressivité (Remplace l'ancienne Confrontation)
+L'attaque ne se déclenche plus systématiquement à la révélation. Elle est désormais conditionnée par le **Système d'Attaque par Révélation** :
+1. Le joueur révèle une créature (`reason: "player_action"`).
+2. Le **RevealAttackSystem** incrémente le compteur de révélations de cette tuile et recalcule son agressivité selon la difficulté (sans agressivité de base ni facteurs).
+3. À la fin de l'animation de flip (`AnimationEnded`), si **Agressivité ≥ 100** :
    - Vérification de la **Zone de Menace** (même logique qu'avant).
    - Si le joueur est menacé : **10 dégâts physiques** (sauf *Grâce* active).
    - Effets visuels spécifiques à l'espèce (Blur Shadowstalker, Bulle Lumifly).
@@ -249,17 +253,17 @@ Pour rompre le rythme classique du Memory et simuler l'urgence de la survie en p
 
 ### Paramètres de Difficulté Étendus
 
-La difficulté influence désormais aussi le système d'agressivité :
+La difficulté détermine le seuil d'attaque par révélation :
 
-| Difficulté | Timer | Max Révélations Sûres | Multiplicateur Agressivité |
-|------------|-------|----------------------|----------------------------|
-| **Easy**   | 15s   | 3                    | 0.5x                       |
-| **Normal** | 10s   | 2                    | 1.0x                       |
-| **Hard**   | 5s    | 1                    | 1.5x                       |
-| **Insane** | 5s    | 0 (attaque immédiate)| 2.0x                       |
+| Difficulté | Timer | Max Révélations Sûres | Attaque à la | Multiplicateur Agressivité |
+|------------|-------|----------------------|--------------|----------------------------|
+| **Easy**   | 15s   | 3                    | 4e           | 0.5x (inactif)             |
+| **Normal** | 10s   | 2                    | 3e           | 1.0x (inactif)             |
+| **Hard**   | 5s    | 1                    | 2e           | 1.5x (inactif)             |
+| **Insane** | 5s    | 0 (attaque immédiate)| 1re          | 2.0x (inactif)             |
 
-- **Max Révélations Sûres** : Nombre de fois qu'une créature peut être révélée avant d'atteindre 100% d'agressivité (formule : `100 / (MaxSafeReveals + 1)` par révélation).
-- **Multiplicateur Agressivité** : Appliqué au total final (Base + Facteurs) avant plafonnement à 100.
+- **Max Révélations Sûres** : Nombre de révélations sûres par tuile créature avant d'atteindre 100 % d'agressivité (formule : `100 / (MaxSafeReveals + 1)` par révélation manuelle de cette entité).
+- **Multiplicateur Agressivité** (`AggressionMult`) : champ de `DifficultySettings` conservé mais non appliqué par le système actuel.
 
 ### Gestion du Temps (Time Scaling)
 
@@ -598,7 +602,7 @@ Le joueur dispose d'un indicateur visuel persistant montrant sa position actuell
 
 ### Bestiaire
 
-| Créature | Biome | Déclencheur | Navigation | Mode | Collision | Agressivité Base | Description |
+| Créature | Biome | Déclencheur | Navigation | Mode | Collision | Agressivité Base (inactive) | Description |
 ----------|-------|-------------|------------|------|-----------|------------------|-------------|
 | **Lumifly** | Global | Auto | Attraction (baie) | Over | Glisse | 0 | Insecte lumineux qui vole au-dessus du plateau. Régresse les plantes (décrémente leur stade) au lieu de les polliniser. S'énerve près de Dreamberries toxiques. |
 | **Shadowstalker** | Global | Proximité (4) | Attraction joueur | Swap | Rebond | 80 | Prédateur qui chasse discrètement le joueur. Échange de place avec la cible (swap validé : pas de doublon créature/ressource). |
