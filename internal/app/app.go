@@ -516,7 +516,6 @@ func (app *Application) resolveTooltip(x, y int) (tooltip.Target, tooltip.Conten
 	if idx := app.HUD.InventorySlotAt(x, y); idx >= 0 {
 		item := app.World.Player.Inventory.Items[idx]
 		if item != nil {
-			app.DebugWindow.SetKnowledgeSource(item.SourceID, item.GetCumulationLevel())
 			t := tooltip.Target{Kind: tooltip.KindLoot, ID: item.SourceID, Index: idx}
 			return t, app.TooltipProvider.Build(t, ctx)
 		}
@@ -1033,15 +1032,18 @@ func (app *Application) updatePlaying() error {
 		app.World.Debug.Visible = !app.World.Debug.Visible
 	}
 
-	if app.World.Debug.Visible {
+	debugVisible := app.World.Debug.Visible
+	if debugVisible {
 		if app.Input.IsJustPressed() {
 			mx, my := app.Input.GetInteractionPosition()
 			if app.DebugWindow.HandleClick(mx, my) {
 				return nil
 			}
 		}
-		// On ne traite pas les autres inputs si la fenêtre de debug est ouverte et qu'elle a consommé le clic
-		// mais on laisse passer le reste pour permettre de voir les effets en temps réel.
+		// La console F12 est modale : aucun input de jeu ne doit passer derrière elle.
+		// Les effets temps réel sont laissés actifs (Engine.UpdateFrame ci-dessous),
+		// mais les actions joueur sont consommées ici.
+		app.HUD.SetPotentialCosts(0, 0, 0, 0, 0)
 	}
 
 	// Calcul du delta-temps (dt)
@@ -1066,10 +1068,14 @@ func (app *Application) updatePlaying() error {
 	// On utilise un temps de frame fixe : en zone de portail le dt de jeu vaut 0,
 	// ce qui empêcherait le délai d'apparition de progresser.
 	if app.TooltipRenderer != nil {
-		mx, my := app.Input.GetInteractionPosition()
-		target, content := app.resolveTooltip(mx, my)
-		app.lastTooltip = target
-		app.TooltipRenderer.Update(1.0/60.0, target, content, mx, my)
+		if app.World.Debug.Visible {
+			app.TooltipRenderer.Clear()
+		} else {
+			mx, my := app.Input.GetInteractionPosition()
+			target, content := app.resolveTooltip(mx, my)
+			app.lastTooltip = target
+			app.TooltipRenderer.Update(1.0/60.0, target, content, mx, my)
+		}
 	}
 
 	// Met à jour les animations d'icônes des boutons d'action
@@ -1098,6 +1104,11 @@ func (app *Application) updatePlaying() error {
 		if app.HUD.HandleClick(mx, my) {
 			newSelectedIdx := app.HUD.GetSelectedLootIndex()
 			app.Input.SetPortablePortalMode(app.HUD.IsPortablePortalSelected())
+			if newSelectedIdx >= 0 {
+				if selectedItem := app.HUD.GetSelectedLootItem(); selectedItem != nil {
+					app.DebugWindow.SetKnowledgeSource(selectedItem.SourceID, selectedItem.GetCumulationLevel())
+				}
+			}
 
 			if prevSelectedIdx == newSelectedIdx && newSelectedIdx != -1 {
 				selectedItem := app.HUD.GetSelectedLootItem()
@@ -1154,22 +1165,26 @@ func (app *Application) updatePlaying() error {
 		}
 	}
 
-	if inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonRight) {
-		if app.HUD.HandleRightClick(mx, my) {
-			return nil
+	if !debugVisible {
+		if inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonRight) {
+			if app.HUD.HandleRightClick(mx, my) {
+				return nil
+			}
 		}
+
+		app.HUD.HandleScroll(mx, my)
+
+		err := app.Input.Update()
+
+		if app.World.Player.Stats.Level > oldLevel {
+			fmt.Printf("[PROGRES] LevelUp détecté en fin de frame ! Niveau %d\n", app.World.Player.Stats.Level)
+			app.World.EventBus.Publish(event.NewLevelUpEvent(app.World.Player.Stats.Level))
+		}
+
+		return err
 	}
 
-	app.HUD.HandleScroll(mx, my)
-
-	err := app.Input.Update()
-
-	if app.World.Player.Stats.Level > oldLevel {
-		fmt.Printf("[PROGRES] LevelUp détecté en fin de frame ! Niveau %d\n", app.World.Player.Stats.Level)
-		app.World.EventBus.Publish(event.NewLevelUpEvent(app.World.Player.Stats.Level))
-	}
-
-	return err
+	return nil
 }
 
 // updateGameOver gère les clics et interactions sur l'écran d'échec.

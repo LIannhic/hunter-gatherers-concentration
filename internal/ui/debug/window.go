@@ -101,12 +101,18 @@ func (dw *DebugWindow) Render(screen *ebiten.Image) {
 }
 
 func (dw *DebugWindow) memoryButtonRect(i int) (x, y, w, h float32) {
-	return dw.x + 450 + float32(i*62), dw.y + 330, 58, 20
+	column := i % 3
+	row := i / 3
+	return dw.x + 20 + float32(column*62), dw.y + 505 + float32(row*28), 58, 20
+}
+
+func (dw *DebugWindow) memoryAlterationRect() (x, y, w, h float32) {
+	return dw.x + 20, dw.y + 565, 100, 20
 }
 
 func (dw *DebugWindow) renderMemory(screen *ebiten.Image) {
-	startX := dw.x + 450
-	startY := dw.y + 305
+	startX := dw.x + 20
+	startY := dw.y + 475
 	textutil.Draw(screen, "MEMORY / LOOT", int(startX), int(startY), color.RGBA{255, 255, 0, 255})
 	label := "source: " + dw.knowledgeSource
 	if dw.knowledgeSource == "" {
@@ -121,7 +127,7 @@ func (dw *DebugWindow) renderMemory(screen *ebiten.Image) {
 		textutil.Draw(screen, i18n.T("debug.memory."+strings.ToLower(string(state))), int(x)+3, int(y)+15, color.White)
 	}
 
-	x, y, w, h := startX, startY+58, float32(100), float32(20)
+	x, y, w, h := dw.memoryAlterationRect()
 	vector.DrawFilledRect(screen, x, y, w, h, color.RGBA{90, 60, 40, 255}, true)
 	vector.StrokeRect(screen, x, y, w, h, 1, color.RGBA{220, 150, 80, 255}, true)
 	textutil.Draw(screen, "ROLL ALTER.", int(x)+3, int(y)+15, color.White)
@@ -341,7 +347,8 @@ func (dw *DebugWindow) handleClickMemory(mx, my float32) {
 			return
 		}
 	}
-	if dw.isInside(mx, my, dw.x+450, dw.y+363, 100, 20) {
+	x, y, w, h := dw.memoryAlterationRect()
+	if dw.isInside(mx, my, x, y, w, h) {
 		dw.world.Knowledge.SimulateAlteration(dw.knowledgeSource, knowledge.SeverityMild)
 	}
 }
