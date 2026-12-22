@@ -19,7 +19,7 @@ Le jeu utilise un gestionnaire de traductions simple basé sur des fichiers JSON
 // Récupère la traduction d'une clé
 text := i18n.T("menu.title")           // Retourne "Hunter Gatherers Concentration" (en)
 // Avec arguments de formatage
-text := i18n.T("hud.confrontation", 10) // Retourne "CONFRONTATION! -10 HP"
+text := i18n.T("hud.confrontation", 5) // Retourne "CONFRONTATION! -5 HP"
 ```
 
 Le système applique un fallback :
