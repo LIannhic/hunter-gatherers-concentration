@@ -95,6 +95,21 @@ type Rect struct {
 	X, Y, W, H int
 }
 
+// OptionAt retourne le niveau de difficulté sous le curseur, ou "".
+func (d *DifficultySelection) OptionAt(mx, my int) meta.DifficultyLevel {
+	if !d.visible {
+		return ""
+	}
+	baseY := int(d.y) + 70
+	for i, o := range d.options {
+		rect := Rect{X: int(d.x) + 50, Y: baseY + i*40, W: 300, H: 30}
+		if mx >= rect.X && mx <= rect.X+rect.W && my >= rect.Y && my <= rect.Y+rect.H {
+			return o
+		}
+	}
+	return ""
+}
+
 // HandleClick retourne (level, ok) si une option est cliquée.
 func (d *DifficultySelection) HandleClick(mx, my int) (meta.DifficultyLevel, bool) {
 	if !d.visible {

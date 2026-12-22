@@ -2,9 +2,11 @@ package system
 
 import (
 	"fmt"
+
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/board"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/entity"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/event"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/knowledge"
 )
 
 // System interface pour les systèmes ECS
@@ -74,6 +76,24 @@ func NewEngine(world *World) *Engine {
 	world.EventBus.SubscribeFunc(event.GridEntered, func(ev event.Event) {
 		gridID, _ := ev.Payload["grid_id"].(string)
 		prevSys.OnEnterGrid(world, gridID)
+	})
+
+	// L'amnésie est un effet temporaire : on snapshotte la mémoire à son début,
+	// puis on tente une résistance probabiliste à sa fin.
+	world.EventBus.SubscribeFunc(event.AmnesiaStarted, func(ev event.Event) {
+		if world.Knowledge != nil {
+			world.Knowledge.OnAmnesiaStart(world.Turn)
+		}
+	})
+	world.EventBus.SubscribeFunc(event.AmnesiaEnded, func(ev event.Event) {
+		if world.Knowledge == nil {
+			return
+		}
+		severity := knowledge.SeverityMild
+		if ev.SourceID == "void_bloom" {
+			severity = knowledge.SeverityStrong
+		}
+		world.Knowledge.OnAmnesiaEnd(world.Turn, severity)
 	})
 
 	return e
