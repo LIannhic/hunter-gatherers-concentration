@@ -97,6 +97,7 @@ Le domaine utilise une architecture **Entity-Component-System (ECS)** amélioré
   - **Transformation D4 Unifiée** : Les UVs des tuiles (face et dos) sont transformés par la D4 de l'entité, y compris pour les créatures et ressources. Les croix et silhouettes suivent la rotation/miroir. Le dos utilise un miroir horizontal supplémentaire (`1.0 - u`).
   - **Cumul (Merge)** : Les entités peuvent être fusionnées pour augmenter leur `CumulationLevel` (0 à 2+). Cela influence les règles de match et le rendu (échelle x1.15 par niveau + bordures concentriques colorées si révélé).
   - **Anti-Cheat** : Le `World` possède un flag `IsCheated` activé par l'usage de commandes de debug/navigation rapide, invalidant les scores Game Jolt (soumission de 0 XP).
+  - **Soumission Game Jolt** : `Application.submitScoreAndCloseSession(outcome)` est appelée sur toutes les fins (Victoire, Défaite, Fuite, Abandon via `ReturnToMenu`), avec `scoreMu` / `scoreSubmitted` / `escapeUsed` / `scoreDone` pour garantir une soumission unique et sans course. `formatGameJoltScore()` produit `"<XP> XP | <Difficulté> | <Issue>"` (≤ 50 caractères), `sort` reste le score numérique ; `ScoreAdd` puis `SessionClose()` s'enchaînent dans une goroutine, avec attente bornée à 2 s au retour au menu. `client.go` reste inchangé.
 
 - **Systems** : Mettent à jour l'état du monde via l'**Engine** (`engine.go`).
   - **Engine** : Chef d'orchestre du domaine. Il sépare la logique en trois cycles :
@@ -115,7 +116,7 @@ Le domaine utilise une architecture **Entity-Component-System (ECS)** amélioré
 
 - **CreatureAttackEffectSystem** : Centralise les conséquences logiques mondiales des attaques réussies. S'abonne à `CreatureAttacked` et applique des changements permanents ou majeurs au monde (ex: rotation de grille du Stonewarden, déclenchement des troubles cognitifs Aphasia, Ataxia, Agnosia, Amnesia, Vertigo — uniquement si `hit_target` présent dans le payload, i.e. attaque qui touche le joueur).
 
-- **ComboSystem** (Priority 10) : Gère le système de combo (associations consécutives). S'abonne à `TileMatched` pour incrémenter le compteur et calculer la juiciness (1-5). S'abonne à `TileMerged` pour publier un message sans incrémenter. S'abonne à `PlayerDamaged` pour réinitialiser le combo en cas d'erreur (`invalid_match`, `skipped_valid_match`). Publie `ComboTriggered` via `PublishImmediate` (sinon perdu dans `ProcessQueue`). Le message est rendu par le HUD dans la `ComboZone` (270×40px, en haut à droite) avec un fond coloré par niveau, un outline noir 8-directions, et un slide-in depuis la droite.
+- **ComboSystem** (Priority 10) : Gère le système de combo (associations consécutives). S'abonne à `TileMatched` pour incrémenter le compteur et calculer la juiciness (1-5), sauf pour une paire de pièges (`entity_type == "trap"` / `trap_neutralization`) qui maintient le combo à son niveau actuel sans bonus ni reset (affichage rafraîchi via `ComboTriggered("TRAP!")`) ; `DiscardTrapCommand` (RETIRER / TAKE OFF) appelle `Engine.ResetCombo()` et brise le combo. S'abonne à `TileMerged` pour publier un message sans incrémenter. S'abonne à `PlayerDamaged` pour réinitialiser le combo en cas d'erreur (`invalid_match`, `skipped_valid_match`). Publie `ComboTriggered` via `PublishImmediate` (sinon perdu dans `ProcessQueue`). Le message est rendu par le HUD dans la `ComboZone` (270×40px, en haut à droite) avec un fond coloré par niveau, un outline noir 8-directions, et un slide-in depuis la droite.
 
 - **Animations Organiques** :
   - **Propagation (Division Cellulaire)** : Lorsqu'une ressource se multiplie, une animation de type `propagate` est déclenchée. Elle simule une division organique en deux phases :
@@ -147,7 +148,7 @@ Le domaine utilise une architecture **Entity-Component-System (ECS)** amélioré
 
 - **Mode Arcade** :
   - `IsArcade bool` : Indique si la partie est en mode Arcade (grille unique BiomeDefault, pas de navigation).
-  - **SpawnPairs(gridID, pairCount)** : Ajoute des paires de manière progressive. Pool étendu avec toutes les créatures et ressources exclusives de tous les biomes (19 types).
+  - **SpawnPairs(gridID, pairCount)** : Ajoute des paires de manière progressive. Pool étendu avec toutes les créatures et ressources exclusives de tous les biomes (17 types : 9 créatures + 8 ressources, pièges exclus).
   - **HasValidPair(gridID)** : Vérifie s'il existe au moins une paire valide dans la grille (utilisé pour la détection d'impossibilité).
   - **GridRefilled** : Événement publié lors du remplissage progressif de la grille.
 
@@ -193,6 +194,7 @@ if revealCmd.CanExecute() {
 - `RevealTileCommand` : Révèle une entité, met à jour la position périphérique du joueur.
 - `MatchTilesCommand` : Tente d'appairer deux entités identiques de même niveau de cumul. Applique la **Matrice de Dégâts** (pénalité si match invalide ou skip de match valide). Pour le moment, seul l'appairage par similarité est actif.
 - `MergeTilesCommand` : Fusionne deux entités identiques normales en une seule version cumulée.
+- `DiscardTrapCommand` : Retire un piège révélé isolé pour **3 mana + 1 sanité** (`CanExecute` vérifie la disponibilité des ressources). Déclenché par le bouton `BtnTakeOff` ou le second clic sur le piège.
 - `SwitchGridCommand` : Change de grille active.
 - `UsePortablePortalCommand` : Active un portail portable pour créer une zone de dégagement et extraire le joueur du plan
 
@@ -386,7 +388,7 @@ Toutes les fenêtres modales utilisent désormais un bouton de fermeture identiq
 Le mode Arcade est un mode de test rapide qui utilise une grille unique de type **BiomeDefault** (6x6) sans zone de départ/arrivée ni portail portable.
 
 #### Fonctionnalités
-- **Pool étendu** : Toutes les créatures et ressources exclusives de tous les biomes (Forest, Cave, Swamp, Desert) sont incluses, soit **19 types** au total.
+- **Pool étendu** : Toutes les créatures et ressources exclusives de tous les biomes (Forest, Cave, Swamp, Desert) sont incluses, soit **17 types** au total (9 créatures + 8 ressources, pièges exclus).
 - **Progressive Spawn** : Le mode commence avec **1 paire** initiale. Chaque match ou merge ajoute **+2 paires** supplémentaires.
 - **Détection d'impossibilité** : Si aucune paire valide n'existe dans la grille, le jeu se termine immédiatement (Game Over).
 - **Prévisualisation des nouvelles tuiles** : `SpawnPairs()` enregistre les positions dans `World.LastSpawnedTiles` et appelle `Engine.PreviewSpawnedTiles()`. Le lot est révélé puis masqué après `PreviewDuration` (3 s en Arcade, avec override F12). Si un lot est déjà actif, les positions sont fusionnées et le timer redémarre. Les tuiles nées de la propagation (`PropagationSystem`) ne sont pas concernées. Les boutons affichent `Cacher`/`Hide` avec la jauge cyan→ambre, et un End Turn/Skip clôt l'aperçu via `HidePreview()`. `SpawnPairs()` appelle `World.ClearPlayerPosition()` avant le spawn : `RevealAttackSystem.onAnimationEnded` peut toujours signaler une créature excédée, mais `triggerRevealAttack` ne trouve pas de cible et n'applique aucun dégât.
@@ -411,7 +413,6 @@ Le mode Arcade est un mode de test rapide qui utilise une grille unique de type 
 | Void Bloom | Ressource | Grotte |
 | Echo Crystal | Ressource | Marais |
 | Sand Core | Ressource | Désert |
-| Piège | Piège | Global |
 
 #### Événement GridRefilled
 
@@ -617,7 +618,7 @@ Variantes de couleur générées pour l'animation : `tile_exit_green_*`, `tile_e
 
 Le jeu utilise une résolution logique fixe de **1280x720**. L'interface est divisée en plusieurs zones gérées par le `HUD` :
 - **`ui/layout.go`** : Constantes de disposition et types UI partagés (ex: `TileActionState` pour les cadres d'action).
-- **Portrait** (270x270) : Affiche les statistiques du personnage, les contrôles et le contenu dynamique de la zone.
+- **Portrait** (270x270) : Affiche les statistiques du personnage, les contrôles (CLIC / H / F12, sans les rappels WASD et SPACE) et le contenu dynamique de la zone. En bas du cadre (baseline `PortraitH - 12`), l'indicateur d'objectif (`objective.pairs`) montre le seuil de paires requis pour ouvrir la navigation et la progression `d/X`, calculés par `World.RequiredPairsForNavigation()` ; `World.InitObjectivePairTarget()` fige `Grid.ObjectivePairTarget` à l'entrée de la zone (`SetCurrentGridFrom`) avec `ceil(NavThreshold * N / (1 + NavThreshold))` (`N = remaining + 2 * MatchedTargetsCount`), si bien que propagation et changement de difficulté n'altèrent pas l'objectif en cours de zone Aventure. En **Arcade** uniquement (grille unique sans changement de zone, `NavigationForcedOpen = false` et plateaux `Hidden|Blocked`), `InitObjectivePairTarget()` fixe le seuil aux paires disponibles (`(créatures + ressources) / 2`, pièges exclus) et `SpawnPairs()` remet `MatchedTargetsCount` à 0 puis réévalue le seuil à chaque ajout de paires ; ni un appariement de 2 pièges ni un retrait individuel (`DiscardTrapCommand`) ne font monter `MatchedTargetsCount` (paire initiale, +2 après match/merge, refill) ; la propagation seule ne modifie ni l'un ni l'autre entre deux spawns. Le seuil n'est pas plafonné à `done`, ce qui permet d'afficher `4/3`, `5/3`. `MatchedTargetsCount` vaut +1 par match ou fusion de 2 tuiles. L'infobulle de la minicarte (`Provider.minimap()`) compte les plateaux de navigation révélés **et connectés** dans `DreamPlane.Connections` (1 par direction, pas 1 par tuile).
 - **Inventaire** (270x420) : Grille 3x4 pour les objets récoltés.
 - **Playmat** (700x700) : Zone centrale contenant le plateau de jeu (525x525), les boutons d'action et les indicateurs de sortie.
 - **Gauges** (270x420) : Barres verticales de Santé, Mana et Santé Mentale.
@@ -637,8 +638,10 @@ Séparation des responsabilités :
   - **Barre d'Agressivité** : Sur les créatures révélées (`Aggression > 0`), dessine une barre horizontale (40x4px) en bas de la tuile reflétant la pression issue des révélations de cette entité. Couleur dégradée : Orange (faible) → Rouge (100%). Fond semi-transparent noir.
   - **Cadres d'Action** : Rendu des cadres colorés (`StrokeRect` 3px) via `RenderTileActionFrame()` et `RenderExitTileActionFrame()`. Couleurs : Vert (interactive), Rouge (impossible), Orange (indisponible). Cadre permanent sur la 1ère tuile révélée, au survol pour les autres. Les tuiles de sortie (navigation) utilisent la même logique colorée avec `computeExitTileActionState()` : rouge si navigation scellée, orange si tuile révélée en attente de paire, verte si retournable ou navigable.
 - **Input**: Capture les événements (clavier, souris, tactile), gère la navigation entre les zones et les raccourcis clavier. 
-  - **Unification Cross-Platform** : Utilise `GetInteractionPosition()` (priorise le tactile sur le curseur) et `IsJustPressed()` / `IsJustReleased()` pour garantir une réactivité identique entre Desktop et WASM/Mobile.
-  - **Interactions Tactiles** : Supporte le défilement de l'inventaire par glissement (Drag-to-scroll) et l'appui long pour la suppression.
+  - **Unification Cross-Platform** : `GetInteractionPosition()` (tactile prioritaire) à l'appui, `GetReleasePosition()` au relâchement, avec `IsJustPressed()` / `IsJustReleased()` pour une réactivité identique entre Desktop et WASM/Mobile. Aucun clic droit.
+  - **Relâchement tactile fiable** : à la frame du relâchement `ebiten.TouchIDs()` est vide et `CursorPosition()` peut valoir `(-1,-1)` ou `(0,0)` ; `GetReleasePosition()` lit `inpututil.TouchPositionInPreviousTick()` pour un touch `just-released`, puis replie sur `touchLastScreenX/Y` (dernière position valide du geste suivi). Un tap dont l'appui et le relâchement arrivent sur la même frame est exécuté sans être perdu. `hasPointerPosition` évite toute action fantôme à l'origine.
+  - **Interactions Tactiles** : défilement de l'inventaire par glissement (Drag-to-scroll, seuil 30 px) ; appui long (500 ms) = infobulle en mode utilisation, suppression directe de l'objet en mode suppression, neutralisé sur le X.
+  - **Mode suppression par le X** : `ui.DeleteLootButtonRect()` / `ui.IsDeleteLootButtonAt()` (`internal/ui/layout.go`) constituent la source unique de la zone du X qui recouvre géométriquement les slots d'inventaire. `HUD.HandleClick` teste le X avant les slots ; `BoardRenderer.ScreenToGrid` l'exclut de la résolution en case ; `input.Handler` isole le geste démarré sur le X (ni drag, ni appui long, ni action au relâchement). Cycle : X → sélection rouge des objets supprimables → X confirme ; X sans sélection = annulation. Plus de « supprimer tout ».
   - **Cadres d'Action** : Système hybride de feedback visuel sur les tuiles et les sorties de navigation. `computeTileActionState()` évalue l'état d'interaction (vert/rouge/orange) en croisant `isProcessing`, `TileState`, `ImmunityTurns`, animations de mouvement et mana. `computeExitTileActionState()` gère les sorties : rouge si navigation scellée, orange si tuile révélée en attente de paire, verte si retournable ou navigable. Rendu via `RenderTileActionFrame()` / `RenderExitTileActionFrame()` dans le renderer (cadre `StrokeRect` 3px). Cadre permanent sur la 1ère tuile révélée, au survol pour les autres.
 - **HUD**: Orchestre l'affichage des informations fixes et des fenêtres volantes (ex: Statistiques des zones).
   - **Système de Messages Défilants**: Gère deux zones de notification indépendantes (**Gauche** et **Droite**) avec des files d'attente prioritaires. Chaque message défile de droite à gauche deux fois avant de disparaître.
@@ -766,7 +769,7 @@ go test ./internal/domain/... -v
 |--------|--------|
 | Révéler tuile | Relâchement Clic gauche / Doigt (Plateau) |
 | Sélectionner tuile révélée | Relâchement Clic gauche / Doigt (Tuile révélée) |
-| Désélectionner / Annuler | Clic droit (Plateau) / Échap / Toggle (Mobile) |
+| Désélectionner / Annuler | Échap / Tap hors inventaire (annule le mode suppression) |
 | Skip (si 2 tuiles révélées) | Espace ou Bouton SKIP |
 | Fin de tour forcée | Espace (sans match en cours) ou Bouton TURN |
 | Naviguer entre les zones | Flèches ou ZQSD / WASD / Clic Sortie |
@@ -779,11 +782,18 @@ go test ./internal/domain/... -v
 
 | Action | Touche / Geste |
 |--------|--------|
-| Sélection Butin (Usage) | Relâchement Clic gauche / Tap (Inventaire) |
-| Utiliser Butin sélectionné | Re-Relâchement / Re-Tap (Inventaire) |
-| Sélection Suppression | Clic droit / Appui Long (0.5s) (Inventaire) |
-| Désélectionner Butin | Clic droit / Tap hors inventaire |
+| Sélection Butin (Usage) | Relâchement Clic gauche / Tap (Inventaire, hors mode suppression) |
+| Utiliser Butin sélectionné | Re-Relâchement / Re-Tap (Inventaire, hors mode suppression) |
+| Activer le mode suppression | Clic gauche / Tap sur le bouton **X** (Inventaire) |
+| Sélection pour suppression | Tap sur un objet supprimable en mode suppression (bordure rouge) |
+| Confirmer la suppression | 2e clic / Tap sur le **X** (supprime uniquement la sélection) |
+| Annuler le mode suppression | **X** sans sélection, ou Tap hors inventaire |
+| Suppression rapide (tactile) | Appui long (0,5 s) sur un objet en mode suppression (sans infobulle) |
+| Infobulle | Appui long (0,5 s) sur un objet en mode utilisation (survol à la souris) |
+| Désélectionner Butin | Tap hors inventaire |
 | Défilement Inventaire | Molette / Glissement (Drag) vertical |
+
+Le bouton **X** est isolé de la grille d'inventaire qu'il recouvre : aucune sélection d'usage, survol, appui long ou action au relâchement ne peut démarrer dessus. Le clic droit a été retiré.
 | Statistiques des zones | I |
 | Détails Inventaire | L |
 | Atlas des Assets (Toggle) | T |
@@ -797,9 +807,10 @@ go test ./internal/domain/... -v
 | Difficulté (E, N, H, I) | F1 à F4 |
 | Augmenter Combo (Cheat) | F10 |
 | Fenêtre de Debug (Console) | F12 |
-| Spawn entités (Debug ouvert) | S |
-| Spawn toutes créatures | Shift + S |
-| Spawn créature aléatoire | F9 |
+| Spawn 1 paire de créatures aléatoire | F9 |
+| Spawn 1 paire (console F12) | Bouton `SPAWN PAIR` |
+| Spawn toutes les paires de créatures autorisées | Bouton `ALL PAIRS` (console F12) |
+| Spawn entités filtrées par paires (+ tuile orpheline) | Bouton `FILTERED` (console F12) |
 | Nettoyer plateau (Cheat) | C |
 | Révéler tout (Cheat) | F5 |
 | Cacher tout (Cheat) | F6 |
@@ -808,6 +819,8 @@ go test ./internal/domain/... -v
 | Changer de grille active | 1 à 9 |
 | Retour menu / Abandon | \ ou Échap |
 | Remplir Inventaire (Debug) | B |
+
+Les spawns (`F9` et boutons `SPAWN PAIR` / `ALL PAIRS` / `FILTERED` de la console F12) passent par `findEmptyPositions(gridID, needed)` (`internal/app/app.go`) : toutes les cases requises sont réservées avant toute création, garantissant des paires sans apparition partielle. `spawnFilteredEntities` ignore les structures/portails (GetMatchID vide → non appairables) et ne spawn que créatures, ressources et pièges par paires, plus la tuile orpheline si le nombre de cases est impair. `sortedEntities` (console F12), `Debug.AllowedCreatures` (`NewWorld` et `ResetDefaults`) ne listent que ces 18 entités apparaissables. Dans la console F12, les boutons de spawn sont sous la liste des filtres et le panneau « MEMORY / LOOT » est décalé à `dw.x + 500`. `S` est réservé à la navigation Sud (`handleNavigationKeys`), y compris console F12 ouverte.
 
 ## Ajouter une fonctionnalité
 
@@ -1138,11 +1151,12 @@ Rename-Item ./cmd/game/rsrc.syso.bak rsrc.syso
 - **Domaine** (`internal/domain/knowledge/`) : `State` (`Unknown`, `Unclear`, `Partial`, `Known`, `Mastered`, `Forgotten`), `Memory`, `Entry{Level, ClearUsesCount, AnchorCount, Degradation, LastAmnesiaTurn}`. Les usages valides incrémentent `ClearUsesCount` et l'ancrage ; le seuil de maîtrise est table-driven et croît avec le niveau. `EffectiveResistance = clamp(baseResistance + anchorBonus - levelPenalty, 0.05, 0.95)`, avec `RollFunc` injectable pour des tests déterministes. Aucun état n'est modifié par le rendu.
 - **Temporaire vs persistant** : `OnAmnesiaStart(turn)` snapshotte les états et incrémente `Degradation` ; `OnAmnesiaEnd(turn, severity)` tente la résistance puis dégrade. `Mastered`, `Forgotten`, `AnchorCount` et `LastAmnesiaTurn` survivent aux tours et à la réinstanciation de `World` via `SaveData.Knowledge`.
 - **Anti-triche** : le provider (`internal/ui/tooltip/`) refuse tout butin absent de l'inventaire et filtre `DiscoveryStates == StateHidden` avant de lire la minicarte. Aucune tuile cachée du plateau n'est transmise.
+- **Amnésie (affichage)** : quand `World.Player.AmnesiaTurns > 0`, `Provider.loot()` retourne « Butin inconnu » (`tooltip.loot.unknown`) comme titre et le message d'oubli `tooltip.memory.forgotten` comme unique ligne, pour tout objet de l'inventaire (portail portable inclus) ; `State`, `Resistance` et `Mastered` sont réinitialisés. Le contrôle anti-triche reste appliqué avant ce masquage, et les états persistés de `knowledge` ne sont pas modifiés.
 - **I18N & rendu** : toutes les chaînes passent par `i18n.T` (clés `tooltip.*` en FR/EN, test de parité), `textutil.WrapText` et `utf8.RuneCountInString`. Le renderer applique un délai de 0,3 s, un clamping dynamique à l'écran (fallback 1280×720), un appui long tactile (`OnLongPressTooltip`) et un cooldown anti-spam. Le décalage d'ascence est appliqué au premier texte pour éviter qu'il ne colle au bord supérieur. Aphasia, Agnosia, Amnesia, Vertige et Invert n'altèrent que l'affichage.
 - Les infobulles des boutons contextuels disposent d'un solveur de placement adapté aux zones HUD ; les jauges, la minicarte et les butins conservent leur placement historique proche du curseur.
 - **Écran titre** : les boutons `Aventure/Continuer`, `Profil`, `Arcade`, `Tutoriel` et le drapeau de langue disposent de leur propre infobulle via `TitleScreen.ButtonAt`. Les modales (difficulté, profils) inhibent les infobulles de l'écran derrière elles.
-- **Boutons contextuels** : `HitTestIncludingInactive` permet d'afficher l'infobulle même d'un bouton désactivé ; le provider suit le libellé courant (`Cacher`/`Hide`, `EXTRACT`, `STAY`, `CAST`, `ABORT`, `END GAME`) plutôt que le seul identifiant du bouton.
-- **Contenu conditionnel** : `Content.Lines` contient des `Line{Text, Visible}`. Le renderer ignore les lignes dont le drapeau est faux (coût absent, sorties inconnues, panique inactive...), ce qui évite d'afficher des informations sur des éléments non présents. Les raccourcis clavier ne sont pas affichés dans les infobulles. Le padding haut et bas est symétrique (ascendance + descente prises en compte).
+- **Boutons contextuels** : `HitTestIncludingInactive` permet d'afficher l'infobulle même d'un bouton désactivé ; le provider suit le libellé courant (`Cacher`/`Hide`, `EXTRACT`, `STAY`, `CAST`, `ABORT`, `END GAME`, `RETIRER`/`TAKE OFF`) plutôt que le seul identifiant du bouton. Quand exactement une tuile révélée est un piège, `ButtonState.EffectiveID` passe `BtnMatch` et `BtnMerge` en `BtnTakeOff` (coût 3 mana + 1 sanité, infobulle `tooltip.action.take_off.role`) tout en conservant leur `ID` physique pour les animations et l'indexation de `states`. `HitTest` / `HitTestIncludingInactive` renvoient l'ID physique ; `EffectiveButtonID()` résout l'action effective avant le coût, le handler et l'infobulle.
+- **Contenu conditionnel** : `Content.Lines` contient des `Line{Text, Visible}`. Le renderer ignore les lignes dont le drapeau est faux (coût absent, sorties inconnues, panique inactive...), ce qui évite d'afficher des informations sur des éléments non présents. Les raccourcis clavier ne sont pas affichés dans les infobulles. Le padding haut et bas est symétrique (ascendance + descente prises en compte). `Provider.action()` n'ajoute jamais de ligne de risque pour `turn` (END TURN) : avec 0 ou 1 tuile révélée il n'y a aucune pénalité, et avec 2 tuiles le bouton est inactif au profit de MATCH/MERGE/SKIP (cohérent avec `updateButtonHover()`).
 - **Badge d'état** : les boutons contextuels affichent `ACTIF`/`INACTIF` (FR) ou `ACTIVE`/`INACTIVE` (EN) en badge dans le coin supérieur droit, plutôt qu'une ligne « Available/Not available ». La largeur du panneau réserve la place du badge pour éviter tout chevauchement avec le titre.
 - **Connaissance initiale** : `NewWorld()` force `portable_portal` en `Mastered` — c'est le dernier recours du joueur pour quitter les éclats de plan. Ce marquage est réappliqué au chargement d'un slot. `MarkUsed()` enregistre son premier déploiement : avant, l'infobulle dit « A utiliser en cas d'urgence », après « Me permet de quitter les éclats de plan ».
 - **Butins** : l'infobulle n'affiche que le nom et ce que le personnage sait ; niveau, résistance et palier de maîtrise restent silencieux pour le joueur (ils demeurent dans le domaine pour la logique et le debug).
