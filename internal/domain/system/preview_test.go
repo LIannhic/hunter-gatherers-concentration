@@ -184,22 +184,23 @@ func TestPreviewSystemRatioAndHide(t *testing.T) {
 		t.Errorf("progress après arrêt = %v, want 0.0", s1.PreviewProgress("insane"))
 	}
 
-	// Les ticks correspondent à PreviewDuration * 60 (1s en Insane).
-	if got := s2.previewTimers["insane"]; got != 60 {
-		t.Errorf("timer prévisualisation = %d ticks, want 60", got)
+	// Les ticks correspondent à la durée effective de prévisualisation.
+	settings := meta.GetSettings(meta.LevelInsane)
+	want := int(meta.PreviewDurationForBuild(settings) * 60)
+	if got := s2.previewTimers["insane"]; got != want {
+		t.Errorf("timer prévisualisation = %d ticks, want %d", got, want)
 	}
 }
 
 func TestPreviewDurationTicks(t *testing.T) {
 	tests := []struct {
 		level meta.DifficultyLevel
-		want  int
 	}{
-		{meta.LevelEasy, 300},
-		{meta.LevelNormal, 180},
-		{meta.LevelHard, 60},
-		{meta.LevelInsane, 60},
-		{meta.LevelArcade, 180},
+		{meta.LevelEasy},
+		{meta.LevelNormal},
+		{meta.LevelHard},
+		{meta.LevelInsane},
+		{meta.LevelArcade},
 	}
 
 	for _, tt := range tests {
@@ -209,8 +210,9 @@ func TestPreviewDurationTicks(t *testing.T) {
 			w.Difficulty = meta.GetSettings(tt.level)
 			s := NewPreviewSystem()
 			s.OnEnterGrid(w, "g")
-			if got := s.previewTimers["g"]; got != tt.want {
-				t.Errorf("ticks = %d, want %d", got, tt.want)
+			want := int(meta.PreviewDurationForBuild(w.Difficulty) * 60)
+			if got := s.previewTimers["g"]; got != want {
+				t.Errorf("ticks = %d, want %d", got, want)
 			}
 		})
 	}
@@ -219,7 +221,7 @@ func TestPreviewDurationTicks(t *testing.T) {
 func TestPreviewSpawnedTilesMergesAndRestarts(t *testing.T) {
 	w := NewWorld()
 	w.CreateGrid("g", 4, 4, board.BiomeDefault)
-	w.Difficulty = meta.GetSettings(meta.LevelArcade) // 3s = 180 ticks
+	w.Difficulty = meta.GetSettings(meta.LevelArcade)
 
 	first := []board.Position{{X: 0, Y: 0}, {X: 1, Y: 0}}
 	for _, pos := range first {
@@ -232,8 +234,9 @@ func TestPreviewSpawnedTilesMergesAndRestarts(t *testing.T) {
 	if !s.PreviewSpawnedTiles(w, "g", first) {
 		t.Fatal("PreviewSpawnedTiles devait démarrer une prévisualisation")
 	}
-	if got := s.previewTimers["g"]; got != 180 {
-		t.Errorf("ticks = %d, want 180", got)
+	want := int(meta.PreviewDurationForBuild(w.Difficulty) * 60)
+	if got := s.previewTimers["g"]; got != want {
+		t.Errorf("ticks = %d, want %d", got, want)
 	}
 	if s.previewed["g"] {
 		t.Error("un lot spawné ne doit pas marquer la grille comme déjà prévisualisée")
@@ -251,8 +254,8 @@ func TestPreviewSpawnedTilesMergesAndRestarts(t *testing.T) {
 	if got := len(s.previewTiles["g"]); got != 3 {
 		t.Errorf("taille du lot fusionné = %d, want 3", got)
 	}
-	if got := s.previewTimers["g"]; got != 180 {
-		t.Errorf("timer après fusion = %d, want 180 (redémarrage)", got)
+	if got := s.previewTimers["g"]; got != want {
+		t.Errorf("timer après fusion = %d, want %d (redémarrage)", got, want)
 	}
 
 	if !s.HidePreview(w, "g") || s.HidePreview(w, "g") {
@@ -276,8 +279,9 @@ func TestSpawnPairsTriggersPreview(t *testing.T) {
 	if !engine.IsPreviewActive("g") {
 		t.Error("SpawnPairs doit démarrer la prévisualisation des nouvelles tuiles")
 	}
-	if got := engine.previewSystem.previewTimers["g"]; got != 180 {
-		t.Errorf("ticks = %d, want 180", got)
+	want := int(meta.PreviewDurationForBuild(w.Difficulty) * 60)
+	if got := engine.previewSystem.previewTimers["g"]; got != want {
+		t.Errorf("ticks = %d, want %d", got, want)
 	}
 	if got := len(engine.previewSystem.previewTiles["g"]); got != 4 {
 		t.Errorf("tuiles prévisualisées = %d, want 4", got)

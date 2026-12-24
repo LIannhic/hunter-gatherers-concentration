@@ -117,7 +117,7 @@ Le mode **Arcade** est un mode d'incursion rapide qui utilise une grille unique 
 - **Difficulté isolée** : la difficulté Arcade est figée (`LevelArcade`) ; F1–F4 et la section difficulté de la console F12 sont sans effet, et une session Arcade n'écrit jamais dans la difficulté ni les statistiques du profil Aventure (retour au menu en Aventure).
 - **Progressive Spawn** : Le mode commence avec **1 paire** initiale. Chaque match ou merge ajoute **+2 paires** supplémentaires. Les paires sont piochées dans le pool étendu. Une paire de pièges (cas résiduel) ne compte pas dans la progression et ne déclenche jamais d'apparition de nouvelles paires.
 - **Détection d'impossibilité** : Si aucune paire valide n'existe dans la grille, le jeu se termine immédiatement (Game Over).
-- **Prévisualisation des nouvelles tuiles** : À chaque ajout de paires (paire initiale, spawn après match/merge, refill automatique), les tuiles sont révélées puis masquées après la durée de prévisualisation de la difficulté (3 s en Arcade), avec les boutons **Cacher** / **Hide** et une jauge cyan→ambre. Les ressources issues de la propagation d'une tuile existante ne déclenchent pas cette prévisualisation. Un End Turn / Skip clôt immédiatement l'aperçu. L'apparition étant aléatoire, la position du joueur est neutralisée pendant le spawn : les créatures peuvent devenir excédées (le message reste affiché) mais aucune confrontation ne peut le frapper à ce moment.
+- **Prévisualisation des nouvelles tuiles** : À chaque ajout de paires (paire initiale, spawn après match/merge, refill automatique), les tuiles sont révélées puis masquées après la durée effective de prévisualisation (3 s en Arcade pour `fair`, 0,8 s pour `brave`), avec les boutons **Cacher** / **Hide** et une jauge cyan→ambre. Les ressources issues de la propagation d'une tuile existante ne déclenchent pas cette prévisualisation. Un End Turn / Skip clôt immédiatement l'aperçu. L'apparition étant aléatoire, la position du joueur est neutralisée pendant le spawn : les créatures peuvent devenir excédées (le message reste affiché) mais aucune confrontation ne peut le frapper à ce moment.
 - **Score** : L'affichage du score est présent même en cas de défaite (Game Over).
 - **REJOUER** : Le bouton REJOUER redémarre directement en mode Arcade.
 
@@ -178,7 +178,18 @@ Lorsqu'une créature est révélée (fin d'animation de flip `AnimationEnded`, �
 #### Feedback Visuel
 Sur les tuiles révélées, une **barre d'agressivité** (orange → rouge) s'affiche en bas de la créature, permettant d'anticiper le danger à partir des révélations déjà effectuées.
 
-> **Note** : l'ancien `AggressionSystem` (agressivité modulaire : base par espèce, patience, inventaire, colère d'espèce, cas spéciaux) reste présent dans le code mais n'est plus enregistré dans `Engine`, afin de pouvoir être réactivé ultérieurement.
+> **Note** : il existe deux variantes de build. `fair` utilise `RevealAttackSystem` ; l'agressivité est indépendante pour chaque tuile/créature et le nombre de révélations sans risque vient de la difficulté. `brave` utilise l'ancien `AggressionSystem` modulaire ; tous les facteurs sont accentués par le multiplicateur de difficulté. Sans tag de build, la variante par défaut est `brave`.
+
+La prévisualisation dépend de la variante. Dans `fair`, elle conserve les durées configurées par difficulté. Dans `brave` (et dans le build sans tag), elle vaut 1,3 s en Easy, 0,8 s en Normal, 0,3 s en Hard et 0,1 s en Insane.
+
+Pour produire les deux variantes sous Windows :
+
+```powershell
+.\build-fair.ps1
+.\build-brave.ps1
+```
+
+Les deux scripts peuvent aussi être remplacés directement par `go build -tags fair -o hunter-gatherers-fair.exe ./cmd/game` et `go build -tags brave -o hunter-gatherers-brave.exe ./cmd/game`. Les tags `fair` et `brave` ne doivent pas être combinés.
 
 ---
 
@@ -263,7 +274,7 @@ La difficulté détermine le seuil d'attaque par révélation :
 | **Insane** | 5s    | 0 (attaque immédiate)| 1re          | 2.0x (inactif)             |
 
 - **Max Révélations Sûres** : Nombre de révélations sûres par tuile créature avant d'atteindre 100 % d'agressivité (formule : `100 / (MaxSafeReveals + 1)` par révélation manuelle de cette entité).
-- **Multiplicateur Agressivité** (`AggressionMult`) : champ de `DifficultySettings` conservé mais non appliqué par le système actuel.
+- **Multiplicateur Agressivité** (`AggressionMult`) : utilisé par `AggressionSystem` dans la variante `brave` pour accentuer la base et les facteurs selon la difficulté ; non appliqué par `RevealAttackSystem` dans `fair`.
 
 ### Gestion du Temps (Time Scaling)
 

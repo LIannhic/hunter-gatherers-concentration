@@ -107,7 +107,12 @@ func TestUpdateFrameDoesNotConsumeTurnTimerDuringPreview(t *testing.T) {
 		t.Fatal("prévisualisation attendue")
 	}
 
-	for i := 0; i < 30; i++ {
+	previewTicks := int(meta.PreviewDurationForBuild(w.Difficulty) * 60)
+	frames := previewTicks / 2
+	if frames < 1 {
+		frames = 1
+	}
+	for i := 0; i < frames; i++ {
 		engine.UpdateFrame(1.0 / 60.0)
 	}
 

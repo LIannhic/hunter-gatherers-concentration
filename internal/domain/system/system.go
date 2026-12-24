@@ -13,6 +13,7 @@ import (
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/creature"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/entity"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/event"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/meta"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/player"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/resource"
 )
@@ -455,7 +456,8 @@ func (s *PreviewSystem) PreviewSpawnedTiles(world *World, gridID string, positio
 	if world.Debug.OverrideDifficulty {
 		settings = world.Debug.Difficulty
 	}
-	ticks := int(settings.PreviewDuration * 60)
+	previewDuration := meta.PreviewDurationForBuild(settings)
+	ticks := int(previewDuration * 60)
 	if ticks <= 0 {
 		return false
 	}
@@ -568,11 +570,12 @@ func (s *PreviewSystem) OnEnterGrid(world *World, gridID string) {
 		settings = world.Debug.Difficulty
 	}
 
-	if settings.PreviewDuration <= 0 {
+	previewDuration := meta.PreviewDurationForBuild(settings)
+	if previewDuration <= 0 {
 		return
 	}
 
-	ticks := int(settings.PreviewDuration * 60)
+	ticks := int(previewDuration * 60)
 	if ticks <= 0 {
 		return
 	}

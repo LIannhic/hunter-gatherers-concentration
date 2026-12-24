@@ -73,8 +73,8 @@ func (s *LifecycleSystem) Update(world *World) {
   - `World` : Structure World (Cœur de l'état global). Contient `IsArcade bool` pour le mode Arcade, `LastSpawnedTiles` pour le dernier lot de tuiles ajoutées et `IsCheated bool` pour le suivi de l'anti-triche.
   - `Engine` : Orchestrateur des systèmes ECS.
   - `ECS Systems` : Implémentations (IA, Mouvement, Lifecycle, Loot...).
-  - `RevealAttackSystem` : Gère l'agressivité par tuile (difficulté + compteur de révélations manuelles de l'entité, sans agressivité de base ni facteurs) et déclenche l'attaque à 100 % à la fin du flip.
-  - `AggressionSystem` : Ancien calcul modulaire (Base + Facteurs), conservé mais non enregistré dans `Engine` pour une réactivation ultérieure.
+  - `RevealAttackSystem` : Utilisé par le build `fair` pour gérer l'agressivité par tuile (difficulté + compteur de révélations manuelles de l'entité, sans agressivité de base ni facteurs) et déclencher l'attaque à 100 % à la fin du flip.
+  - `AggressionSystem` : Utilisé par le build `brave` (et par défaut) pour l'ancien calcul modulaire (Base + Facteurs), accentué par `AggressionMult` selon la difficulté.
   - `CreatureAttackEffectSystem` : Centralise les effets mondiaux déclenchés par les attaques réussies (ex: rotation de grille, troubles cognitifs Aphasia/Ataxia/Agnosia/Amnesia/Vertigo).
   - `Mechanics` : Flip, Match, Merge.
   - `Navigation` : Gestion des grids et navigation.
@@ -95,7 +95,7 @@ func (s *LifecycleSystem) Update(world *World) {
   - `DebugState` : État global de débogage permettant d'outrepasser les règles de difficulté, de filtrer les entités et de forcer les shaders. Inclut `MessageSpeed float64` (défaut 1.0) contrôlable via F12 `+`/`-`.
   - `AddTag(string)`, `HasTag(string)`, `RemoveTag(string)` : Méthodes permettant de gérer les propriétés dynamiques ou visuelles des entités (ex: "moss_lure", "flying").
   - `ThreatZone` : (Creature) Liste de directions attaquées localement.
-  - `Behavior` : Composant IA enrichi — `AggressionBase` (statique, inactif), `Aggression` (niveau calculé par `RevealAttackSystem` à partir des révélations), `AggressionFactors` et `RevealCount` (compteur de révélations manuelles de cette entité ; les facteurs restent utilisés uniquement par `AggressionSystem` désactivé).
+  - `Behavior` : Composant IA enrichi — `AggressionBase`, `Aggression`, `AggressionFactors` et `RevealCount`. Selon la variante, l'agressivité est calculée soit par `RevealAttackSystem` à partir des révélations par tuile, soit par `AggressionSystem` à partir de la base et des facteurs modulaires.
 - **`component/`** : Stockage et définition des composants (`Store`)
 - **`world.go`** : Agrégateur de l'état global (Grids, Entities, Player).
 - **`engine.go`** : Orchestrateur des systèmes. Sépare la logique en trois cycles :
@@ -113,8 +113,8 @@ func (s *LifecycleSystem) Update(world *World) {
   - `LootSystem` : Gère la transformation des associations réussies en butin d'inventaire
   - `ActionSystem` : Gère les actions spécifiques des créatures (ex: `spawn_trap` du Singe Mousse)
   - `TrackSystem` : Gère la durée de vie et la disparition progressive des traces au sol
-  - `RevealAttackSystem` : Calcule l'agressivité des créatures uniquement selon la difficulté (`MaxSafeReveals`) et `RevealCount` de l'entité source, sur `TileRevealed` (reason: "player_action"). Sans `AggressionBase` ni facteurs : deux créatures de même espèce sont indépendantes. Déclenche l'attaque si `Aggression >= 100` à la fin de l'animation de flip (`AnimationEnded`, état `Revealed`), via `CreatureAttacked` + `PlayerDamaged` ; les effets par espèce restent gérés par `CreatureAttackEffectSystem`.
-  - `AggressionSystem` : Conservé intact mais non enregistré dans `Engine` (réactivation ultérieure possible).
+  - `RevealAttackSystem` : Dans le build `fair`, calcule l'agressivité des créatures selon la difficulté (`MaxSafeReveals`) et `RevealCount` de l'entité source. L'agressivité est indépendante pour chaque tuile/créature.
+  - `AggressionSystem` : Dans le build `brave` (et sans tag), conserve l'ancien calcul modulaire et accentue la base ainsi que les facteurs avec `AggressionMult`.
   - `CreatureAttackEffectSystem` : Centralise les effets mondiaux des attaques réussies. Linke les impacts physiques aux altérations mentales (Aphasia, Ataxia, Agnosia, Amnesia, Vertigo) et transformations de terrain (Quake).
   - `ComboSystem` : Gère le système de combo (Priority 10). S'abonne à `TileMatched` pour incrémenter le compteur et calculer la juiciness (1-5). Accumule les bonus dans `Player.Stats.TotalComboBonus`. S'abonne à `TileMerged` pour publier un message sans incrémenter. S'abonne à `PlayerDamaged` pour réinitialiser le combo en cas d'erreur.
 
@@ -595,7 +595,7 @@ Le mode **Arcade** est un mode d'incursion rapide qui utilise une grille unique 
 - **Pool étendu** : Toutes les créatures et ressources exclusives de tous les biomes (Forest, Cave, Swamp, Desert) sont incluses, soit **17 types** au total (9 créatures + 8 ressources, pièges exclus).
 - **Progressive Spawn** : Le mode commence avec **1 paire** initiale. Chaque match ou merge ajoute **+2 paires** supplémentaires.
 - **Détection d'impossibilité** : Si aucune paire valide n'existe dans la grille, le jeu se termine immédiatement (Game Over).
-- **Prévisualisation des nouvelles tuiles** : `SpawnPairs()` remplit `World.LastSpawnedTiles` et appelle `PreviewSystem.PreviewSpawnedTiles()` (via `Engine`). Le lot est révélé puis masqué après `PreviewDuration` (3 s en Arcade). Un second lot fusionne avec le premier et redémarre le timer. Le masquage suit les identifiants d'entités (et non les positions) : une tuile déplacée pendant l'aperçu est retrouvée et masquée à sa nouvelle case. La propagation d'une ressource existante ne déclenche pas cet aperçu. End Turn/Skip appelle `HidePreview()` pour clore immédiatement la prévisualisation.
+- **Prévisualisation des nouvelles tuiles** : `SpawnPairs()` remplit `World.LastSpawnedTiles` et appelle `PreviewSystem.PreviewSpawnedTiles()` (via `Engine`). Le lot est révélé puis masqué après la durée effective de prévisualisation (3 s en Arcade pour `fair`, 0,8 s pour `brave`). Un second lot fusionne avec le premier et redémarre le timer. Le masquage suit les identifiants d'entités (et non les positions) : une tuile déplacée pendant l'aperçu est retrouvée et masquée à sa nouvelle case. La propagation d'une ressource existante ne déclenche pas cet aperçu. End Turn/Skip appelle `HidePreview()` pour clore immédiatement la prévisualisation.
 
 ### Pool de Spawn (Arcade)
 | Type | Catégorie | Biome d'origine |
