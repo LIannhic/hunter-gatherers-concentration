@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/meta"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/infrastructure/assets"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/renderer"
 )

@@ -1832,6 +1832,10 @@ func (h *HUD) HandleClick(x, y int) bool {
 			return true
 		}
 		if level, ok := h.DiffSelection.HandleClick(x, y); ok {
+			if h.world.IsArcade {
+				h.DiffSelection.SetVisible(false)
+				return true
+			}
 			// On applique le changement
 			h.world.Difficulty = meta.GetSettings(level)
 

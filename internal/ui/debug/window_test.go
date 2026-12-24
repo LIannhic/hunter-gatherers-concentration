@@ -50,6 +50,27 @@ func TestDebugWindowSpawnButtonsBelowFiltersAndMemoryToTheRight(t *testing.T) {
 	}
 }
 
+func TestDebugWindowDifficultyLockedInArcade(t *testing.T) {
+	w := system.NewWorld()
+	dw := NewDebugWindow(w)
+	w.Debug.Visible = true
+
+	// En Aventure, la case Override bascule.
+	startX, startY := dw.x+450, dw.y+70
+	dw.HandleClick(int(startX+8), int(startY+38))
+	if !w.Debug.OverrideDifficulty {
+		t.Error("Override doit pouvoir être activé en Aventure")
+	}
+	w.Debug.OverrideDifficulty = false
+
+	// En Arcade, la section difficulté est verrouillée.
+	w.IsArcade = true
+	dw.HandleClick(int(startX+8), int(startY+38))
+	if w.Debug.OverrideDifficulty {
+		t.Error("Override ne doit pas être activable en Arcade")
+	}
+}
+
 func TestDebugWindowOnlySpawnableEntities(t *testing.T) {
 	w := system.NewWorld()
 	dw := NewDebugWindow(w)

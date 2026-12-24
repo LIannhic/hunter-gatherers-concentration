@@ -1726,8 +1726,13 @@ func (h *Handler) handleKeyboard() {
 	// Navigation entre zones (Dream Plane)
 	h.handleNavigationKeys()
 
-	// Changement de difficulté (Touches F1, F2, F3, F4)
-	if inpututil.IsKeyJustPressed(ebiten.KeyF1) {
+	// Changement de difficulté (Touches F1, F2, F3, F4) — désactivé en Arcade.
+	if h.world.IsArcade {
+		if inpututil.IsKeyJustPressed(ebiten.KeyF1) || inpututil.IsKeyJustPressed(ebiten.KeyF2) ||
+			inpututil.IsKeyJustPressed(ebiten.KeyF3) || inpututil.IsKeyJustPressed(ebiten.KeyF4) {
+			fmt.Println("[ARCADE] Difficulté figée à Arcade (F1-F4 ignorés)")
+		}
+	} else if inpututil.IsKeyJustPressed(ebiten.KeyF1) {
 		h.setDifficulty(meta.LevelEasy)
 	}
 	if inpututil.IsKeyJustPressed(ebiten.KeyF2) {
@@ -1892,6 +1897,10 @@ func (h *Handler) handleNavigationKeys() {
 }
 
 func (h *Handler) setDifficulty(level meta.DifficultyLevel) {
+	if h.world.IsArcade {
+		fmt.Println("[ARCADE] Difficulté figée à Arcade (changement ignoré)")
+		return
+	}
 	settings := meta.GetSettings(level)
 	h.world.Difficulty = settings
 	fmt.Printf("[DIFFICULTÉ] Niveau changé pour : %s\n", level)

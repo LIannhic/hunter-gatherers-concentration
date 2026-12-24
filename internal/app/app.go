@@ -953,6 +953,7 @@ func (app *Application) updateMenu() error {
 				}
 			}
 		} else if app.TitleScreen.IsArcadeButtonClicked(x, y) {
+			app.tempDifficulty = "" // Ne pas reporter un choix menu sur l'Aventure
 			app.StartArcadeGame()
 		} else if app.hasSaves && app.TitleScreen.IsProfileButtonClicked(x, y) {
 			metas, _ := app.Persistence.GetSaveSummaries()
@@ -1071,10 +1072,12 @@ func (app *Application) updatePlaying() error {
 
 		app.submitScoreAndCloseSession("Défaite")
 
-		diff := string(app.World.Difficulty.Level)
-		duration := time.Since(app.sessionStartTime).Seconds()
-		if err := app.Persistence.HandleDeath(app.World.Hub, app.World.Player, app.World.Knowledge, diff, duration); err != nil {
-			fmt.Printf("[SAVE] Erreur lors de la mise à jour du compteur de décès : %v\n", err)
+		// Une session Arcade n'altère jamais le profil Aventure (difficulty, décès...).
+		if diff := app.saveableDifficulty(); diff != "" {
+			duration := time.Since(app.sessionStartTime).Seconds()
+			if err := app.Persistence.HandleDeath(app.World.Hub, app.World.Player, app.World.Knowledge, diff, duration); err != nil {
+				fmt.Printf("[SAVE] Erreur lors de la mise à jour du compteur de décès : %v\n", err)
+			}
 		}
 		app.SetState(domain.StateGameOver)
 	}
@@ -1253,10 +1256,20 @@ func (app *Application) StartGameWithSlot(slotID int) {
 	}
 }
 
+// saveableDifficulty retourne la difficulté à enregistrer dans le profil
+// Aventure, ou "" en Arcade (session isolée sans écriture de profil).
+func (app *Application) saveableDifficulty() string {
+	if app.World == nil || app.World.IsArcade {
+		return ""
+	}
+	return string(app.World.Difficulty.Level)
+}
+
 // StartArcadeGame instancie une session Arcade isolée et accélérée.
 func (app *Application) StartArcadeGame() {
 	fmt.Println("[ARCADE] Starting arcade session")
 	app.sessionStartTime = time.Now()
+	app.tempDifficulty = "" // Isolation : Arcade ne modifie pas la difficulté Aventure en attente
 
 	if app.GameJolt.IsActive() {
 		go func() {
@@ -1356,11 +1369,21 @@ func (app *Application) ReturnToMenu() {
 		app.World.TurnTimer.Stop()
 	}
 
-	if app.State == domain.StatePlaying {
+	if diff := app.saveableDifficulty(); diff != "" && app.State == domain.StatePlaying {
 		duration := time.Since(app.sessionStartTime).Seconds()
-		diff := string(app.World.Difficulty.Level)
 		if err := app.Persistence.SaveCurrentGame(app.World.Hub, app.World.Player, app.World.Knowledge, diff, duration); err != nil {
 			fmt.Printf("[SAVE] Erreur lors de la sauvegarde auto : %v\n", err)
+		}
+	}
+
+	// Après une session Arcade, restaurer (sans écriture) la difficulté du
+	// profil Aventure pour que le menu reflète l'Aventure et non Arcade.
+	if app.World.IsArcade {
+		app.tempDifficulty = ""
+		if save, err := app.Persistence.LoadLatestGame(); err == nil && save != nil {
+			if level := meta.DifficultyLevel(save.Meta.Difficulty); level != "" && level != meta.LevelArcade {
+				app.World.Difficulty = meta.GetSettings(level)
+			}
 		}
 	}
 
