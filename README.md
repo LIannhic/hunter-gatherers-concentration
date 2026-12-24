@@ -114,6 +114,7 @@ Le mode **Arcade** est un mode d'incursion rapide qui utilise une grille unique 
 
 #### Fonctionnalités
 - **Pool étendu** : Toutes les créatures et ressources exclusives de tous les biomes (Forest, Cave, Swamp, Desert) sont incluses, soit **17 types** au total (9 créatures + 8 ressources ; **pièges exclus** car le bouton RETIRER / TAKE OFF ne s'applique qu'à l'Aventure).
+- **Difficulté isolée** : la difficulté Arcade est figée (`LevelArcade`) ; F1–F4 et la section difficulté de la console F12 sont sans effet, et une session Arcade n'écrit jamais dans la difficulté ni les statistiques du profil Aventure (retour au menu en Aventure).
 - **Progressive Spawn** : Le mode commence avec **1 paire** initiale. Chaque match ou merge ajoute **+2 paires** supplémentaires. Les paires sont piochées dans le pool étendu. Une paire de pièges (cas résiduel) ne compte pas dans la progression et ne déclenche jamais d'apparition de nouvelles paires.
 - **Détection d'impossibilité** : Si aucune paire valide n'existe dans la grille, le jeu se termine immédiatement (Game Over).
 - **Prévisualisation des nouvelles tuiles** : À chaque ajout de paires (paire initiale, spawn après match/merge, refill automatique), les tuiles sont révélées puis masquées après la durée de prévisualisation de la difficulté (3 s en Arcade), avec les boutons **Cacher** / **Hide** et une jauge cyan→ambre. Les ressources issues de la propagation d'une tuile existante ne déclenchent pas cette prévisualisation. Un End Turn / Skip clôt immédiatement l'aperçu. L'apparition étant aléatoire, la position du joueur est neutralisée pendant le spawn : les créatures peuvent devenir excédées (le message reste affiché) mais aucune confrontation ne peut le frapper à ce moment.
@@ -790,7 +791,7 @@ L'infobulle de la **Minimap** compte les **plateaux de navigation reliés et ré
 | Désélectionner Butin | Tap hors inventaire |
 | Défilement Inventaire | Molette / Glissement (Drag) vertical |
 
-> **Infobulles** : au survol souris uniquement (curseur réellement actif) ; en tactile, elles n'apparaissent que sur **appui long** (`OnLongPressTooltip`), jamais à la position figée du curseur, et se ferment automatiquement ~0,5 s après le relâchement du doigt.
+> **Infobulles** : au survol souris uniquement (curseur réellement actif ; le suivi du pointeur démarre dès la première frame, y compris sans `config.json`, pour que les infobulles de difficulté s'affichent au tout premier lancement) ; en tactile, elles n'apparaissent que sur **appui long** (`OnLongPressTooltip`), jamais à la position figée du curseur, et se ferment automatiquement ~0,5 s après le relâchement du doigt. Aucune infobulle n'est affichée sur les boutons de l'écran titre tant qu'ils ne sont pas à 100 % de visibilité/activité.
 
 > **Jouabilité tactile** : le clic droit n'est plus utilisé. Le bouton **X** ne déclenche plus « supprimer tout » : il active le mode suppression et reste isolé de la grille d'inventaire qu'il recouvre (aucune sélection d'usage, survol, appui long ou défilement ne peut démarrer sur le X). Le système distingue `GetInteractionPosition()` à l'appui et `GetReleasePosition()` au relâchement (via `TouchPositionInPreviousTick` et la dernière position du geste) pour que tuiles, boutons d'action et sorties répondent au tap comme au clic gauche.
 | Statistiques des zones | I |
