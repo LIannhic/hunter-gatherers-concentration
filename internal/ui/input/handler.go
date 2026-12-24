@@ -57,9 +57,7 @@ type Handler struct {
 	portablePortalMode bool
 
 	OnTurnEnd             func()
-	OnSpawnEntities       func(gridID string)
-	OnSpawnAllCreatures   func(gridID string) // Shift+S: Spawn toutes les créatures
-	OnSpawnRandomCreature func(gridID string) // F9: Spawn créature aléatoire
+	OnSpawnRandomCreature func(gridID string) // F9: Spawn une paire de créatures aléatoire
 	OnClearBoard          func(gridID string)
 	OnSwitchGrid          func(gridID string)
 	OnRotateBoard         func(delta float64)                                  // Callback pour la rotation du plateau
@@ -78,8 +76,9 @@ type Handler struct {
 	OnGameOver            func()                                               // Callback pour Game Over (Arcade)
 	OnTriggerQuake        func(gridID string, clockwise bool, angle float32)   // Debug: déclencher l'effet séisme
 	OnHoverButton         func(mana, health, sanity, riskHealth, riskMana int) // Feedback de coût/risque au survol
-	OnLongPress           func(pos board.Position, gridID string)              // Appui long tactile
-	OnLongPressTooltip    func(x, y int)                                       // Appui long tactile : toggle infobulle
+	OnLongPress           func(pos board.Position, gridID string)              // Appui long tactile (mode suppression)
+	OnLongPressTooltip    func(x, y int)                                       // Appui long tactile : toggle infobulle (mode utilisation)
+	IsDeleteMode          func() bool                                          // true si le mode suppression (X) est actif
 
 	// Prévisualisation de grille (arrêt anticipé, commande idempotente)
 	IsPreviewActive func() bool // true pendant la phase de prévisualisation
@@ -89,13 +88,15 @@ type Handler struct {
 	actionButtons *actionbuttons.Manager
 
 	// Tactile & Gestes
-	touchStartTime    time.Time
-	touchStartScreenX int
-	touchStartScreenY int
-	touchLastScreenX  int
-	touchLastScreenY  int
-	isDragging        bool
-	isLongPressFired  bool
+	touchStartTime             time.Time
+	touchStartScreenX          int
+	touchStartScreenY          int
+	touchLastScreenX           int
+	touchLastScreenY           int
+	isDragging                 bool
+	isLongPressFired           bool
+	pressStartedOnDeleteButton bool // Isolation : l'appui a démarré sur le X de suppression
+	hasPointerPosition         bool // Un appui valide a été suivi (evite les actions fantômes à (0,0))
 
 	// Gestion du tour de jeu memory
 	revealedEntities          []string // Entity IDs des tuiles révélées ce tour
@@ -273,6 +274,55 @@ func (h *Handler) GetInteractionPosition() (int, int) {
 	return ebiten.CursorPosition()
 }
 
+// GetReleasePosition retourne la position du doigt/souris à la frame du relâchement.
+// Sur Ebiten, TouchIDs() est vide dès que le doigt est relevé : la position doit
+// alors être lue via TouchPositionInPreviousTick (last position of a just-released
+// touch), avant de replier sur la dernière position suivie du geste.
+func (h *Handler) GetReleasePosition() (int, int) {
+	cursorX, cursorY := ebiten.CursorPosition()
+	return h.resolveReleasePosition(
+		inpututil.AppendJustReleasedTouchIDs(nil),
+		ebiten.TouchIDs(),
+		cursorX, cursorY,
+		inpututil.TouchPositionInPreviousTick,
+		ebiten.TouchPosition,
+	)
+}
+
+func validPointerPosition(x, y int) bool {
+	return x >= 0 && y >= 0
+}
+
+// resolveReleasePosition est isolée de l'état global Ebiten pour être testable.
+// Priorité : touch just-relâché > touch actif > dernière position du geste > curseur.
+func (h *Handler) resolveReleasePosition(
+	releasedIDs []ebiten.TouchID,
+	activeIDs []ebiten.TouchID,
+	cursorX, cursorY int,
+	releasedPos func(ebiten.TouchID) (int, int),
+	activePos func(ebiten.TouchID) (int, int),
+) (int, int) {
+	if len(releasedIDs) > 0 {
+		if x, y := releasedPos(releasedIDs[0]); validPointerPosition(x, y) {
+			return x, y
+		}
+	}
+	if len(activeIDs) > 0 {
+		if x, y := activePos(activeIDs[0]); validPointerPosition(x, y) {
+			return x, y
+		}
+	}
+	// Sur tactile, le curseur peut renvoyer (-1,-1) ou (0,0) périmé :
+	// la position suivie pendant l'appui est la référence fiable.
+	if h.hasPointerPosition && validPointerPosition(h.touchLastScreenX, h.touchLastScreenY) {
+		return h.touchLastScreenX, h.touchLastScreenY
+	}
+	if validPointerPosition(cursorX, cursorY) {
+		return cursorX, cursorY
+	}
+	return h.touchLastScreenX, h.touchLastScreenY
+}
+
 // IsJustPressed vérifie si un clic ou un touch vient de commencer
 func (h *Handler) IsJustPressed() bool {
 	if inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonLeft) {
@@ -316,9 +366,10 @@ func (h *Handler) updateButtonHover() {
 			level = e1.GetCumulationLevel()
 		}
 	}
-	mana, hp, sanity := actionbuttons.EstimateActionCost(btnID, len(h.revealedEntities), level)
+	effectiveID := h.actionButtons.EffectiveButtonID(btnID, states)
+	mana, hp, sanity := actionbuttons.EstimateActionCost(effectiveID, len(h.revealedEntities), level)
 	riskHealth, riskMana := 0, 0
-	if len(h.revealedEntities) >= 2 && (btnID == actionbuttons.BtnMatch || btnID == actionbuttons.BtnMerge || btnID == actionbuttons.BtnSkip) {
+	if len(h.revealedEntities) >= 2 && (effectiveID == actionbuttons.BtnMatch || effectiveID == actionbuttons.BtnMerge || effectiveID == actionbuttons.BtnSkip) {
 		for _, id := range h.revealedEntities {
 			if e, ok := h.world.Entities.Get(entity.ID(id)); ok {
 				switch e.GetType() {
@@ -342,7 +393,8 @@ func (h *Handler) updateHover() {
 	mx, my := h.GetInteractionPosition()
 
 	// SÉCURITÉ MOBILE : Pas de survol si aucun doigt/souris n'est actif
-	if mx == -1 && my == -1 {
+	// Isolation du X : pas de tilt/survol d'un slot d'inventaire sous le bouton.
+	if mx == -1 && my == -1 || ui.IsDeleteLootButtonAt(mx, my) {
 		h.renderer.DecayHoverStates(activeThisFrame)
 		return
 	}
@@ -421,15 +473,6 @@ func (h *Handler) getEntityInfo(ent entity.Entity) string {
 }
 
 func (h *Handler) handleMouse() error {
-	// Clic droit : Désélection (Maintenu pour Desktop)
-	if inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonRight) {
-		if h.selectedTile != nil {
-			fmt.Printf("[SÉLECTION] Tuile en %v désélectionnée (clic droit)\n", *h.selectedTile)
-			h.ClearSelection()
-		}
-		return nil
-	}
-
 	// 1. Détection du début (Appui)
 	if h.IsJustPressed() {
 		h.touchStartTime = time.Now()
@@ -437,12 +480,24 @@ func (h *Handler) handleMouse() error {
 		h.isDragging = false
 		h.touchStartScreenX, h.touchStartScreenY = h.GetInteractionPosition()
 		h.touchLastScreenX, h.touchLastScreenY = h.touchStartScreenX, h.touchStartScreenY
+		h.hasPointerPosition = validPointerPosition(h.touchStartScreenX, h.touchStartScreenY)
+		// Le bouton X est traité à l'appui par HUD.HandleClick : isoler totalement
+		// la suite du geste (drag, appui long, action au relâchement).
+		h.pressStartedOnDeleteButton = ui.IsDeleteLootButtonAt(h.touchStartScreenX, h.touchStartScreenY)
+		// Un tap très court peut être pressé ET relâché sur la même frame :
+		// ne pas perdre le relâchement en retournant immédiatement.
+		if h.IsJustReleased() {
+			return h.handleRelease()
+		}
 		return nil
 	}
 
 	// 2. Pendant la pression (Drag, Long Press)
 	isDown := ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft) || len(ebiten.TouchIDs()) > 0
 	if isDown {
+		if h.pressStartedOnDeleteButton {
+			return nil
+		}
 		currX, currY := h.GetInteractionPosition()
 
 		// Si on est sur mobile et qu'on récupère (-1, -1) alors que c'est pressé,
@@ -452,6 +507,7 @@ func (h *Handler) handleMouse() error {
 		}
 
 		h.touchLastScreenX, h.touchLastScreenY = currX, currY
+		h.hasPointerPosition = true
 
 		// Détection du Drag
 		dist := math.Hypot(float64(currX-h.touchStartScreenX), float64(currY-h.touchStartScreenY))
@@ -497,35 +553,64 @@ func (h *Handler) handleMouse() error {
 
 	// 3. Relâchement (Action finale)
 	if h.IsJustReleased() {
-		// Autorise l'action si on n'est pas en drag OU si on est en mode portail portable (drag-to-deploy)
-		if (!h.isDragging && !h.isLongPressFired) || h.portablePortalMode {
-			// SUR MOBILE : Au relâchement, GetInteractionPosition() renvoie (-1, -1).
-			// On utilise donc touchLastScreenX/Y qui contiennent la dernière position valide !
-			execX, execY := h.GetInteractionPosition()
-			if execX == -1 && execY == -1 {
-				execX = h.touchLastScreenX
-				execY = h.touchLastScreenY
-			}
-			return h.executePrimaryActionAt(execX, execY)
-		}
-		h.isDragging = false
+		return h.handleRelease()
 	}
 
 	return nil
 }
 
+// handleRelease exécute l'action finale au relâchement d'un appui (clic gauche ou tactile).
+func (h *Handler) handleRelease() error {
+	startedOnDelete := h.pressStartedOnDeleteButton
+	hadPointer := h.hasPointerPosition
+	h.pressStartedOnDeleteButton = false
+	h.hasPointerPosition = false
+	if startedOnDelete {
+		// Action déjà consommée par le bouton X à l'appui.
+		h.isDragging = false
+		h.isLongPressFired = false
+		return nil
+	}
+	// Autorise l'action si on n'est pas en drag OU si on est en mode portail portable (drag-to-deploy)
+	if (!h.isDragging && !h.isLongPressFired) || h.portablePortalMode {
+		execX, execY := h.GetReleasePosition()
+		if !hadPointer && execX == 0 && execY == 0 {
+			// Aucun geste suivi et curseur à l'origine : évite une action fantôme.
+			return nil
+		}
+		return h.executePrimaryActionAt(execX, execY)
+	}
+	h.isDragging = false
+	return nil
+}
+
 func (h *Handler) handleLongPress() {
 	x, y := h.GetInteractionPosition()
-	if h.OnLongPressTooltip != nil {
-		h.OnLongPressTooltip(x, y)
-	}
-	pos, gridID, ok := h.renderer.ScreenToGrid(x, y, h.world)
-	if !ok {
+	h.handleLongPressAt(x, y)
+}
+
+func (h *Handler) handleLongPressAt(x, y int) {
+	// Isolation complète du X : aucun appui long (infobulle ou suppression).
+	if ui.IsDeleteLootButtonAt(x, y) {
 		return
 	}
 
-	if h.OnLongPress != nil {
-		h.OnLongPress(pos, gridID)
+	deleteMode := h.IsDeleteMode != nil && h.IsDeleteMode()
+	if deleteMode {
+		// Mode suppression : suppression directe de l'objet, sans infobulle.
+		pos, gridID, ok := h.renderer.ScreenToGrid(x, y, h.world)
+		if !ok || gridID != board.InventoryGridID || pos.X < 0 || pos.Y < 0 {
+			return
+		}
+		if h.OnLongPress != nil {
+			h.OnLongPress(pos, gridID)
+		}
+		return
+	}
+
+	// Mode utilisation : infobulle uniquement (pas de suppression).
+	if h.OnLongPressTooltip != nil {
+		h.OnLongPressTooltip(x, y)
 	}
 }
 
@@ -548,7 +633,7 @@ func (h *Handler) executePrimaryActionAt(x, y int) error {
 				}
 				return nil
 			}
-			h.handleActionButtonClick(btnID)
+			h.handleActionButtonClick(h.actionButtons.EffectiveButtonID(btnID, states))
 			return nil
 		}
 	}
@@ -879,25 +964,9 @@ func (h *Handler) executePrimaryActionAt(x, y int) error {
 		}
 
 		if ent.GetType() == entity.TypeTrap {
-			// Si c'est le seul révélé, on peut s'en débarrasser (compte comme un match)
+			// Si c'est le seul révélé, on peut le retirer (compte comme un match)
 			if len(h.revealedEntities) == 1 && h.revealedEntities[0] == string(ent.GetID()) {
-				fmt.Printf("[ACTION] Défausse du piège en %v (Compte comme un match)\n", pos)
-				cmd := &usecase.DiscardTrapCommand{
-					World:    h.world,
-					GridID:   gridID,
-					Position: pos,
-					OnSuccess: func() {
-						h.revealedEntities = nil
-						h.confirmedRevealedEntities = nil
-						h.revealedGridIDs = nil
-						h.isProcessing = false
-						h.ClearSelection()
-						h.endTurn()
-					},
-				}
-				if err := cmd.Execute(); err != nil {
-					fmt.Printf("[ACTION] Erreur défausse : %v\n", err)
-				}
+				h.discardRevealedTrap(gridID, pos)
 				return nil
 			}
 
@@ -1098,6 +1167,39 @@ func (h *Handler) handleActionButtonClick(btnID actionbuttons.ButtonID) {
 		if h.world.TurnTimer != nil {
 			h.world.TurnTimer.Reset()
 		}
+	case actionbuttons.BtnTakeOff:
+		// RETIRER / TAKE OFF : retrait du piège isolé (3 mana + 1 sanité).
+		if len(h.revealedEntities) != 1 || len(h.revealedGridIDs) != 1 {
+			return
+		}
+		ent, ok := h.world.Entities.Get(entity.ID(h.revealedEntities[0]))
+		if !ok || ent.GetType() != entity.TypeTrap {
+			return
+		}
+		h.discardRevealedTrap(h.revealedGridIDs[0], ent.GetPosition())
+	}
+}
+
+// discardRevealedTrap applique DiscardTrapCommand (3 mana + 1 sanité) puis
+// clôt le tour, que l'action vienne du bouton RETIRER / TAKE OFF ou du second
+// clic sur la tuile piège révélée.
+func (h *Handler) discardRevealedTrap(gridID string, pos board.Position) {
+	fmt.Printf("[ACTION] Retrait du piège en %v (Compte comme un match)\n", pos)
+	cmd := &usecase.DiscardTrapCommand{
+		World:    h.world,
+		GridID:   gridID,
+		Position: pos,
+		OnSuccess: func() {
+			h.revealedEntities = nil
+			h.confirmedRevealedEntities = nil
+			h.revealedGridIDs = nil
+			h.isProcessing = false
+			h.ClearSelection()
+			h.endTurn()
+		},
+	}
+	if err := cmd.Execute(); err != nil {
+		fmt.Printf("[ACTION] Erreur retrait piège : %v\n", err)
 	}
 }
 
@@ -1134,10 +1236,11 @@ func (h *Handler) closeTurn(notify bool) {
 
 // finishArcadeTurn gère le spawn progressif et la détection de fin de partie
 // après la clôture UI d'un tour Arcade (Engine.Update n'est pas encore appelé).
-func (h *Handler) finishArcadeTurn(gridID string) {
+func (h *Handler) finishArcadeTurn(gridID string, allowSpawn bool) {
 	// On ne spawn de nouvelles paires QUE si l'objectif vient d'être atteint
-	// (le compteur a été remis à 0 par app.go via ProcessQueue juste avant).
-	if h.world.MatchesSinceLastLevel == 0 {
+	// (le compteur a été remis à 0 par app.go via ProcessQueue juste avant)
+	// et que le match ne portait pas sur une paire de pièges.
+	if allowSpawn && h.world.MatchesSinceLastLevel == 0 {
 		h.world.SpawnPairs(gridID, h.world.SpawnLevel)
 	}
 
@@ -1381,7 +1484,7 @@ func (h *Handler) processMergeAttempt() {
 			// ne doit pas être annulé par endTurn().
 			h.closeTurn(false)
 			if h.world.IsArcade {
-				h.finishArcadeTurn(gridID)
+				h.finishArcadeTurn(gridID, true)
 			}
 			if h.OnTurnEnd != nil {
 				h.OnTurnEnd()
@@ -1481,7 +1584,8 @@ func (h *Handler) processMatchAttempt() {
 			// ne doit pas être annulé par endTurn().
 			h.closeTurn(false)
 			if h.world.IsArcade {
-				h.finishArcadeTurn(gridID1)
+				trapPair := e1.GetType() == entity.TypeTrap && e2.GetType() == entity.TypeTrap
+				h.finishArcadeTurn(gridID1, !trapPair)
 			}
 			if h.OnTurnEnd != nil {
 				h.OnTurnEnd()
@@ -1590,20 +1694,7 @@ func (h *Handler) handleKeyboard() {
 		h.setDifficulty(meta.LevelInsane)
 	}
 
-	// S: Spawn entités via debug list, Shift+S: Spawn TOUTES les créatures
-	if inpututil.IsKeyJustPressed(ebiten.KeyS) && ebiten.IsKeyPressed(ebiten.KeyShift) {
-		h.world.IsCheated = true
-		if h.OnSpawnAllCreatures != nil {
-			h.OnSpawnAllCreatures(h.GetCurrentGridID())
-		}
-	} else if inpututil.IsKeyJustPressed(ebiten.KeyS) && h.world.Debug.Visible {
-		h.world.IsCheated = true
-		// Spawn via la liste de debug si la fenêtre est ouverte
-		if h.OnSpawnEntities != nil {
-			h.OnSpawnEntities(h.GetCurrentGridID())
-		}
-	}
-
+	// F9 : spawn d'une paire de créatures (les autres spawns se font via la console F12).
 	if inpututil.IsKeyJustPressed(ebiten.KeyF9) {
 		h.world.IsCheated = true
 		if h.OnSpawnRandomCreature != nil {
@@ -1732,11 +1823,9 @@ func (h *Handler) handleNavigationKeys() {
 		dir = board.North
 		pressed = true
 	} else if inpututil.IsKeyJustPressed(ebiten.KeyArrowDown) || inpututil.IsKeyJustPressed(ebiten.KeyS) {
-		// Sud : Uniquement si Shift n'est pas pressé ET que la fenêtre de debug n'est pas ouverte
-		if !ebiten.IsKeyPressed(ebiten.KeyShift) && !h.world.Debug.Visible {
-			dir = board.South
-			pressed = true
-		}
+		// S est désormais réservé à la navigation Sud (y compris console F12 ouverte).
+		dir = board.South
+		pressed = true
 	} else if inpututil.IsKeyJustPressed(ebiten.KeyArrowLeft) || inpututil.IsKeyJustPressed(ebiten.KeyA) || inpututil.IsKeyJustPressed(ebiten.KeyQ) {
 		dir = board.West
 		pressed = true
@@ -2243,6 +2332,11 @@ func (h *Handler) ResetGameState() {
 	h.entranceDir = -1
 	h.portablePortalMode = false
 	h.isMovedThisTurn = false
+	h.pressStartedOnDeleteButton = false
+	h.hasPointerPosition = false
+	h.isDragging = false
+	h.isLongPressFired = false
+	h.touchLastScreenX, h.touchLastScreenY = 0, 0
 	h.ClearAllFootsteps()
 	if h.world != nil {
 		h.world.SetPlayerOnBoard(false)

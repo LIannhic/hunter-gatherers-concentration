@@ -3,6 +3,7 @@ package system
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/board"
@@ -90,6 +91,70 @@ func (w *World) IsNavigationOpen(gridID string) bool {
 	return isOpen
 }
 
+// InitObjectivePairTarget calcule le seuil de paires de l'objectif :
+// - en Aventure, il est figé à l'entrée de la zone (formule NavThreshold) ;
+// - en Arcade, il vaut les paires actuellement disponibles (remaining / 2) et
+//   est réévalué à chaque SpawnPairs, avec remise à zéro de MatchedTargetsCount.
+func (w *World) InitObjectivePairTarget(gridID string) {
+	grid, ok := w.GetGrid(gridID)
+	if !ok {
+		return
+	}
+	// Seules les créatures et ressources comptent dans l'objectif de paires ;
+	// les pièges en sont exclus (y compris en Arcade).
+	remaining := 0
+	for _, ent := range w.Entities.GetAllActive() {
+		if ent.GetGridID() != gridID {
+			continue
+		}
+		if ent.GetType() == entity.TypeCreature || ent.GetType() == entity.TypeResource {
+			remaining++
+		}
+	}
+
+	if w.IsArcade {
+		grid.ObjectivePairTarget = remaining / 2
+		return
+	}
+
+	done := grid.MatchedTargetsCount
+	if grid.NavigationForcedOpen ||
+		(w.DreamPlane != nil && (gridID == w.DreamPlane.StartZoneID || gridID == w.DreamPlane.EndZoneID)) {
+		grid.ObjectivePairTarget = -1
+		return
+	}
+
+	pairableTotal := remaining + 2*done
+
+	threshold := w.Difficulty.NavThreshold
+	if w.Debug.OverrideDifficulty {
+		threshold = w.Debug.Difficulty.NavThreshold
+	}
+	if pairableTotal == 0 || threshold <= 0 {
+		grid.ObjectivePairTarget = -1
+		return
+	}
+	// Condition de IsNavigationOpen : k / (N - k) >= NavThreshold
+	// → plus petit entier k = ceil(NavThreshold * N / (1 + NavThreshold)).
+	grid.ObjectivePairTarget = int(math.Ceil(threshold * float64(pairableTotal) / (1 + threshold)))
+}
+
+// RequiredPairsForNavigation retourne le seuil figé à l'entrée de la zone et le
+// nombre de paires déjà faites. Le seuil n'est pas plafonné à done : si le joueur
+// continue après l'avoir atteint, l'indicateur affiche un dépassement (4/3, 5/3).
+func (w *World) RequiredPairsForNavigation(gridID string) (target, done int) {
+	grid, ok := w.GetGrid(gridID)
+	if !ok {
+		return 0, 0
+	}
+	done = grid.MatchedTargetsCount
+	if grid.ObjectivePairTarget < 0 {
+		// Zone forcée ouverte / grille sans objectif : 0 paire requise.
+		return done, done
+	}
+	return grid.ObjectivePairTarget, done
+}
+
 // GetGrid retourne un grid par son ID
 func (w *World) GetGrid(id string) (*board.Grid, bool) {
 	if id == board.InventoryGridID {
@@ -119,6 +184,8 @@ func (w *World) SetCurrentGrid(gridID string) bool {
 func (w *World) SetCurrentGridFrom(gridID string, arrivalDir entity.Direction) bool {
 	if grid, ok := w.Grids[gridID]; ok {
 		w.CurrentGridID = gridID
+		// Seuil d'objectif figé à l'entrée de la zone (avant l'événement GridEntered).
+		w.InitObjectivePairTarget(gridID)
 		w.UpdateDiscovery()
 
 		// NOUVEAU : Persistance de l'entrée
@@ -442,15 +509,7 @@ func (w *World) GenerateArcadeLayout(id string) {
 	w.CurrentGridID = grid.ID
 	w.UpdateDiscovery()
 
-	// Zone de départ ouverte par défaut (même en arcade)
-	grid.NavigationForcedOpen = true
-	for d := entity.DirNorth; d <= entity.DirWest; d++ {
-		grid.ExitsState[d] = [2]entity.TileState{
-			entity.Revealed | entity.Matched,
-			entity.Revealed | entity.Matched,
-		}
-	}
-
+	// Pas de changement de zone en Arcade : aucun plateau de sortie n'est ouvert.
 	w.SpawnPairs(grid.ID, 1)
 
 	w.SetPlayerPosition(entity.Position{X: grid.Width / 2, Y: grid.Height / 2})
