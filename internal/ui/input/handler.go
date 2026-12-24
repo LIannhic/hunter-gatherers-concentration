@@ -72,12 +72,14 @@ type Handler struct {
 	OnHideAll             func(gridID string)                                  // F6: Cheat - cacher tout
 	OnUnlockNavigation    func(gridID string)                                  // F7: Cheat - désceller sorties
 	OnClearBlocked        func(gridID string)                                  // F8: Cheat - retirer état bloqué
-	OnVictory             func()                                               // Callback déclenché lors de l'activation du portail final
+	OnVictory             func()                                               // Callback déclenché lors de l'activation du portail final (zone de fin)
+	OnEscape              func()                                               // Callback déclenché lors de l'extraction par le butin portail portable
 	OnGameOver            func()                                               // Callback pour Game Over (Arcade)
 	OnTriggerQuake        func(gridID string, clockwise bool, angle float32)   // Debug: déclencher l'effet séisme
 	OnHoverButton         func(mana, health, sanity, riskHealth, riskMana int) // Feedback de coût/risque au survol
 	OnLongPress           func(pos board.Position, gridID string)              // Appui long tactile (mode suppression)
 	OnLongPressTooltip    func(x, y int)                                       // Appui long tactile : toggle infobulle (mode utilisation)
+	OnLongPressTooltipEnd func()                                              // Relâchement après appui long : fermeture différée de l'infobulle
 	IsDeleteMode          func() bool                                          // true si le mode suppression (X) est actif
 
 	// Prévisualisation de grille (arrêt anticipé, commande idempotente)
@@ -97,6 +99,13 @@ type Handler struct {
 	isLongPressFired           bool
 	pressStartedOnDeleteButton bool // Isolation : l'appui a démarré sur le X de suppression
 	hasPointerPosition         bool // Un appui valide a été suivi (evite les actions fantômes à (0,0))
+
+	// Détection d'une souris réellement active (vs curseur figé en émulation tactile)
+	frameCount         int
+	lastTouchFrame     int
+	lastMouseMoveFrame int
+	lastCursorX        int
+	lastCursorY        int
 
 	// Gestion du tour de jeu memory
 	revealedEntities          []string // Entity IDs des tuiles révélées ce tour
@@ -121,9 +130,13 @@ type Handler struct {
 
 func NewHandler(world *domain.World, assocEng *domain.AssocEngine) *Handler {
 	h := &Handler{
-		world:       world,
-		assocEngine: assocEng,
-		entranceDir: -1, // Aucune entrée par défaut
+		world:              world,
+		assocEngine:        assocEng,
+		entranceDir:        -1,    // Aucune entrée par défaut
+		lastTouchFrame:     -1000, // Aucun touch au démarrage
+		lastMouseMoveFrame: -1000, // Aucun mouvement de souris au démarrage
+		lastCursorX:        -1,
+		lastCursorY:        -1,
 	}
 
 	// Bloque l'input pendant les animations (start/end)
@@ -235,6 +248,16 @@ func (h *Handler) SetActionButtonsManager(m *actionbuttons.Manager) {
 }
 
 func (h *Handler) Update() error {
+	h.frameCount++
+	cx, cy := ebiten.CursorPosition()
+	if cx >= 0 && cy >= 0 && (cx != h.lastCursorX || cy != h.lastCursorY) {
+		h.lastCursorX, h.lastCursorY = cx, cy
+		h.lastMouseMoveFrame = h.frameCount
+	}
+	if len(ebiten.TouchIDs()) > 0 || len(inpututil.AppendJustPressedTouchIDs(nil)) > 0 {
+		h.lastTouchFrame = h.frameCount
+	}
+
 	if h.isTransitioning {
 		h.transitionTimer--
 		if h.transitionTimer <= 0 {
@@ -246,8 +269,8 @@ func (h *Handler) Update() error {
 	// Mise à jour du victory timer
 	if h.victoryTimer != nil && h.victoryTimer.Running {
 		if h.victoryTimer.Update(1.0 / 60.0) {
-			if h.OnVictory != nil {
-				h.OnVictory()
+			if h.OnEscape != nil {
+				h.OnEscape()
 			}
 			h.victoryTimer = nil // Stop after trigger
 		}
@@ -321,6 +344,24 @@ func (h *Handler) resolveReleasePosition(
 		return cursorX, cursorY
 	}
 	return h.touchLastScreenX, h.touchLastScreenY
+}
+
+// HasMouseHover indique si une souris réelle est active (curseur valide,
+// mouvement récent, aucun touch récent). En mode tactile, les infobulles ne
+// doivent apparaître que sur appui long, jamais sur la position figée du curseur.
+func (h *Handler) HasMouseHover() bool {
+	cx, cy := ebiten.CursorPosition()
+	return h.hoverAllowed(cx, cy)
+}
+
+func (h *Handler) hoverAllowed(cursorX, cursorY int) bool {
+	if cursorX < 0 || cursorY < 0 {
+		return false
+	}
+	if h.frameCount-h.lastTouchFrame <= 30 { // ~0,5 s après le dernier touch
+		return false
+	}
+	return h.frameCount-h.lastMouseMoveFrame <= 180 // curseur mû dans les ~3 dernières secondes
 }
 
 // IsJustPressed vérifie si un clic ou un touch vient de commencer
@@ -571,6 +612,10 @@ func (h *Handler) handleRelease() error {
 		h.isLongPressFired = false
 		return nil
 	}
+	// Un appui long a déclenché l'infobulle : programmer sa fermeture au relâchement.
+	if h.isLongPressFired && h.OnLongPressTooltipEnd != nil {
+		h.OnLongPressTooltipEnd()
+	}
 	// Autorise l'action si on n'est pas en drag OU si on est en mode portail portable (drag-to-deploy)
 	if (!h.isDragging && !h.isLongPressFired) || h.portablePortalMode {
 		execX, execY := h.GetReleasePosition()
@@ -581,6 +626,7 @@ func (h *Handler) handleRelease() error {
 		return h.executePrimaryActionAt(execX, execY)
 	}
 	h.isDragging = false
+	h.isLongPressFired = false
 	return nil
 }
 
@@ -1120,10 +1166,10 @@ func (h *Handler) handleActionButtonClick(btnID actionbuttons.ButtonID) {
 		}
 	case actionbuttons.BtnEndTurn:
 		fmt.Println("[ACTION] Bouton End Turn activé")
-		// Si le portail est déployé, ce bouton agit comme un instant victory
+		// Si le portail portable est déployé, ce bouton déclenche l'extraction (fuite)
 		if h.victoryTimer != nil && h.victoryTimer.Running {
-			if h.OnVictory != nil {
-				h.OnVictory()
+			if h.OnEscape != nil {
+				h.OnEscape()
 			}
 			h.victoryTimer = nil
 			return

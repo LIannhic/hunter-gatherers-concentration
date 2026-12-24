@@ -160,6 +160,10 @@ func NewApplication() (*Application, error) {
 		target, content := app.resolveTooltip(x, y)
 		app.TooltipRenderer.ToggleAt(target, content, x, y)
 	}
+	// ~0,5 s à 60 fps après le relâchement de l'appui long.
+	app.Input.OnLongPressTooltipEnd = func() {
+		app.TooltipRenderer.ScheduleClear(30)
+	}
 
 	// Inscription du renderer aux événements de scan
 	app.Renderer.SubscribeToEvents(app.World)
@@ -633,8 +637,14 @@ func (app *Application) setupCallbacks() {
 	}
 
 	app.Input.OnVictory = func() {
-		fmt.Println("[STATE] VICTOIRE - Portail franchi")
+		fmt.Println("[STATE] VICTOIRE - Portail de la zone de fin franchi")
 		app.submitScoreAndCloseSession("Victoire")
+		app.HUD.ShowVictory()
+	}
+
+	app.Input.OnEscape = func() {
+		fmt.Println("[STATE] FUITE - Extraction via le butin portail portable")
+		app.submitScoreAndCloseSession("Fuite")
 		app.HUD.ShowVictory()
 	}
 
@@ -862,8 +872,8 @@ func (app *Application) Update() error {
 
 // updateMenu orchestre la navigation de l'écran titre et de la sélection de sauvegarde.
 func (app *Application) updateMenu() error {
-	// Les infobulles du sélecteur de difficulté doivent aussi vivre en menu.
-	if app.TooltipRenderer != nil {
+	// Les infobulles du sélecteur de difficulté vivent en menu au survol souris.
+	if app.TooltipRenderer != nil && app.Input.HasMouseHover() {
 		mx, my := app.Input.GetInteractionPosition()
 		target, content := app.resolveTooltip(mx, my)
 		app.TooltipRenderer.Update(1.0/60.0, target, content, mx, my)
@@ -1040,7 +1050,9 @@ func (app *Application) updatePlaying() error {
 	if app.TooltipRenderer != nil {
 		if app.World.Debug.Visible {
 			app.TooltipRenderer.Clear()
-		} else {
+		} else if app.Input.HasMouseHover() {
+			// Survol souris uniquement : en tactile, l'infobulle n'apparaît
+			// que via OnLongPressTooltip (ToggleAt), jamais au curseur figé.
 			mx, my := app.Input.GetInteractionPosition()
 			target, content := app.resolveTooltip(mx, my)
 			app.lastTooltip = target
@@ -1398,11 +1410,13 @@ func (app *Application) calculateFinalScore() int {
 const maxGameJoltScoreLen = 50
 
 // resolveRunOutcome détermine l'issue à afficher dans le score Game Jolt.
-// « Victoire » reste prioritaire ; dès que le portail portable a été déployé,
-// l'issue est « Fuite » (sauf victoire avérée).
+// Les issues explicites (« Victoire » pour le portail de la zone de fin,
+// « Fuite » pour l'extraction par le butin portail portable) priment.
+// Pour une fin implicite (défaite/abandon) après déploiement du butin portable,
+// l'issue est « Fuite ».
 func resolveRunOutcome(requested string, escapeUsed bool) string {
-	if requested == "Victoire" {
-		return "Victoire"
+	if requested == "Victoire" || requested == "Fuite" {
+		return requested
 	}
 	if escapeUsed {
 		return "Fuite"
