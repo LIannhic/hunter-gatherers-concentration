@@ -16,6 +16,7 @@ type DifficultySelection struct {
 	x, y, w, h float32
 	options    []meta.DifficultyLevel
 	OnSelected func(level meta.DifficultyLevel)
+	overlay    *ebiten.Image
 }
 
 // NewDifficultySelection crée la modal par défaut.
@@ -27,6 +28,7 @@ func NewDifficultySelection() *DifficultySelection {
 		w:       400,
 		h:       250,
 		options: []meta.DifficultyLevel{meta.LevelEasy, meta.LevelNormal, meta.LevelHard, meta.LevelInsane},
+		overlay: ebiten.NewImage(1280, 720),
 	}
 }
 
@@ -35,9 +37,9 @@ func (d *DifficultySelection) Render(screen *ebiten.Image) {
 		return
 	}
 	// Fond semi-transparent couvrant tout l'écran pour l'aspect modal
-	overlay := ebiten.NewImage(1280, 720)
-	overlay.Fill(color.RGBA{0, 0, 0, 180})
-	screen.DrawImage(overlay, nil)
+	d.overlay.Clear()
+	d.overlay.Fill(color.RGBA{0, 0, 0, 180})
+	screen.DrawImage(d.overlay, nil)
 
 	// Fenêtre
 	vector.DrawFilledRect(screen, d.x, d.y, d.w, d.h, color.RGBA{20, 20, 35, 255}, true)

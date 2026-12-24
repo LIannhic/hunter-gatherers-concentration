@@ -2353,7 +2353,8 @@ func (r *BoardRenderer) renderQuakeEffects(screen *ebiten.Image, gridID string, 
 	// Image source : snapshot de la frame précédente (ancienne orientation) — 990×990
 	src := r.playmatSnapshot
 	if src == nil {
-		src = ebiten.NewImage(snapW, snapH)
+		r.playmatSnapshot = ebiten.NewImage(snapW, snapH)
+		src = r.playmatSnapshot
 	}
 
 	// Frame buffer 990×990 pour le shader
