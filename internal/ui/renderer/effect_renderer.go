@@ -41,13 +41,18 @@ type EffectRenderer struct {
 	bufferA *ebiten.Image
 	bufferB *ebiten.Image
 	count   int
+
+	rectShaderOptions ebiten.DrawRectShaderOptions
+	shaderUniforms    map[string]interface{}
+	copyImageOptions  ebiten.DrawImageOptions
 }
 
 func NewEffectRenderer() (*EffectRenderer, error) {
 	r := &EffectRenderer{
-		shaders: make(map[string]*ebiten.Shader),
-		bufferA: ebiten.NewImage(ui.ScreenWidth, ui.ScreenHeight),
-		bufferB: ebiten.NewImage(ui.ScreenWidth, ui.ScreenHeight),
+		shaders:        make(map[string]*ebiten.Shader),
+		bufferA:        ebiten.NewImage(ui.ScreenWidth, ui.ScreenHeight),
+		bufferB:        ebiten.NewImage(ui.ScreenWidth, ui.ScreenHeight),
+		shaderUniforms: make(map[string]interface{}),
 	}
 
 	sources := map[string][]byte{
@@ -246,9 +251,8 @@ func (r *EffectRenderer) ProcessCreatureAttackEffects(screen *ebiten.Image, para
 	}
 
 	if anyApplied {
-		op := &ebiten.DrawImageOptions{}
-		op.Blend = ebiten.BlendCopy
-		screen.DrawImage(src, op)
+		r.copyImageOptions.Blend = ebiten.BlendCopy
+		screen.DrawImage(src, &r.copyImageOptions)
 	}
 }
 
@@ -319,9 +323,8 @@ func (r *EffectRenderer) ProcessBiomeEffects(screen *ebiten.Image, params Global
 	}
 
 	if anyApplied {
-		op := &ebiten.DrawImageOptions{}
-		op.Blend = ebiten.BlendCopy
-		screen.DrawImage(src, op)
+		r.copyImageOptions.Blend = ebiten.BlendCopy
+		screen.DrawImage(src, &r.copyImageOptions)
 	}
 }
 
@@ -356,17 +359,16 @@ func (r *EffectRenderer) applyCaveShader(src, dst *ebiten.Image, intensity float
 	}
 
 	dst.Clear()
-	op := &ebiten.DrawRectShaderOptions{}
-	op.Images[0] = src
-	op.Uniforms = map[string]interface{}{
-		"Time":       float32(r.count) / 60.0,
-		"Intensity":  intensity,
-		"Resolution": resolution,
-		"HudLights":  hudLights,
-	}
+	clear(r.shaderUniforms)
+	r.shaderUniforms["Time"] = float32(r.count) / 60.0
+	r.shaderUniforms["Intensity"] = intensity
+	r.shaderUniforms["Resolution"] = resolution
+	r.shaderUniforms["HudLights"] = hudLights
+	r.rectShaderOptions.Images[0] = src
+	r.rectShaderOptions.Uniforms = r.shaderUniforms
 
 	sw, sh := src.Bounds().Dx(), src.Bounds().Dy()
-	dst.DrawRectShader(sw, sh, shader, op)
+	dst.DrawRectShader(sw, sh, shader, &r.rectShaderOptions)
 }
 
 func (r *EffectRenderer) applyShader(src, dst *ebiten.Image, name string, intensity float32, center []float32, resolution []float32) {
@@ -376,20 +378,19 @@ func (r *EffectRenderer) applyShader(src, dst *ebiten.Image, name string, intens
 	}
 
 	dst.Clear()
-	op := &ebiten.DrawRectShaderOptions{}
-	op.Images[0] = src
-	op.Uniforms = map[string]interface{}{
-		"Time":       float32(r.count) / 60.0,
-		"Intensity":  intensity,
-		"Resolution": resolution,
-	}
+	clear(r.shaderUniforms)
+	r.shaderUniforms["Time"] = float32(r.count) / 60.0
+	r.shaderUniforms["Intensity"] = intensity
+	r.shaderUniforms["Resolution"] = resolution
 
 	if center != nil {
-		op.Uniforms["Center"] = center
+		r.shaderUniforms["Center"] = center
 	}
+	r.rectShaderOptions.Images[0] = src
+	r.rectShaderOptions.Uniforms = r.shaderUniforms
 
 	// Important : DrawRectShader doit utiliser les dimensions réelles de l'image source
 	// pour que les coordonnées (dstPos, srcPos) soient correctes.
 	sw, sh := src.Bounds().Dx(), src.Bounds().Dy()
-	dst.DrawRectShader(sw, sh, shader, op)
+	dst.DrawRectShader(sw, sh, shader, &r.rectShaderOptions)
 }

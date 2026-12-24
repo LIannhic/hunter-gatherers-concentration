@@ -33,6 +33,7 @@ type SaveMenu struct {
 	width, height int
 	visible       bool
 	metas         []persistence.Metadata
+	overlay       *ebiten.Image
 
 	// État interne pour la confirmation
 	confirmDeleteSlot int
@@ -46,8 +47,9 @@ type SaveMenu struct {
 
 func NewSaveMenu() *SaveMenu {
 	sm := &SaveMenu{
-		width:  1280,
-		height: 720,
+		width:   1280,
+		height:  720,
+		overlay: ebiten.NewImage(1280, 720),
 		slotRects: []Rect{
 			{X: 365, Y: 130, W: 500, H: 175},
 			{X: 365, Y: 315, W: 500, H: 175},
@@ -87,9 +89,9 @@ func (m *SaveMenu) Render(screen *ebiten.Image) {
 	}
 
 	// Fond semi-transparent
-	overlay := ebiten.NewImage(m.width, m.height)
-	overlay.Fill(color.RGBA{0, 0, 0, 220})
-	screen.DrawImage(overlay, nil)
+	m.overlay.Clear()
+	m.overlay.Fill(color.RGBA{0, 0, 0, 220})
+	screen.DrawImage(m.overlay, nil)
 
 	// Titre
 	textutil.Draw(screen, i18n.T("profile.title"), 640-textutil.MeasureWidth(i18n.T("profile.title"))/2, 125, color.RGBA{200, 180, 100, 255})
