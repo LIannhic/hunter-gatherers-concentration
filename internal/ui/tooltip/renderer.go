@@ -43,9 +43,10 @@ type Renderer struct {
 	x, y      int
 	active    bool
 	toggled   bool
-	frame     int
-	cooldown  int
-	blocked   []Rect
+	frame        int
+	cooldown     int
+	hideInFrames int // Fermeture différée après relâchement d'un appui long
+	blocked      []Rect
 
 	pixel *ebiten.Image
 }
@@ -78,6 +79,16 @@ func (r *Renderer) Clear() {
 	r.hoverTime = 0
 	r.active = false
 	r.toggled = false
+	r.hideInFrames = 0
+}
+
+// ScheduleClear programme la fermeture de l'infobulle après frames frames,
+// même si Update() n'est pas appelé (mode tactile sans survol souris).
+func (r *Renderer) ScheduleClear(frames int) {
+	if frames < 0 {
+		frames = 0
+	}
+	r.hideInFrames = frames
 }
 
 // SetDelay permet de régler le délai au survol (tests, accessibilité).
@@ -111,6 +122,7 @@ func (r *Renderer) Update(dt float64, target Target, content Content, x, y int) 
 		r.hoverTime = dt
 		r.active = r.delay <= 0 && !content.Empty
 		r.toggled = false
+		r.hideInFrames = 0
 		return
 	}
 	r.content = content
@@ -137,10 +149,18 @@ func (r *Renderer) ToggleAt(target Target, content Content, x, y int) {
 	r.x, r.y = x, y
 	r.active = !content.Empty
 	r.toggled = r.active
+	r.hideInFrames = 0
 }
 
 // Draw dessine l'infobulle au-dessus de tout le reste, avec clamping écran.
 func (r *Renderer) Draw(screen *ebiten.Image, flags Flags) {
+	if r.hideInFrames > 0 {
+		r.hideInFrames--
+		if r.hideInFrames == 0 {
+			r.Clear()
+			return
+		}
+	}
 	if !r.active || r.content.Empty || r.cooldown > 0 || screen == nil {
 		return
 	}

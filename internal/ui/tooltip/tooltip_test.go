@@ -370,6 +370,30 @@ func TestPositionValidRejectsHudOverlap(t *testing.T) {
 	}
 }
 
+func TestScheduleClearAfterLongPress(t *testing.T) {
+	r := NewRenderer()
+	r.SetDelay(0)
+	screen := ebiten.NewImage(320, 240)
+	defer screen.Dispose()
+
+	tgt := Target{Kind: KindDifficulty, ID: string(meta.LevelEasy)}
+	r.ToggleAt(tgt, Content{Title: "Facile"}, 10, 10)
+	if !r.active {
+		t.Fatal("infobulle d'appui long attendue")
+	}
+	r.ScheduleClear(30)
+	for i := 0; i < 29; i++ {
+		r.Draw(screen, Flags{})
+		if !r.active {
+			t.Fatalf("fermeture prématurée à la frame %d", i+1)
+		}
+	}
+	r.Draw(screen, Flags{})
+	if r.active {
+		t.Error("l'infobulle doit être fermée 30 frames après le relâchement")
+	}
+}
+
 func TestClampInt(t *testing.T) {
 	tests := []struct{ v, min, max, want int }{
 		{5, 8, 100, 8},
@@ -420,5 +444,15 @@ func TestRendererSmallScreenAndToggle(t *testing.T) {
 	r.ToggleAt(Target{Kind: KindDifficulty, ID: string(meta.LevelEasy)}, Content{Title: "Facile"}, 10, 10)
 	if r.active {
 		t.Error("ToggleAt doit désactiver une infobulle déjà visible")
+	}
+
+	// Appui long tactile : l'infobulle reste affichée tant que Update n'est pas
+	// appelé (mode tactile, sans survol).
+	r.ToggleAt(Target{Kind: KindDifficulty, ID: string(meta.LevelEasy)}, Content{Title: "Facile"}, 42, 24)
+	for i := 0; i < 60; i++ {
+		if !r.active {
+			t.Fatalf("l'infobulle d'appui long doit rester active (frame %d)", i)
+		}
+		r.Draw(screen, Flags{})
 	}
 }

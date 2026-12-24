@@ -177,6 +177,11 @@ func (dw *DebugWindow) renderStats(screen *ebiten.Image) {
 func (dw *DebugWindow) renderDifficulty(screen *ebiten.Image) {
 	startX := dw.x + 450
 	startY := dw.y + 70
+	if dw.world.IsArcade {
+		textutil.Draw(screen, "DIFFICULTY & RULES (LOCKED - ARCADE)", int(startX), int(startY), color.RGBA{255, 165, 0, 255})
+		textutil.Draw(screen, fmt.Sprintf("Fixed: %s", dw.world.Difficulty.Level), int(startX), int(startY)+30, color.RGBA{180, 180, 200, 255})
+		return
+	}
 	textutil.Draw(screen, "DIFFICULTY & RULES", int(startX), int(startY), color.RGBA{255, 255, 0, 255})
 
 	settings := &dw.world.Difficulty
@@ -452,6 +457,9 @@ func (dw *DebugWindow) handleClickStats(mx, my float32) {
 }
 
 func (dw *DebugWindow) handleClickDifficulty(mx, my float32) {
+	if dw.world.IsArcade {
+		return // difficulté figée en Arcade
+	}
 	startX := dw.x + 450
 	startY := dw.y + 70
 

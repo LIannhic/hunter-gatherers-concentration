@@ -36,3 +36,43 @@ func TestObjectiveText(t *testing.T) {
 		t.Errorf("objectif = %q, attendu %q", got, want)
 	}
 }
+
+func TestObjectiveTextSpecialZones(t *testing.T) {
+	w := domain.NewWorld()
+	start := w.CreateGrid("start", 3, 3, board.BiomeDefault)
+	middle := w.CreateGrid("middle", 4, 4, board.BiomeDefault)
+	end := w.CreateGrid("end", 3, 3, board.BiomeDefault)
+	plane := board.NewDreamPlane("plane")
+	plane.AddZone(start)
+	plane.AddZone(middle)
+	plane.AddZone(end)
+	plane.StartZoneID = "start"
+	plane.EndZoneID = "end"
+	w.DreamPlane = plane
+	h := NewHUD(w)
+
+	w.CurrentGridID = "start"
+	if got := h.objectiveText(); got != i18n.T("objective.change_zone") {
+		t.Errorf("zone de commencement : %q, attendu %q", got, i18n.T("objective.change_zone"))
+	}
+
+	w.CurrentGridID = "end"
+	if got := h.objectiveText(); got != i18n.T("objective.leave_plane") {
+		t.Errorf("zone de fin : %q, attendu %q", got, i18n.T("objective.leave_plane"))
+	}
+
+	// Zone intermédiaire vide : inviter à changer de zone.
+	w.CurrentGridID = "middle"
+	if got := h.objectiveText(); got != i18n.T("objective.change_zone") {
+		t.Errorf("zone vide : %q, attendu %q", got, i18n.T("objective.change_zone"))
+	}
+
+	// Dès qu'une entité appairable est présente, l'objectif de paires reprend.
+	if _, err := w.SpawnResource("middle", "dreamberry", domain.Position{X: 0, Y: 0}); err != nil {
+		t.Fatal(err)
+	}
+	w.InitObjectivePairTarget("middle")
+	if got := h.objectiveText(); got == i18n.T("objective.change_zone") {
+		t.Error("une zone contenant une ressource ne doit pas afficher « changer de zone »")
+	}
+}

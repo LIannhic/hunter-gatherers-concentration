@@ -160,6 +160,10 @@ func NewApplication() (*Application, error) {
 		target, content := app.resolveTooltip(x, y)
 		app.TooltipRenderer.ToggleAt(target, content, x, y)
 	}
+	// ~0,5 s à 60 fps après le relâchement de l'appui long.
+	app.Input.OnLongPressTooltipEnd = func() {
+		app.TooltipRenderer.ScheduleClear(30)
+	}
 
 	// Inscription du renderer aux événements de scan
 	app.Renderer.SubscribeToEvents(app.World)
@@ -633,8 +637,14 @@ func (app *Application) setupCallbacks() {
 	}
 
 	app.Input.OnVictory = func() {
-		fmt.Println("[STATE] VICTOIRE - Portail franchi")
+		fmt.Println("[STATE] VICTOIRE - Portail de la zone de fin franchi")
 		app.submitScoreAndCloseSession("Victoire")
+		app.HUD.ShowVictory()
+	}
+
+	app.Input.OnEscape = func() {
+		fmt.Println("[STATE] FUITE - Extraction via le butin portail portable")
+		app.submitScoreAndCloseSession("Fuite")
 		app.HUD.ShowVictory()
 	}
 
@@ -846,6 +856,11 @@ func (app *Application) Update() error {
 	if app.EffectRenderer != nil {
 		app.EffectRenderer.Update()
 	}
+	// Suivi pointeur actif dès la première frame, y compris au lancement sans
+	// config.json ni sauvegarde (nécessaire aux infobulles de difficulté).
+	if app.Input != nil {
+		app.Input.TrackPointerFrame()
+	}
 
 	switch app.State {
 	case domain.StateMenu:
@@ -862,8 +877,10 @@ func (app *Application) Update() error {
 
 // updateMenu orchestre la navigation de l'écran titre et de la sélection de sauvegarde.
 func (app *Application) updateMenu() error {
-	// Les infobulles du sélecteur de difficulté doivent aussi vivre en menu.
-	if app.TooltipRenderer != nil {
+	// Appui long tactile pour les infobulles (options de difficulté) dès le premier lancement.
+	_ = app.Input.UpdatePointer()
+	// Infobulles du sélecteur de difficulté au survol souris (curseur réel, même immobile).
+	if app.TooltipRenderer != nil && app.Input.HasMouseHoverAllowStatic() {
 		mx, my := app.Input.GetInteractionPosition()
 		target, content := app.resolveTooltip(mx, my)
 		app.TooltipRenderer.Update(1.0/60.0, target, content, mx, my)
@@ -943,6 +960,7 @@ func (app *Application) updateMenu() error {
 				}
 			}
 		} else if app.TitleScreen.IsArcadeButtonClicked(x, y) {
+			app.tempDifficulty = "" // Ne pas reporter un choix menu sur l'Aventure
 			app.StartArcadeGame()
 		} else if app.hasSaves && app.TitleScreen.IsProfileButtonClicked(x, y) {
 			metas, _ := app.Persistence.GetSaveSummaries()
@@ -1040,7 +1058,9 @@ func (app *Application) updatePlaying() error {
 	if app.TooltipRenderer != nil {
 		if app.World.Debug.Visible {
 			app.TooltipRenderer.Clear()
-		} else {
+		} else if app.Input.HasMouseHover() {
+			// Survol souris uniquement : en tactile, l'infobulle n'apparaît
+			// que via OnLongPressTooltip (ToggleAt), jamais au curseur figé.
 			mx, my := app.Input.GetInteractionPosition()
 			target, content := app.resolveTooltip(mx, my)
 			app.lastTooltip = target
@@ -1059,10 +1079,12 @@ func (app *Application) updatePlaying() error {
 
 		app.submitScoreAndCloseSession("Défaite")
 
-		diff := string(app.World.Difficulty.Level)
-		duration := time.Since(app.sessionStartTime).Seconds()
-		if err := app.Persistence.HandleDeath(app.World.Hub, app.World.Player, app.World.Knowledge, diff, duration); err != nil {
-			fmt.Printf("[SAVE] Erreur lors de la mise à jour du compteur de décès : %v\n", err)
+		// Une session Arcade n'altère jamais le profil Aventure (difficulty, décès...).
+		if diff := app.saveableDifficulty(); diff != "" {
+			duration := time.Since(app.sessionStartTime).Seconds()
+			if err := app.Persistence.HandleDeath(app.World.Hub, app.World.Player, app.World.Knowledge, diff, duration); err != nil {
+				fmt.Printf("[SAVE] Erreur lors de la mise à jour du compteur de décès : %v\n", err)
+			}
 		}
 		app.SetState(domain.StateGameOver)
 	}
@@ -1241,10 +1263,20 @@ func (app *Application) StartGameWithSlot(slotID int) {
 	}
 }
 
+// saveableDifficulty retourne la difficulté à enregistrer dans le profil
+// Aventure, ou "" en Arcade (session isolée sans écriture de profil).
+func (app *Application) saveableDifficulty() string {
+	if app.World == nil || app.World.IsArcade {
+		return ""
+	}
+	return string(app.World.Difficulty.Level)
+}
+
 // StartArcadeGame instancie une session Arcade isolée et accélérée.
 func (app *Application) StartArcadeGame() {
 	fmt.Println("[ARCADE] Starting arcade session")
 	app.sessionStartTime = time.Now()
+	app.tempDifficulty = "" // Isolation : Arcade ne modifie pas la difficulté Aventure en attente
 
 	if app.GameJolt.IsActive() {
 		go func() {
@@ -1344,11 +1376,21 @@ func (app *Application) ReturnToMenu() {
 		app.World.TurnTimer.Stop()
 	}
 
-	if app.State == domain.StatePlaying {
+	if diff := app.saveableDifficulty(); diff != "" && app.State == domain.StatePlaying {
 		duration := time.Since(app.sessionStartTime).Seconds()
-		diff := string(app.World.Difficulty.Level)
 		if err := app.Persistence.SaveCurrentGame(app.World.Hub, app.World.Player, app.World.Knowledge, diff, duration); err != nil {
 			fmt.Printf("[SAVE] Erreur lors de la sauvegarde auto : %v\n", err)
+		}
+	}
+
+	// Après une session Arcade, restaurer (sans écriture) la difficulté du
+	// profil Aventure pour que le menu reflète l'Aventure et non Arcade.
+	if app.World.IsArcade {
+		app.tempDifficulty = ""
+		if save, err := app.Persistence.LoadLatestGame(); err == nil && save != nil {
+			if level := meta.DifficultyLevel(save.Meta.Difficulty); level != "" && level != meta.LevelArcade {
+				app.World.Difficulty = meta.GetSettings(level)
+			}
 		}
 	}
 
@@ -1398,11 +1440,13 @@ func (app *Application) calculateFinalScore() int {
 const maxGameJoltScoreLen = 50
 
 // resolveRunOutcome détermine l'issue à afficher dans le score Game Jolt.
-// « Victoire » reste prioritaire ; dès que le portail portable a été déployé,
-// l'issue est « Fuite » (sauf victoire avérée).
+// Les issues explicites (« Victoire » pour le portail de la zone de fin,
+// « Fuite » pour l'extraction par le butin portail portable) priment.
+// Pour une fin implicite (défaite/abandon) après déploiement du butin portable,
+// l'issue est « Fuite ».
 func resolveRunOutcome(requested string, escapeUsed bool) string {
-	if requested == "Victoire" {
-		return "Victoire"
+	if requested == "Victoire" || requested == "Fuite" {
+		return requested
 	}
 	if escapeUsed {
 		return "Fuite"

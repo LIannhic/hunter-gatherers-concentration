@@ -39,6 +39,8 @@ func TestResolveRunOutcome(t *testing.T) {
 	}{
 		{"Victoire", true, "Victoire"},
 		{"Victoire", false, "Victoire"},
+		{"Fuite", false, "Fuite"},
+		{"Fuite", true, "Fuite"},
 		{"Défaite", true, "Fuite"},
 		{"Abandon", true, "Fuite"},
 		{"Défaite", false, "Défaite"},
