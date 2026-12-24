@@ -691,7 +691,7 @@ Ce document pose des piliers mécaniques et narratifs. Tout le reste, l'esthéti
 
 ---
 
-## Installion & lancement
+## Installation & lancement
 
 ### Prérequis
 

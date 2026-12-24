@@ -24,26 +24,18 @@ finaux (sprites, pixel art, illustrations) avant la release.
 - ✅ **Modifiables** - Ajustement facile via code (Paramètres et Palettes)
 - ✅ **Libres de droit** - CC0 / Domaine public
 
-## Remplacement par des Assets Finaux
+## Remplacement futur par des Assets Finaux
 
-Pour remplacer un asset temporaire :
+À ce stade, le gestionnaire d'assets génère toutes les ressources procéduralement : aucun dossier
+`assets/images/` ni chargement externe de fichiers images n'est prévu dans l'arborescence actuelle.
+La mention d'un éventuel chargement via `ebitenutil.NewImageFromFile` est donc une piste d'intégration
+future, pas un mécanisme déjà disponible.
 
-1. Ajouter le fichier image dans `assets/images/`
-2. Modifier `internal/infrastructure/assets/manager.go` pour charger le fichier via `ebitenutil.NewImageFromFile`
-3. Conserver la génération procédurale comme fallback
+Lorsqu'une intégration externe sera mise en place, il faudra notamment :
 
-### Exemple de chargement d'asset externe :
-
-```go
-// Charger une image externe
-img, _, err := ebitenutil.NewImageFromFile("assets/images/dreamberry.png")
-if err == nil {
-    m.images["resource_dreamberry"] = img
-} else {
-    // Fallback sur la génération procédurale
-    m.images["resource_dreamberry"] = generateDreamberry(size, DreamberryPalette, "fruit")
-}
-```
+1. Ajouter les fichiers dans un emplacement explicitement retenu pour les assets embarqués ou externes.
+2. Adapter `internal/infrastructure/assets/manager.go` pour charger ces fichiers.
+3. Conserver la génération procédurale comme fallback si les fichiers sont absents ou invalides.
 
 ## 🎨 Nature des Assets
 
