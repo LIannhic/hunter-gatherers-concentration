@@ -1225,13 +1225,48 @@ func (h *HUD) renderPortrait(screen *ebiten.Image) {
 	textutil.Draw(screen, h.objectiveText(), int(ui.PortraitX)+10, int(ui.PortraitY)+int(ui.PortraitH)-12, color.RGBA{255, 220, 100, 255})
 }
 
-// objectiveText formate l'objectif de paires de la grille courante.
+// objectiveText formate l'objectif affiché en bas du portrait :
+// - zone de commencement ou zone vide : changer de zone ;
+// - zone de fin : partir du plan ;
+// - sinon : seuil et progression de paires à réaliser.
 func (h *HUD) objectiveText() string {
-	target, done := 0, 0
-	if h.world != nil {
-		target, done = h.world.RequiredPairsForNavigation(h.world.CurrentGridID)
+	if h.world == nil {
+		return ""
 	}
+	gridID := h.world.CurrentGridID
+	if !h.world.IsArcade {
+		if plane := h.world.DreamPlane; plane != nil {
+			if gridID == plane.EndZoneID {
+				return i18n.T("objective.leave_plane")
+			}
+			if gridID == plane.StartZoneID {
+				return i18n.T("objective.change_zone")
+			}
+		}
+		if h.isGridEmptyOfPairables(gridID) {
+			return i18n.T("objective.change_zone")
+		}
+	}
+	target, done := h.world.RequiredPairsForNavigation(gridID)
 	return fmt.Sprintf(i18n.T("objective.pairs"), target, done, target)
+}
+
+// isGridEmptyOfPairables indique si la grille ne contient plus aucune
+// créature ni ressource appairable.
+func (h *HUD) isGridEmptyOfPairables(gridID string) bool {
+	grid, ok := h.world.GetGrid(gridID)
+	if !ok {
+		return true
+	}
+	for _, plot := range grid.Plots {
+		for _, id := range plot.EntitiesID {
+			if ent, ok := h.world.Entities.Get(entity.ID(id)); ok &&
+				(ent.GetType() == entity.TypeCreature || ent.GetType() == entity.TypeResource) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (h *HUD) renderPortraitButtons(screen *ebiten.Image) {

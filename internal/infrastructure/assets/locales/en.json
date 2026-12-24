@@ -80,6 +80,8 @@
   "label.turn": "T:%d",
   "label.score": "S:%d",
   "objective.pairs": "Objective: Make %d pairs (%d/%d)",
+  "objective.change_zone": "Objective: Switch zone",
+  "objective.leave_plane": "Objective: Leave the plane",
   "label.action": "ACTION:",
   "label.in_zone": "IN ZONE:",
   "label.empty_zone": "(Empty zone)",
