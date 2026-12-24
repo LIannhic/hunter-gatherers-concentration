@@ -6,6 +6,7 @@ import (
 
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/board"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/entity"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/knowledge"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/meta"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/player"
@@ -83,6 +84,60 @@ func TestProviderPortablePortalMessage(t *testing.T) {
 	}
 }
 
+func TestProviderLootUnderAmnesia(t *testing.T) {
+	w := domain.NewWorld()
+	w.Knowledge = knowledge.NewMemory()
+	if err := w.AddLootItem(player.NewDreamberryItem(2)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.AddLootItem(player.NewPortablePortalItem(0)); err != nil {
+		t.Fatal(err)
+	}
+	berry := w.Player.Inventory.Items[0]
+	portal := w.Player.Inventory.Items[1]
+	w.Knowledge.Force(berry.SourceID, knowledge.StateMastered, 2)
+	w.Knowledge.Entries[berry.SourceID].AnchorCount = 3
+
+	p := NewProvider()
+	underAmnesia := func(idx int, id string) Content {
+		w.Player.AmnesiaTurns = 3
+		got := p.Build(Target{Kind: KindLoot, ID: id, Index: idx}, Context{World: w})
+		if got.Empty {
+			t.Fatalf("butin %s sous amnésie ne doit pas être vide", id)
+		}
+		if got.Title != i18n.T("tooltip.loot.unknown") || got.Title == id {
+			t.Errorf("titre sous amnésie = %q, attendu %q", got.Title, i18n.T("tooltip.loot.unknown"))
+		}
+		if len(got.Lines) != 1 || !got.Lines[0].Visible || got.Lines[0].Text != i18n.T("tooltip.memory.forgotten") {
+			t.Errorf("description sous amnésie attendue = message d'oubli seul, eu %+v", got.Lines)
+		}
+		if got.State != knowledge.StateUnknown || got.Mastered || got.Resistance != 0 {
+			t.Errorf("métadonnées de maîtrise ne doivent pas fuir sous amnésie : %+v", got)
+		}
+		return got
+	}
+
+	underAmnesia(0, berry.SourceID)
+	underAmnesia(1, portal.SourceID)
+
+	// Anti-triche conservé : un index/ID invalide reste refusé sous amnésie.
+	w.Player.AmnesiaTurns = 3
+	if got := p.Build(Target{Kind: KindLoot, ID: "dreamberry", Index: 9}, Context{World: w}); !got.Empty {
+		t.Errorf("butin absent doit rester refusé sous amnésie : %+v", got)
+	}
+
+	// Fin de l'amnésie : retour aux libellés et effets normaux.
+	w.Player.AmnesiaTurns = 0
+	restored := p.Build(Target{Kind: KindLoot, ID: berry.SourceID, Index: 0}, Context{World: w})
+	if restored.Title != berry.Name || !restored.Mastered || len(restored.Lines) != 1 {
+		t.Errorf("butin normal après amnésie incorrect : %+v", restored)
+	}
+	portalRestored := p.Build(Target{Kind: KindLoot, ID: portal.SourceID, Index: 1}, Context{World: w})
+	if portalRestored.Lines[0].Text != i18n.T("tooltip.loot.portable_portal.first") {
+		t.Errorf("message du portail portable après amnésie incorrect : %+v", portalRestored.Lines)
+	}
+}
+
 func TestProviderFollowsDynamicButtonLabels(t *testing.T) {
 	p := NewProvider()
 	tests := []struct {
@@ -133,6 +188,68 @@ func TestProviderEndTurnAction(t *testing.T) {
 	}
 }
 
+func TestProviderEndTurnNeverShowsRisk(t *testing.T) {
+	p := NewProvider()
+	ctx := Context{
+		Active:            true,
+		CostSanity:        1,
+		RiskCreatureCount: 2,
+		RiskResourceCount: 2,
+	}
+
+	var visible []Line
+	for _, line := range p.Build(Target{Kind: KindActionButton, ID: "turn"}, ctx).Lines {
+		if line.Visible {
+			visible = append(visible, line)
+		}
+	}
+	if len(visible) != 2 {
+		t.Fatalf("END TURN doit afficher rôle + coût uniquement, sans risque : %+v", visible)
+	}
+	for _, line := range visible {
+		if strings.Contains(line.Text, "risque") || strings.Contains(line.Text, "risk") {
+			t.Errorf("aucun risque ne doit être affiché pour END TURN : %q", line.Text)
+		}
+	}
+
+	// Les autres boutons conservent l'estimation de risque.
+	skipVisible := 0
+	for _, line := range p.Build(Target{Kind: KindActionButton, ID: "skip"}, ctx).Lines {
+		if line.Visible {
+			skipVisible++
+		}
+	}
+	if skipVisible != 4 {
+		t.Errorf("SKIP doit conserver rôle + pénalité + coût + risque : %d lignes visibles", skipVisible)
+	}
+}
+
+func TestProviderTakeOffAction(t *testing.T) {
+	p := NewProvider()
+	got := p.Build(Target{Kind: KindActionButton, ID: "take_off"},
+		Context{Active: true, ActiveLabel: i18n.T("btn.take_off"), CostMana: 3, CostSanity: 1})
+
+	if got.Title != i18n.T("btn.take_off") {
+		t.Errorf("titre = %q, attendu %q", got.Title, i18n.T("btn.take_off"))
+	}
+	if len(got.Lines) != 2 {
+		t.Fatalf("rôle + coût uniquement attendus : %+v", got.Lines)
+	}
+	if got.Lines[0].Text != i18n.T("tooltip.action.take_off.role") {
+		t.Errorf("rôle = %q, attendu %q", got.Lines[0].Text, i18n.T("tooltip.action.take_off.role"))
+	}
+	cost := got.Lines[1].Text
+	if !strings.Contains(cost, "3") || !strings.Contains(cost, i18n.T("tooltip.cost.mana")) ||
+		!strings.Contains(cost, "1") || !strings.Contains(cost, i18n.T("tooltip.cost.sanity")) {
+		t.Errorf("coût 3 mana + 1 sanité attendu : %q", cost)
+	}
+	for _, line := range got.Lines {
+		if strings.Contains(line.Text, "risque") || strings.Contains(line.Text, "risk") {
+			t.Errorf("aucun risque attendu pour RETIRER : %q", line.Text)
+		}
+	}
+}
+
 func TestProviderActionStatusIsBadge(t *testing.T) {
 	p := NewProvider()
 	active := p.Build(Target{Kind: KindActionButton, ID: "match"}, Context{Active: true, ActiveLabel: "APPARIER"})
@@ -163,6 +280,43 @@ func TestProviderMenuButtonDescriptions(t *testing.T) {
 		if got.Empty || got.Title == "" || len(got.Lines) != 1 || got.Lines[0].Text == "" || !got.Lines[0].Visible {
 			t.Errorf("description du bouton %q manquante: %+v", key, got)
 		}
+	}
+}
+
+func TestProviderMinimapCountsConnectedBoards(t *testing.T) {
+	w := domain.NewWorld()
+	start := w.CreateGrid("start", 6, 6, board.BiomeDefault)
+	other := w.CreateGrid("other", 4, 4, board.BiomeForest)
+	plane := board.NewDreamPlane("plane")
+	plane.AddZone(start)
+	plane.AddZone(other)
+	plane.DiscoveryStates["start"] = board.StateVisited
+	plane.StartZoneID = "start"
+	plane.Connect("start", "other", board.North)
+	w.DreamPlane = plane
+	p := NewProvider()
+
+	// Les 4 plateaux sont révélés (8 tuiles), mais une seule voie est reliée.
+	for d := board.North; d <= board.West; d++ {
+		start.ExitsState[d] = [2]domain.TileState{entity.Revealed | entity.Matched, entity.Revealed | entity.Matched}
+	}
+	got := p.Build(Target{Kind: KindMinimap, ID: "start"}, Context{World: w})
+	if len(got.Lines) < 3 || got.Lines[2].Text != i18n.T("tooltip.minimap.exits", 1) {
+		t.Fatalf("1 sortie reliée attendue, eu %+v", got.Lines)
+	}
+
+	// Une 2e connexion révélée compte une 2e sortie.
+	plane.Connect("start", "other", board.East)
+	got = p.Build(Target{Kind: KindMinimap, ID: "start"}, Context{World: w})
+	if got.Lines[2].Text != i18n.T("tooltip.minimap.exits", 2) {
+		t.Errorf("2 sorties reliées attendues, eu %+v", got.Lines)
+	}
+
+	// Un plateau relié mais caché n'est pas compté.
+	start.ExitsState[board.North] = [2]domain.TileState{entity.Hidden | entity.Blocked, entity.Hidden | entity.Blocked}
+	got = p.Build(Target{Kind: KindMinimap, ID: "start"}, Context{World: w})
+	if got.Lines[2].Text != i18n.T("tooltip.minimap.exits", 1) {
+		t.Errorf("1 sortie révélée attendue, eu %+v", got.Lines)
 	}
 }
 

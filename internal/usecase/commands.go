@@ -273,11 +273,15 @@ func (c *MatchTilesCommand) Execute() error {
 		entity1.SetState(entity.Matched)
 		entity2.SetState(entity.Matched)
 
+		// Les pièges ne comptent pas dans l'objectif de paires (MATCH/merge de créatures/ressources).
 		if entity1.GetType() == entity.TypeCreature || entity1.GetType() == entity.TypeResource {
+			// Une paire = 2 tuiles = +1 sur chaque grille concernée.
+			// Sur une même grille, grid1 et grid2 pointent vers le même objet :
+			// ne l'incrémenter qu'une seule fois.
 			grid1.MatchedTargetsCount += 1
-			grid2.MatchedTargetsCount += 1
 			c.World.IsNavigationOpen(gridID1)
 			if gridID2 != gridID1 {
+				grid2.MatchedTargetsCount += 1
 				c.World.IsNavigationOpen(gridID2)
 			}
 		}
@@ -682,21 +686,32 @@ func (c *DiscardTrapCommand) CanExecute() bool {
 	if !ok {
 		return false
 	}
-	return ent.GetType() == entity.TypeTrap && ent.GetState()&entity.Revealed != 0
+	if ent.GetType() != entity.TypeTrap || ent.GetState()&entity.Revealed == 0 {
+		return false
+	}
+	// Coût : 3 mana + 1 sanité (retourne une tuile orpheline / piège isolé).
+	return c.World.Player.Stats.Mana >= 3 && c.World.Player.Stats.Sanity >= 1
 }
 
 func (c *DiscardTrapCommand) Execute() error {
 	if !c.CanExecute() {
-		return errors.New("impossible de défausser ce piège")
+		return errors.New("impossible de retirer ce piège")
 	}
 
-	c.World.Player.ConsumeMana(1)
+	c.World.Player.ConsumeMana(3)
+	c.World.Player.ConsumeSanity(1)
 
 	grid, _ := c.World.GetGrid(c.GridID)
 	plot, _ := grid.Get(c.Position)
 	topID := plot.EntitiesID[len(plot.EntitiesID)-1]
 
 	c.World.RemoveEntity(entity.ID(topID))
+
+	// RETIRER / TAKE OFF agit sur une seule tuile piège : il brise le combo.
+	// Seul l'appariement de 2 tuiles piège le prolonge (ComboSystem.onMatch).
+	if c.World.Engine != nil {
+		c.World.Engine.ResetCombo()
+	}
 
 	if c.OnSuccess != nil {
 		c.OnSuccess()

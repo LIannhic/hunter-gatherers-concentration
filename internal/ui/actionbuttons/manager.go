@@ -19,6 +19,7 @@ const (
 	BtnSkip
 	BtnEndTurn
 	BtnMerge
+	BtnTakeOff // Action contextuelle « RETIRER / TAKE OFF » quand un seul piège est révélé
 )
 
 const btnCount = 4
@@ -34,7 +35,8 @@ const (
 
 // ButtonState représente l'état calculé d'un bouton pour la frame courante
 type ButtonState struct {
-	ID               ButtonID
+	ID               ButtonID // Identifiant physique du bouton (position/animation)
+	EffectiveID      ButtonID // Identifiant de l'action déclenchée (BtnTakeOff si piège isolé)
 	Label            string
 	Active           bool
 	X, Y             float64 // Coordonnées cibles
@@ -66,6 +68,7 @@ type Manager struct {
 	isVictoryActive      func() bool    // true si portail déployé (V0.2)
 	isPortalMatch        func() bool    // true si duo de portails sélectionnés
 	isObeliskProposal    func() bool    // true si 4 obélisques basculés, en attente de proposition
+	isSingleRevealedTrap func() bool    // true si exactement 1 piège révélé (action RETIRER / TAKE OFF)
 	isPreviewing         func() bool    // true pendant la prévisualisation de grille
 	getPreviewProgress   func() float64 // 0.0 → 1.0, progression du timer de prévisualisation
 
@@ -86,6 +89,12 @@ type Manager struct {
 	// Cache du frame précédent pour stabilité visuelle
 	lastScrambleSeed int64
 	scrambleMapping  [btnCount]int // index -> permuted index
+}
+
+// SetSingleTrapChecker branche la détection du cas « un seul piège révélé ».
+// Sans checker, le bouton RETIRER / TAKE OFF n'est jamais activé.
+func (m *Manager) SetSingleTrapChecker(fn func() bool) {
+	m.isSingleRevealedTrap = fn
 }
 
 // NewManager crée un nouveau gestionnaire de boutons d'action.
@@ -157,6 +166,7 @@ func (m *Manager) ComputeStates() [btnCount]ButtonState {
 		}
 		states[i] = ButtonState{
 			ID:               ButtonID(i),
+			EffectiveID:      ButtonID(i),
 			Label:            label,
 			Active:           false,
 			X:                ui.PlaymatX + m.baseCoords[i].x,
@@ -195,7 +205,9 @@ func (m *Manager) ComputeStates() [btnCount]ButtonState {
 			// V0.3 : Changement de labels pour le portail
 			if m.isPortalMatch != nil && m.isPortalMatch() {
 				states[BtnMatch].Label = "EXTRACT"
+				states[BtnMatch].EffectiveID = BtnMatch
 				states[BtnMerge].Label = "EXTRACT"
+				states[BtnMerge].EffectiveID = BtnMerge
 				states[BtnSkip].Label = "STAY"
 			}
 		}
@@ -208,13 +220,26 @@ func (m *Manager) ComputeStates() [btnCount]ButtonState {
 			}
 		}
 
+		// --- PIÈGE ISOLÉ : MATCH et MERGE deviennent RETIRER / TAKE OFF ---
+		// Condition stricte : exactement une tuile révélée et c'est un piège.
+		if revealedCount == 1 && m.isSingleRevealedTrap != nil && m.isSingleRevealedTrap() {
+			takeOffLabel := i18n.T("btn.take_off")
+			for _, idx := range []ButtonID{BtnMatch, BtnMerge} {
+				states[idx].Label = takeOffLabel
+				states[idx].Active = true
+				states[idx].EffectiveID = BtnTakeOff
+			}
+		}
+
 		// --- PROPOSITION SÉQUENCE OBÉLISQUE (zone de fin) ---
 		// Quand les 4 obélisques sont basculés face cachée, le joueur peut proposer sa solution.
 		if m.isObeliskProposal != nil && m.isObeliskProposal() {
 			states[BtnMatch].Active = true
 			states[BtnMatch].Label = "CAST"
+			states[BtnMatch].EffectiveID = BtnMatch
 			states[BtnMerge].Active = true
 			states[BtnMerge].Label = "CAST"
+			states[BtnMerge].EffectiveID = BtnMerge
 			states[BtnSkip].Active = true
 			states[BtnSkip].Label = "ABORT"
 			states[BtnEndTurn].Active = true
@@ -469,6 +494,8 @@ func (id ButtonID) Key() string {
 		return "turn"
 	case BtnMerge:
 		return "merge"
+	case BtnTakeOff:
+		return "take_off"
 	default:
 		return "unknown"
 	}
@@ -477,6 +504,9 @@ func (id ButtonID) Key() string {
 // EstimateActionCost calcule le coût potentiel d'un bouton à partir de son
 // état. Partagé entre le HUD (retour au survol) et le provider de tooltips.
 func EstimateActionCost(id ButtonID, revealedCount, cumulationLevel int) (mana, health, sanity int) {
+	if id == BtnTakeOff {
+		return 3, 0, 1 // 3 mana et 1 sanité pour retirer un piège isolé
+	}
 	if revealedCount >= 2 {
 		switch id {
 		case BtnMatch:
@@ -511,8 +541,18 @@ func (m *Manager) regenerateScramble(effects *player.StatusEffects, seed int64) 
 	}
 }
 
+// EffectiveButtonID retourne l'action portée par un bouton physique.
+// BtnTakeOff n'étant pas un emplacement du Playmat, il ne doit jamais être
+// utilisé pour indexer states ; on le résout uniquement après le HitTest.
+func (m *Manager) EffectiveButtonID(id ButtonID, states [btnCount]ButtonState) ButtonID {
+	if int(id) < 0 || int(id) >= len(states) {
+		return id
+	}
+	return states[id].EffectiveID
+}
+
 // HitTestIncludingInactive détecte un bouton même s'il est désactivé.
-// Utilisé uniquement pour les infobulles : les clics restent gérés par HitTest.
+// Retourne l'ID physique (index de states), utilisé uniquement pour les infobulles.
 func (m *Manager) HitTestIncludingInactive(x, y int, states [btnCount]ButtonState) (ButtonID, bool) {
 	fx, fy := float64(x), float64(y)
 	for i := 0; i < btnCount; i++ {
@@ -526,7 +566,7 @@ func (m *Manager) HitTestIncludingInactive(x, y int, states [btnCount]ButtonStat
 }
 
 // HitTest détecte si les coordonnées écran (x,y) sont sur un bouton actif.
-// Retourne le ButtonID et true si un bouton actif est touché.
+// Retourne l'ID physique (index de states) et true si actif.
 func (m *Manager) HitTest(x, y int, states [btnCount]ButtonState) (ButtonID, bool) {
 	fx, fy := float64(x), float64(y)
 	for i := 0; i < btnCount; i++ {

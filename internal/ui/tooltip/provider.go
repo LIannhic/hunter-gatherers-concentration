@@ -91,6 +91,9 @@ func (p *Provider) action(key string, ctx Context) Content {
 	case "END GAME":
 		title = "END GAME"
 		roleKey = "tooltip.action.endgame.role"
+	case i18n.T("btn.take_off"):
+		title = ctx.ActiveLabel
+		roleKey = "tooltip.action.take_off.role"
 	}
 
 	// L'état est uniquement porté par le badge coloré : pas de texte
@@ -120,15 +123,19 @@ func (p *Provider) action(key string, ctx Context) Content {
 			lines = append(lines, VisibleLine(i18n.T("tooltip.action.cost", strings.Join(parts, ", "))))
 		}
 
-		riskParts := make([]string, 0, 2)
-		if ctx.RiskCreatureCount > 0 {
-			riskParts = append(riskParts, fmt.Sprintf("%d %s", ctx.RiskCreatureCount*5, i18n.T("tooltip.risk.health")))
-		}
-		if ctx.RiskResourceCount > 0 {
-			riskParts = append(riskParts, fmt.Sprintf("%d %s", ctx.RiskResourceCount*5, i18n.T("tooltip.risk.mana")))
-		}
-		if len(riskParts) > 0 {
-			lines = append(lines, VisibleLine(i18n.T("tooltip.action.risk", strings.Join(riskParts, ", "))))
+		// Terminer le tour avec 0 ou 1 tuile révélée n'expose à aucun risque ;
+		// avec 2 tuiles, TURN est inactif au profit de MATCH/MERGE/SKIP.
+		if key != "turn" {
+			riskParts := make([]string, 0, 2)
+			if ctx.RiskCreatureCount > 0 {
+				riskParts = append(riskParts, fmt.Sprintf("%d %s", ctx.RiskCreatureCount*5, i18n.T("tooltip.risk.health")))
+			}
+			if ctx.RiskResourceCount > 0 {
+				riskParts = append(riskParts, fmt.Sprintf("%d %s", ctx.RiskResourceCount*5, i18n.T("tooltip.risk.mana")))
+			}
+			if len(riskParts) > 0 {
+				lines = append(lines, VisibleLine(i18n.T("tooltip.action.risk", strings.Join(riskParts, ", "))))
+			}
 		}
 	}
 	return Content{Title: title, Lines: lines, StatusLabel: statusLabel, StatusActive: ctx.Active}
@@ -195,10 +202,15 @@ func (p *Provider) minimap(gridID string, ctx Context) Content {
 	grid, ok := ctx.World.GetGrid(gridID)
 	if ok && (state == board.StateVisited || stateKey == "current") {
 		lines = append(lines, VisibleLine(i18n.T("tooltip.minimap.biome", string(grid.Biome))))
+		// Compte les plateaux de navigation révélés et réellement reliés à une
+		// autre zone (1 par direction, pas 1 par tuile du domino).
 		knownExits := 0
-		for _, states := range grid.ExitsState {
-			for _, s := range states {
-				if s&entity.Revealed != 0 {
+		if ctx.World.DreamPlane != nil {
+			for dir, states := range grid.ExitsState {
+				if _, connected := ctx.World.DreamPlane.GetConnectedZone(gridID, dir); !connected {
+					continue
+				}
+				if states[0]&entity.Revealed != 0 && states[1]&entity.Revealed != 0 {
 					knownExits++
 				}
 			}
@@ -220,6 +232,16 @@ func (p *Provider) loot(t Target, ctx Context) Content {
 	// Anti-triche : on n'accepte que le butin réellement présent dans l'inventaire.
 	if item == nil || item.SourceID != t.ID {
 		return Content{Empty: true}
+	}
+
+	// Amnésie : plus aucun nom de butin, d'effet ni de message dédié (portail
+	// portable inclus) — uniquement « Butin inconnu » et le message d'oubli.
+	if ctx.World.Player.AmnesiaTurns > 0 {
+		return Content{
+			Title: i18n.T("tooltip.loot.unknown"),
+			Lines: []Line{VisibleLine(i18n.T("tooltip.memory.forgotten"))},
+			State: knowledge.StateUnknown,
+		}
 	}
 
 	state := knowledge.StateUnknown

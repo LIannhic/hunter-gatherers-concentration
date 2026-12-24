@@ -69,6 +69,7 @@
   "btn.skip": "SKIP",
   "btn.turn": "END TURN",
   "btn.merge": "MERGE",
+  "btn.take_off": "TAKE OFF",
   "preview_hide": "Hide",
   "btn.close": "X",
   "btn.replay": "REPLAY",
@@ -78,6 +79,7 @@
   "label.sanity": "SN",
   "label.turn": "T:%d",
   "label.score": "S:%d",
+  "objective.pairs": "Objective: Make %d pairs (%d/%d)",
   "label.action": "ACTION:",
   "label.in_zone": "IN ZONE:",
   "label.empty_zone": "(Empty zone)",
@@ -260,6 +262,8 @@
   "tooltip.action.abort.cond": "Obelisk sequence awaiting validation",
   "tooltip.action.endgame.role": "Finish the game",
   "tooltip.action.endgame.cond": "Final portal deployed",
+  "tooltip.action.take_off.role": "Remove the revealed trap",
+  "tooltip.action.take_off.cond": "Available with one revealed trap",
   "tooltip.gauge.health.title": "Health",
   "tooltip.gauge.mana.title": "Mana",
   "tooltip.gauge.sanity.title": "Sanity",
@@ -303,5 +307,6 @@
   "tooltip.effect.whispering_herb": "Soothes the mind (level %d)",
   "tooltip.effect.portable_portal": "Deploys a portable portal (level %d)",
   "tooltip.loot.portable_portal.first": "Use in case of emergency",
-  "tooltip.loot.portable_portal.used": "Lets me leave the plane shards"
+  "tooltip.loot.portable_portal.used": "Lets me leave the plane shards",
+  "tooltip.loot.unknown": "Unknown loot"
 }
