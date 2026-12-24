@@ -111,8 +111,8 @@ Le domaine utilise une architecture **Entity-Component-System (ECS)** amélioré
   - **ToxicitySystem** : Calcule les dégâts de poison cumulés et dégressifs infligés au joueur par les ressources révélées (ex: Dreamberry stade 4). **Ne vérifie que la grille actuelle** (`world.CurrentGridID`).
   - **LootSystem** : Transforme les matches réussis en entités `TypeLoot` et les place sur la grille d'inventaire. Le butin hérite du niveau de cumul de la paire.
   - **TrackSystem** : Gère la décomposition temporelle des traces (décrément de `Duration` à chaque tour, suppression définitive à 0).
-  - **RevealAttackSystem** (Priority 1, avant mouvement) : Calcule l'agressivité des créatures **uniquement** à partir de la difficulté (`MaxSafeReveals`) et du compteur de révélations manuelles de **chaque entité** (`Behavior.RevealCount`, `TileRevealed` avec `reason: "player_action"`). Sans `AggressionBase` ni `AggressionFactors` : deux créatures de la même espèce sont indépendantes. Recalcule `Behavior.Aggression = min(100, round(RevealCount * 100 / (MaxSafeReveals + 1)))`. S'abonne à `AnimationEnded` (flip vers `Revealed`) et déclenche l'attaque si `Aggression >= 100` : vérification de la zone de menace, publication de `CreatureAttacked` (`hit_target`), 10 dégâts physiques sauf Grâce et `PlayerDamaged`.
-  - **AggressionSystem** (conservé, non enregistré dans `Engine`) : ancienne version modulaire (base par espèce + facteurs `reveals`, `patience`, `inventory`, `species_anger`, `empty_plots`, `toxic_dreamberry`). Gardé intact pour une réactivation ultérieure ; aucun listener n'est actif tant qu'il n'est pas instancié.
+  - **RevealAttackSystem** (variante `fair`) : système piloté par la difficulté (`MaxSafeReveals`) et le compteur de révélations manuelles de chaque entité. L'agressivité est indépendante pour chaque tuile/créature.
+  - **AggressionSystem** (variantes `brave` et défaut) : ancienne version modulaire (base par espèce + facteurs `reveals`, `patience`, `inventory`, `species_anger`, `empty_plots`, `toxic_dreamberry`). Ses listeners sont actifs et la base ainsi que les facteurs sont multipliés par `AggressionMult`.
 
 - **CreatureAttackEffectSystem** : Centralise les conséquences logiques mondiales des attaques réussies. S'abonne à `CreatureAttacked` et applique des changements permanents ou majeurs au monde (ex: rotation de grille du Stonewarden, déclenchement des troubles cognitifs Aphasia, Ataxia, Agnosia, Amnesia, Vertigo — uniquement si `hit_target` présent dans le payload, i.e. attaque qui touche le joueur).
 
@@ -392,7 +392,7 @@ Le mode Arcade est un mode de test rapide qui utilise une grille unique de type 
 - **Isolation de la difficulté** : `Application.saveableDifficulty()` renvoie `""` en Arcade (aucun `SaveCurrentGame` / `HandleDeath`), `StartArcadeGame()` et le bouton Arcade effacent `tempDifficulty`, F1–F4 (`Handler.setDifficulty`) et la section difficulté F12 sont ignorés quand `IsArcade`, et `ReturnToMenu()` restaure sans écriture la difficulté du profil Aventure.
 - **Progressive Spawn** : Le mode commence avec **1 paire** initiale. Chaque match ou merge ajoute **+2 paires** supplémentaires.
 - **Détection d'impossibilité** : Si aucune paire valide n'existe dans la grille, le jeu se termine immédiatement (Game Over).
-- **Prévisualisation des nouvelles tuiles** : `SpawnPairs()` enregistre les positions dans `World.LastSpawnedTiles` et appelle `Engine.PreviewSpawnedTiles()`. Le lot est révélé puis masqué après `PreviewDuration` (3 s en Arcade, avec override F12). Si un lot est déjà actif, les positions sont fusionnées et le timer redémarre. Les tuiles nées de la propagation (`PropagationSystem`) ne sont pas concernées. Les boutons affichent `Cacher`/`Hide` avec la jauge cyan→ambre, et un End Turn/Skip clôt l'aperçu via `HidePreview()`. `SpawnPairs()` appelle `World.ClearPlayerPosition()` avant le spawn : `RevealAttackSystem.onAnimationEnded` peut toujours signaler une créature excédée, mais `triggerRevealAttack` ne trouve pas de cible et n'applique aucun dégât.
+- **Prévisualisation des nouvelles tuiles** : `SpawnPairs()` enregistre les positions dans `World.LastSpawnedTiles` et appelle `Engine.PreviewSpawnedTiles()`. Le lot est révélé puis masqué après la durée effective de prévisualisation (3 s en Arcade pour `fair`, 0,8 s pour `brave`, avec override F12). Si un lot est déjà actif, les positions sont fusionnées et le timer redémarre. Les tuiles nées de la propagation (`PropagationSystem`) ne sont pas concernées. Les boutons affichent `Cacher`/`Hide` avec la jauge cyan→ambre, et un End Turn/Skip clôt l'aperçu via `HidePreview()`. `SpawnPairs()` appelle `World.ClearPlayerPosition()` avant le spawn : `RevealAttackSystem.onAnimationEnded` peut toujours signaler une créature excédée, mais `triggerRevealAttack` ne trouve pas de cible et n'applique aucun dégât.
 
 #### Pool de Spawn (Arcade)
 | Type | Catégorie | Biome d'origine |
@@ -973,7 +973,7 @@ Régit comment le monde/joueur perçoit les actions d'une entité via son `Perce
 **Tests** : `internal/domain/system/reveal_attack_test.go`
 
 #### Architecture
-Le `RevealAttackSystem` remplace l'ancienne logique de confrontation statique. Il s'exécute en **Priority 1** (avant le mouvement) dans l'Engine et repose uniquement sur la **difficulté** et le **nombre de révélations manuelles de chaque tuile** (par entité). Aucune agressivité de base ni facteur dynamique n'intervient : deux créatures de la même espèce sont indépendantes.
+Dans la variante courante, l'ancien `AggressionSystem` est enregistré dans l'Engine. Le `RevealAttackSystem` reste disponible mais est désactivé/commenté. Dans une variante qui l'utilise, il s'exécute en **Priority 1** (avant le mouvement) et repose uniquement sur la **difficulté** et le **nombre de révélations manuelles de chaque tuile** (par entité). Aucune agressivité de base ni facteur dynamique n'intervient : deux créatures de la même espèce sont indépendantes.
 
 #### Calcul de l'Agressivité
 Chaque créature possède un composant `Behavior` avec `RevealCount` (compteur de révélations manuelles de cette entité) et `Aggression` (niveau affiché) :
@@ -995,7 +995,7 @@ L'attaque ne se produit **pas** à la révélation, mais à la **fin de l'animat
 Le `BoardRenderer` affiche une **barre d'agressivité** (orange→rouge) sous les créatures révélées quand `Aggression > 0`, reflétant les révélations effectuées sur cette tuile.
 
 #### Ancien système conservé
-`AggressionSystem` (`internal/domain/system/aggression_system.go` et `aggression_test.go`) reste intact : agressivité modulaire (`AggressionBase` + `AggressionFactors` : `reveals`, `patience`, `inventory`, `species_anger`, `empty_plots`, `toxic_dreamberry`). Il n'est plus enregistré dans `Engine`, aucun listener n'est actif, et il peut être réactivé ultérieurement en remplaçant `NewRevealAttackSystem(world)` par `NewAggressionSystem(world)` dans `NewEngine`.
+`AggressionSystem` (`internal/domain/system/aggression_system.go` et `aggression_test.go`) est intact et enregistré dans les variantes `brave` et sans tag : agressivité modulaire (`AggressionBase` + `AggressionFactors` : `reveals`, `patience`, `inventory`, `species_anger`, `empty_plots`, `toxic_dreamberry`). La base et les facteurs sont accentués par `AggressionMult`. Dans `fair`, c'est `RevealAttackSystem` qui est enregistré.
 
 #### Créer une créature avec un profil de mouvement
 
