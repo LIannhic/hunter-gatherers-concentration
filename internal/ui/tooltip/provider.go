@@ -52,7 +52,7 @@ func (p *Provider) difficulty(levelID string, ctx Context) Content {
 	title := i18n.T("difficulty." + strings.ToLower(string(level)))
 	lines := []Line{
 		VisibleLine(i18n.T("tooltip.difficulty.timer", settings.TurnTimerDuration)),
-		VisibleLine(i18n.T("tooltip.difficulty.preview", settings.PreviewDuration, int(settings.PreviewRatio*100))),
+		VisibleLine(i18n.T("tooltip.difficulty.preview", meta.PreviewDurationForBuild(settings), int(settings.PreviewRatio*100))),
 		VisibleLine(i18n.T("tooltip.difficulty.reveals", settings.MaxSafeReveals)),
 	}
 	// Les détails avancés ne sont affichés que pour le niveau sélectionné.

@@ -8,6 +8,7 @@ import (
 
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/knowledge"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/meta"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/i18n"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/textutil"
 	"github.com/hajimehoshi/ebiten/v2"
@@ -197,7 +198,7 @@ func (dw *DebugWindow) renderDifficulty(screen *ebiten.Image) {
 	dw.drawButton(screen, startX+180, y, "+", "timer+")
 
 	y += 30
-	textutil.Draw(screen, fmt.Sprintf("Preview Dur: %.1fs", settings.PreviewDuration), int(startX), int(y)+15, color.White)
+	textutil.Draw(screen, fmt.Sprintf("Preview Dur: %.1fs", meta.PreviewDurationForBuild(*settings)), int(startX), int(y)+15, color.White)
 	dw.drawButton(screen, startX+150, y, "-", "prev-")
 	dw.drawButton(screen, startX+180, y, "+", "prev+")
 

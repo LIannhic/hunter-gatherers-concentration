@@ -2,6 +2,7 @@ package system
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/board"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/component"
@@ -233,9 +234,18 @@ func (s *AggressionSystem) updateLumiflyFactors(c *creature.Creature) {
 }
 
 func (s *AggressionSystem) calculateTotalAggression(c *creature.Creature) {
-	total := c.Behavior.AggressionBase
+	settings := s.world.Difficulty
+	if s.world.Debug.OverrideDifficulty {
+		settings = s.world.Debug.Difficulty
+	}
+	multiplier := settings.AggressionMult
+	if multiplier <= 0 {
+		multiplier = 1
+	}
+
+	total := int(math.Round(float64(c.Behavior.AggressionBase) * multiplier))
 	for _, val := range c.Behavior.AggressionFactors {
-		total += val
+		total += int(math.Round(float64(val) * multiplier))
 	}
 
 	if total > 100 {
