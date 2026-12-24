@@ -27,6 +27,11 @@ type DebugWindow struct {
 	// Butin ciblé par les commandes de mémoire (F12)
 	knowledgeSource string
 	knowledgeLevel  int
+
+	// Callbacks d'apparition par paires (boutons de la console F12)
+	OnSpawnPair     func()
+	OnSpawnAllPairs func()
+	OnSpawnFiltered func()
 }
 
 // SetKnowledgeSource sélectionne le butin sur lequel les boutons mémoire agissent.
@@ -49,12 +54,12 @@ func NewDebugWindow(world *domain.World) *DebugWindow {
 
 func (dw *DebugWindow) initCaches() {
 	dw.sortedEntities = []string{
-		// Creatures
+		// Créatures (apparaissables par paires)
 		"lumifly", "shadowstalker", "burrower", "specter", "echo_hound", "fleeing_sprite", "moss_monkey", "stonewarden", "flutterwing",
-		// Resources
+		// Ressources (apparaissables par paires)
 		"dreamberry", "moonstone", "whispering_herb", "crystal_shard", "moss_truffle", "void_bloom", "echo_crystal", "sand_core",
-		// Special
-		"trap", "start_portal", "finish_portal", "dolmen", "obelisk", "portable_portal",
+		// Piège (paires + tuile orpheline)
+		"trap",
 	}
 	sort.Strings(dw.sortedEntities)
 
@@ -95,24 +100,29 @@ func (dw *DebugWindow) Render(screen *ebiten.Image) {
 	dw.renderStats(screen)
 	dw.renderDifficulty(screen)
 	dw.renderCreatures(screen)
+	dw.renderSpawnButtons(screen)
 	dw.renderShaders(screen)
 	dw.renderImpairments(screen)
 	dw.renderMemory(screen)
 }
 
+func (dw *DebugWindow) memoryPanelX() float32 {
+	return dw.x + 500
+}
+
 func (dw *DebugWindow) memoryButtonRect(i int) (x, y, w, h float32) {
 	column := i % 3
 	row := i / 3
-	return dw.x + 20 + float32(column*62), dw.y + 505 + float32(row*28), 58, 20
+	return dw.memoryPanelX() + float32(column*62), dw.y + 505 + float32(row*28), 58, 20
 }
 
 func (dw *DebugWindow) memoryAlterationRect() (x, y, w, h float32) {
-	return dw.x + 20, dw.y + 565, 100, 20
+	return dw.memoryPanelX(), dw.y + 565, 100, 20
 }
 
 func (dw *DebugWindow) renderMemory(screen *ebiten.Image) {
-	startX := dw.x + 20
-	startY := dw.y + 475
+	startX := dw.memoryPanelX()
+	startY := dw.y + debugPanelTitleY
 	textutil.Draw(screen, "MEMORY / LOOT", int(startX), int(startY), color.RGBA{255, 255, 0, 255})
 	label := "source: " + dw.knowledgeSource
 	if dw.knowledgeSource == "" {
@@ -198,6 +208,25 @@ func (dw *DebugWindow) renderDifficulty(screen *ebiten.Image) {
 	textutil.Draw(screen, fmt.Sprintf("Msg Speed: %.1f", dw.world.Debug.MessageSpeed), int(startX), int(y)+15, color.White)
 	dw.drawButton(screen, startX+150, y, "-", "msgspd-")
 	dw.drawButton(screen, startX+180, y, "+", "msgspd+")
+}
+
+const debugPanelTitleY = 475 // Titre aligné pour SPAWN PAIRS et MEMORY / LOOT
+
+func (dw *DebugWindow) spawnButtonRect(i int) (x, y, w, h float32) {
+	// Sous la liste des filtres : 23 entrées / 4 colonnes = 6 rangées
+	// (dernière case à dw.y + 430, hauteur 16 → fin à dw.y + 446),
+	// et sous le titre aligné à debugPanelTitleY.
+	return dw.x + 20 + float32(i*150), dw.y + debugPanelTitleY + 20, 140, 20
+}
+
+func (dw *DebugWindow) renderSpawnButtons(screen *ebiten.Image) {
+	textutil.Draw(screen, "SPAWN PAIRS", int(dw.x)+20, int(dw.y)+debugPanelTitleY, color.RGBA{255, 255, 0, 255})
+	for i, label := range []string{"SPAWN PAIR", "ALL PAIRS", "FILTERED"} {
+		x, y, w, h := dw.spawnButtonRect(i)
+		vector.DrawFilledRect(screen, x, y, w, h, color.RGBA{60, 60, 80, 255}, true)
+		vector.StrokeRect(screen, x, y, w, h, 1, color.RGBA{150, 150, 200, 255}, true)
+		textutil.Draw(screen, label, int(x)+5, int(y)+15, color.White)
+	}
 }
 
 func (dw *DebugWindow) renderCreatures(screen *ebiten.Image) {
@@ -320,6 +349,11 @@ func (dw *DebugWindow) HandleClick(mx, my int) bool {
 		return true
 	}
 
+	// Boutons d'apparition par paires
+	if dw.handleClickSpawn(fx, fy) {
+		return true
+	}
+
 	// Stats
 	dw.handleClickStats(fx, fy)
 	// Difficulty
@@ -334,6 +368,20 @@ func (dw *DebugWindow) HandleClick(mx, my int) bool {
 	dw.handleClickMemory(fx, fy)
 
 	return true
+}
+
+func (dw *DebugWindow) handleClickSpawn(mx, my float32) bool {
+	callbacks := []func(){dw.OnSpawnPair, dw.OnSpawnAllPairs, dw.OnSpawnFiltered}
+	for i, cb := range callbacks {
+		x, y, w, h := dw.spawnButtonRect(i)
+		if mx >= x && mx <= x+w && my >= y && my <= y+h {
+			if cb != nil {
+				cb()
+			}
+			return true
+		}
+	}
+	return false
 }
 
 func (dw *DebugWindow) handleClickMemory(mx, my float32) {
@@ -610,10 +658,5 @@ func (dw *DebugWindow) ResetDefaults() {
 		"echo_crystal":    true,
 		"sand_core":       true,
 		"trap":            true,
-		"start_portal":    true,
-		"finish_portal":   true,
-		"dolmen":          true,
-		"obelisk":         true,
-		"portable_portal": true,
 	}
 }

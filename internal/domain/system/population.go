@@ -164,8 +164,7 @@ func buildArcadePool() []gridEntity {
 	for _, r := range []string{"moss_truffle", "void_bloom", "sand_core", "echo_crystal"} {
 		pool = append(pool, gridEntity{name: r, isCreature: false})
 	}
-	// Pièges
-	pool = append(pool, gridEntity{name: "trap", isTrap: true})
+	// Pas de pièges en Arcade : le bouton RETIRER / TAKE OFF ne s'applique qu'en Aventure.
 
 	return pool
 }
@@ -251,6 +250,14 @@ func (w *World) SpawnPairs(gridID string, pairCount int) int {
 	}
 
 	fmt.Printf("[ARCADE] SpawnPairs: %d paires (%d tuiles) sur %s\n", spawned, spawned*2, gridID)
+
+	// En Arcade, la population augmente par lots : le compteur de paires faites
+	// et l'objectif sont réinitialisés à chaque ajout de tuiles (contrairement
+	// aux zones Aventure où l'objectif reste figé à l'entrée).
+	if w.IsArcade && spawned > 0 {
+		grid.MatchedTargetsCount = 0
+		w.InitObjectivePairTarget(gridID)
+	}
 
 	// Les tuiles ajoutées par le jeu (et non par la propagation d'une tuile déjà
 	// présente) bénéficient d'une prévisualisation temporaire avant masquage.

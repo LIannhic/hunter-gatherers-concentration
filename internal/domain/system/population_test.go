@@ -26,6 +26,30 @@ func TestSpawnPairsClearsPlayerPosition(t *testing.T) {
 	}
 }
 
+func TestArcadePoolExcludesTraps(t *testing.T) {
+	pool := buildArcadePool()
+	if len(pool) != 17 {
+		t.Fatalf("17 types attendus (9 créatures + 8 ressources), eu %d", len(pool))
+	}
+	for _, e := range pool {
+		if e.isTrap || e.name == "trap" {
+			t.Errorf("piège présent dans le pool Arcade : %s", e.name)
+		}
+	}
+
+	w := NewWorld()
+	w.GenerateArcadeLayout("arcade")
+	gridID := w.CurrentGridID
+	for i := 0; i < 8; i++ {
+		w.SpawnPairs(gridID, 2)
+		for _, e := range w.Entities.GetByType(entity.TypeTrap) {
+			if e.GetGridID() == gridID {
+				t.Errorf("un piège a été spawné en Arcade (itération %d)", i)
+			}
+		}
+	}
+}
+
 func TestFillGridRandomly_TrapsInPool(t *testing.T) {
 	// Le pool est tiré au hasard : une seule grille peut ne contenir aucun
 	// piège. On vérifie donc la présence de pièges sur plusieurs tirages.
