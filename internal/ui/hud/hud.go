@@ -25,7 +25,7 @@ import (
 
 // BoardRenderer minimal interface for HUD
 type BoardRenderer interface {
-	RenderInventoryLoot(target *ebiten.Image, world *domain.World, selectedIdx int, selection map[int]bool, confirmAll bool)
+	RenderInventoryLoot(target *ebiten.Image, world *domain.World, selectedIdx int, selection map[int]bool)
 }
 
 // NotificationMessage représente un message défilant
@@ -81,9 +81,9 @@ type HUD struct {
 	DiffSelection *DifficultySelection
 
 	// Gestion de la suppression et sélection
-	selectedLoots     map[int]bool // Indices sélectionnés
-	selectedLootIndex int          // Item currently selected for usage
-	confirmClearAll   bool         // vrai si on a cliqué sur X sans sélection
+	selectedLoots     map[int]bool // Indices sélectionnés pour suppression (mode X)
+	selectedLootIndex int          // Item actuellement sélectionné pour usage
+	deleteMode        bool         // Mode suppression activé par le bouton X
 
 	// Feedback temps réel du compte à rebours
 	getTimerRemaining func() float64 // Temps restant du timer
@@ -143,7 +143,7 @@ func NewHUD(world *domain.World) *HUD {
 		messageRightBuffer:   ebiten.NewImage(ui.MessageBoxWRight, ui.MessageBoxHRight),
 		selectedLoots:        make(map[int]bool),
 		selectedLootIndex:    -1,
-		confirmClearAll:      false,
+		deleteMode:           false,
 		debugWindow:          dbg.NewDebugWindow(world),
 		DiffSelection:        NewDifficultySelection(),
 		queueLeft:            make([]string, 0),
@@ -426,6 +426,91 @@ func (h *HUD) IsDreamberrySelected() bool {
 
 func (h *HUD) ClearActiveLootSelection() {
 	h.selectedLootIndex = -1
+}
+
+// IsDeleteMode indique si le mode suppression (bouton X) est actif.
+func (h *HUD) IsDeleteMode() bool {
+	return h.deleteMode
+}
+
+// GetSelectedLoots retourne une copie des indices sélectionnés pour suppression.
+func (h *HUD) GetSelectedLoots() map[int]bool {
+	out := make(map[int]bool, len(h.selectedLoots))
+	for idx, sel := range h.selectedLoots {
+		out[idx] = sel
+	}
+	return out
+}
+
+// CancelDeleteMode quitte le mode suppression et efface la sélection rouge.
+func (h *HUD) CancelDeleteMode() {
+	h.deleteMode = false
+	h.selectedLoots = make(map[int]bool)
+}
+
+// handleDeleteButtonClick implémente le cycle du X :
+// 1er appui = entrer en mode suppression, appuis suivants = confirmer la
+// suppression de la sélection (ou annuler si rien n'est sélectionné).
+// Il n'y a volontairement plus de « supprimer tout ».
+func (h *HUD) handleDeleteButtonClick() {
+	if !h.deleteMode {
+		h.deleteMode = true
+		h.selectedLoots = make(map[int]bool)
+		h.selectedLootIndex = -1
+		return
+	}
+
+	if len(h.selectedLoots) > 0 {
+		indices := make([]int, 0, len(h.selectedLoots))
+		for idx := range h.selectedLoots {
+			indices = append(indices, idx)
+		}
+		sort.Sort(sort.Reverse(sort.IntSlice(indices)))
+		for _, idx := range indices {
+			if idx < len(h.world.Player.Inventory.Items) && h.world.Player.Inventory.Items[idx].IsDeletable {
+				_ = h.world.RemoveLootItem(idx)
+			}
+		}
+	}
+	h.CancelDeleteMode()
+}
+
+// toggleLootDeletion bascule la sélection rouge d'un slot en mode suppression.
+func (h *HUD) toggleLootDeletion(idx int) {
+	if idx < 0 || idx >= len(h.world.Player.Inventory.Items) {
+		return
+	}
+	if !h.world.Player.Inventory.Items[idx].IsDeletable {
+		return
+	}
+	if h.selectedLoots[idx] {
+		delete(h.selectedLoots, idx)
+	} else {
+		h.selectedLoots[idx] = true
+	}
+	h.selectedLootIndex = -1
+}
+
+// DeleteSelectedLoot supprime directement un objet (raccourci appui long en mode suppression).
+func (h *HUD) DeleteSelectedLoot(idx int) {
+	if idx < 0 || idx >= len(h.world.Player.Inventory.Items) || !h.world.Player.Inventory.Items[idx].IsDeletable {
+		return
+	}
+	_ = h.world.RemoveLootItem(idx)
+	updated := make(map[int]bool, len(h.selectedLoots))
+	for k, sel := range h.selectedLoots {
+		switch {
+		case k < idx:
+			updated[k] = sel
+		case k > idx:
+			updated[k-1] = sel
+		}
+	}
+	h.selectedLoots = updated
+	h.selectedLootIndex = -1
+	if len(h.selectedLoots) == 0 {
+		h.deleteMode = false
+	}
 }
 
 // ClearMessages vide les files de messages défilants (gauche et droite).
@@ -1099,8 +1184,6 @@ func (h *HUD) renderPortrait(screen *ebiten.Image) {
 		{i18n.T("action.click"), ""},
 		{i18n.T("action.help"), ""},
 		{i18n.T("action.options"), ""},
-		{i18n.T("action.navigate"), ""},
-		{i18n.T("action.end_turn"), ""},
 	}
 	for _, c := range controls {
 		textutil.Draw(screen, c.key, int(ui.PortraitX)+10, y, color.RGBA{160, 160, 160, 255})
@@ -1128,7 +1211,7 @@ func (h *HUD) renderPortrait(screen *ebiten.Image) {
 		info := fmt.Sprintf("%s:%d", label, counts[k])
 		textutil.Draw(screen, info, rx, ry, color.White)
 		ry += 16
-		if ry > int(ui.PortraitY)+int(ui.PortraitH)-20 {
+		if ry > int(ui.PortraitY)+int(ui.PortraitH)-40 {
 			break
 		}
 	}
@@ -1136,6 +1219,19 @@ func (h *HUD) renderPortrait(screen *ebiten.Image) {
 	if len(keys) == 0 {
 		textutil.Draw(screen, i18n.T("label.empty_zone"), rx, ry, color.RGBA{150, 150, 150, 255})
 	}
+
+	// Indicateur d'objectif en bas du cadre portrait : seuil de paires
+	// pour ouvrir la navigation et progression courante.
+	textutil.Draw(screen, h.objectiveText(), int(ui.PortraitX)+10, int(ui.PortraitY)+int(ui.PortraitH)-12, color.RGBA{255, 220, 100, 255})
+}
+
+// objectiveText formate l'objectif de paires de la grille courante.
+func (h *HUD) objectiveText() string {
+	target, done := 0, 0
+	if h.world != nil {
+		target, done = h.world.RequiredPairsForNavigation(h.world.CurrentGridID)
+	}
+	return fmt.Sprintf(i18n.T("objective.pairs"), target, done, target)
 }
 
 func (h *HUD) renderPortraitButtons(screen *ebiten.Image) {
@@ -1179,7 +1275,7 @@ func (h *HUD) renderInventory(screen *ebiten.Image) {
 	// 1. Dessiner les slots dans le buffer offscreen via le BoardRenderer pour le TILT
 	h.inventoryOffscreen.Fill(color.Transparent)
 	if h.renderer != nil {
-		h.renderer.RenderInventoryLoot(h.inventoryOffscreen, h.world, h.selectedLootIndex, h.selectedLoots, h.confirmClearAll)
+		h.renderer.RenderInventoryLoot(h.inventoryOffscreen, h.world, h.selectedLootIndex, h.selectedLoots)
 	}
 
 	// 2. Afficher le buffer
@@ -1187,21 +1283,22 @@ func (h *HUD) renderInventory(screen *ebiten.Image) {
 	op.GeoM.Translate(ui.InventoryX, ui.InventoryY+40)
 	screen.DrawImage(h.inventoryOffscreen, op)
 
-	// 3. Loot counter et bouton X
+	// 3. Loot counter et bouton X (mode suppression)
 	lcx := ui.InventoryX + ui.LootCounterRelativeX
 	lcy := ui.InventoryY + ui.LootCounterRelativeY
 	vector.DrawFilledRect(screen, float32(lcx), float32(lcy), float32(ui.LootCounterSize), float32(ui.LootCounterSize), color.RGBA{50, 50, 50, 255}, true)
 	textutil.Draw(screen, fmt.Sprintf("%d", len(items)), int(lcx)+15, int(lcy)+25, color.White)
 
-	dlx := ui.InventoryX + ui.DeleteLootRelativeX
-	dly := ui.InventoryY + ui.DeleteLootRelativeY
-
+	xRect := ui.DeleteLootButtonRect()
 	btnXClr := color.RGBA{150, 50, 50, 255}
-	if len(h.selectedLoots) > 0 || h.confirmClearAll {
-		btnXClr = color.RGBA{255, 50, 50, 255} // Bright red if active
+	if h.deleteMode || len(h.selectedLoots) > 0 {
+		btnXClr = color.RGBA{255, 50, 50, 255} // Rouge vif : mode suppression actif
 	}
-	vector.DrawFilledRect(screen, float32(dlx), float32(dly), float32(ui.DeleteLootSize), float32(ui.DeleteLootSize), btnXClr, true)
-	textutil.Draw(screen, i18n.T("btn.close"), int(dlx)+15, int(dly)+25, color.White)
+	vector.DrawFilledRect(screen, float32(xRect.X), float32(xRect.Y), float32(ui.DeleteLootSize), float32(ui.DeleteLootSize), btnXClr, true)
+	if h.deleteMode {
+		vector.StrokeRect(screen, float32(xRect.X), float32(xRect.Y), float32(ui.DeleteLootSize), float32(ui.DeleteLootSize), 2, color.RGBA{255, 220, 220, 255}, true)
+	}
+	textutil.Draw(screen, i18n.T("btn.close"), xRect.X+15, xRect.Y+25, color.White)
 
 	if inv.IsFull() {
 		textutil.Draw(screen, i18n.T("label.inventory_full"), int(ui.InventoryX)+ui.InventoryW/2-15, int(ui.InventoryY)+ui.InventoryH-10, color.RGBA{255, 165, 0, 255})
@@ -1892,11 +1989,17 @@ func (h *HUD) HandleClick(x, y int) bool {
 		return true
 	}
 
+	// Isolation complète du bouton X : testé AVANT la zone des slots, qu'il recouvre.
+	if ui.IsDeleteLootButtonAt(x, y) {
+		h.handleDeleteButtonClick()
+		return true
+	}
+
 	// Gestion du clic sur l'inventaire
 	if float64(x) >= ui.InventoryX && float64(x) <= ui.InventoryX+ui.InventoryW &&
 		float64(y) >= ui.InventoryY && float64(y) <= ui.InventoryY+ui.InventoryH {
 
-		// 1. Détection clic sur les slots (Zone slots commence à InventoryY + 40)
+		// Détection clic sur les slots (Zone slots commence à InventoryY + 40)
 		slotZoneY := float64(ui.InventoryY + 40)
 		if float64(y) >= slotZoneY && float64(y) <= slotZoneY+331 {
 			localY := float64(y) - slotZoneY + h.world.Player.Inventory.ScrollOffset
@@ -1909,101 +2012,30 @@ func (h *HUD) HandleClick(x, y int) bool {
 			if col >= 0 && col < ui.LootSlotsPerRow {
 				idx := row*ui.LootSlotsPerRow + col
 				if idx >= 0 && idx < len(h.world.Player.Inventory.Items) {
-					// Clic Gauche = Sélection pour USAGE (Bordure bleue)
+					if h.deleteMode {
+						// Mode suppression : bascule de la bordure rouge, jamais d'usage.
+						h.toggleLootDeletion(idx)
+						return true
+					}
+					// Mode utilisation : sélection pour USAGE (Bordure bleue)
 					h.selectedLootIndex = idx
-					h.confirmClearAll = false
 					return true
 				}
 			}
 		}
 
-		// 2. Bouton Delete (X)
-		dlx := float64(ui.InventoryX + ui.DeleteLootRelativeX)
-		dly := float64(ui.InventoryY + ui.DeleteLootRelativeY)
-		if float64(x) >= dlx && float64(x) <= dlx+float64(ui.DeleteLootSize) &&
-			float64(y) >= dly && float64(y) <= dly+float64(ui.DeleteLootSize) {
-
-			if len(h.selectedLoots) > 0 {
-				// Suppression de toutes les tuiles sélectionnées
-				// On trie les indices par ordre décroissant pour ne pas décaler les suivants
-				indices := make([]int, 0, len(h.selectedLoots))
-				for idx := range h.selectedLoots {
-					indices = append(indices, idx)
-				}
-				sort.Sort(sort.Reverse(sort.IntSlice(indices)))
-
-				for _, idx := range indices {
-					// Vérifie si l'item est supprimable
-					if idx < len(h.world.Player.Inventory.Items) && h.world.Player.Inventory.Items[idx].IsDeletable {
-						_ = h.world.RemoveLootItem(idx)
-					}
-				}
-				h.selectedLoots = make(map[int]bool)
-			} else if !h.confirmClearAll {
-				// Première étape : Sélectionner tout (Confirmation)
-				// On ne sélectionne visuellement que ce qui est supprimable
-				if len(h.world.Player.Inventory.Items) > 0 {
-					h.confirmClearAll = true
-				}
-			} else {
-				// Deuxième étape : Supprimer tout ce qui est supprimable
-				// On parcourt à l'envers pour garder les indices valides
-				for i := len(h.world.Player.Inventory.Items) - 1; i >= 0; i-- {
-					if h.world.Player.Inventory.Items[i].IsDeletable {
-						_ = h.world.RemoveLootItem(i)
-					}
-				}
-				h.confirmClearAll = false
-			}
-			return true
-		}
-	} else {
-		// Clic en dehors de l'inventaire désélectionne tout
-		h.selectedLoots = make(map[int]bool)
+		// Clic ailleurs dans l'inventaire (hors X et hors slots) : annule le mode
+		wasDeleteMode := h.deleteMode
+		h.CancelDeleteMode()
 		h.selectedLootIndex = -1
-		h.confirmClearAll = false
+		return wasDeleteMode
 	}
 
-	return false
-}
-
-// HandleRightClick gère les clics droits (Sélection pour suppression)
-func (h *HUD) HandleRightClick(x, y int) bool {
-	if float64(x) >= ui.InventoryX && float64(x) <= ui.InventoryX+ui.InventoryW &&
-		float64(y) >= ui.InventoryY && float64(y) <= ui.InventoryY+ui.InventoryH {
-
-		// Détection clic sur les slots pour la suppression (Rouge)
-		slotZoneY := float64(ui.InventoryY + 40)
-		if float64(y) >= slotZoneY && float64(y) <= slotZoneY+331 {
-			localY := float64(y) - slotZoneY + h.world.Player.Inventory.ScrollOffset
-			localX := float64(x) - float64(ui.InventoryX) - 5
-
-			rowH := ui.LootSlotSize + ui.LootSlotPadding
-			row := int(localY / rowH)
-			col := int(localX / rowH)
-
-			if col >= 0 && col < ui.LootSlotsPerRow {
-				idx := row*ui.LootSlotsPerRow + col
-				if idx >= 0 && idx < len(h.world.Player.Inventory.Items) {
-					// Clic Droit = Toggle sélection pour SUPPRESSION (Bordure rouge)
-					if h.selectedLoots[idx] {
-						delete(h.selectedLoots, idx)
-					} else {
-						h.selectedLoots[idx] = true
-					}
-					h.confirmClearAll = false
-					return true
-				}
-			}
-		}
-
-		// Clic droit ailleurs dans l'inventaire = Tout désélectionner
-		h.selectedLoots = make(map[int]bool)
-		h.selectedLootIndex = -1
-		h.confirmClearAll = false
-		return true
-	}
-	return false
+	// Clic en dehors de l'inventaire : annule le mode suppression sans déclencher d'action
+	wasDeleteMode := h.deleteMode
+	h.CancelDeleteMode()
+	h.selectedLootIndex = -1
+	return wasDeleteMode
 }
 
 // HandleScroll gère le scroll sur l'inventaire

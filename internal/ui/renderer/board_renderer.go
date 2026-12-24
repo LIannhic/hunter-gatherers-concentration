@@ -1682,6 +1682,12 @@ func (r *BoardRenderer) ScreenToGrid(screenX, screenY int, world *domain.World) 
 	if float64(screenX) >= ui.InventoryX && float64(screenX) <= ui.InventoryX+ui.InventoryW &&
 		float64(screenY) >= ui.InventoryY && float64(screenY) <= ui.InventoryY+ui.InventoryH {
 
+		// Isolation tactile : le bouton X recouvre la zone des slots ; il ne doit
+		// jamais être résolu comme une case d'inventaire (survol, appui long, drag).
+		if ui.IsDeleteLootButtonAt(screenX, screenY) {
+			return board.Position{X: -1, Y: -1}, board.InventoryGridID, false
+		}
+
 		// Zone des slots (commence à InventoryY + 40, s'arrête avant les boutons à InventoryY + 321)
 		slotZoneY := ui.InventoryY + 40
 		if float64(screenY) >= float64(slotZoneY) && float64(screenY) <= float64(ui.InventoryY+321) {
@@ -2397,7 +2403,7 @@ func (r *BoardRenderer) RenderQuakeOverlay(screen *ebiten.Image, world *domain.W
 	r.renderQuakeEffects(screen, world.CurrentGridID, world)
 }
 
-func (r *BoardRenderer) RenderInventoryLoot(target *ebiten.Image, world *domain.World, selectedIdx int, selection map[int]bool, confirmAll bool) {
+func (r *BoardRenderer) RenderInventoryLoot(target *ebiten.Image, world *domain.World, selectedIdx int, selection map[int]bool) {
 	inv := &world.Player.Inventory
 	grid, ok := world.GetGrid(board.InventoryGridID)
 	if !ok {
@@ -2497,9 +2503,6 @@ func (r *BoardRenderer) RenderInventoryLoot(target *ebiten.Image, world *domain.
 		// Highlights persistants (Usage / Suppression)
 		// On les dessine inclinés par dessus la face
 		highlight := selection[i]
-		if confirmAll && i < len(inv.Items) && inv.Items[i].IsDeletable {
-			highlight = true
-		}
 
 		if selectedIdx == i {
 			// Bordure bleue de sélection active
