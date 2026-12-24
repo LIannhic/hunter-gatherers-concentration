@@ -298,6 +298,21 @@ func (e *Engine) IncreaseComboCheat() {
 	}
 }
 
+// ResetCombo brise le combo courant (ex. utilisation du bouton RETIRER / TAKE OFF).
+func (e *Engine) ResetCombo() {
+	if e.comboSystem != nil {
+		e.comboSystem.Reset()
+	}
+}
+
+// ComboCount retourne le niveau de combo courant.
+func (e *Engine) ComboCount() int {
+	if e.comboSystem == nil {
+		return 0
+	}
+	return e.comboSystem.comboCount
+}
+
 // IsPreviewActive indique si la grille est en phase de prévisualisation.
 func (e *Engine) IsPreviewActive(gridID string) bool {
 	return e.previewSystem != nil && e.previewSystem.IsPreviewActive(gridID)

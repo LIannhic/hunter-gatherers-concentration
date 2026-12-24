@@ -7,6 +7,8 @@ import (
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/board"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/entity"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/meta"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/infrastructure/assets"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/renderer"
 )
 
 func TestArcadeSpawnPreviewSurvivesTurnClosure(t *testing.T) {
@@ -44,7 +46,7 @@ func TestArcadeSpawnPreviewSurvivesTurnClosure(t *testing.T) {
 	// rester actif après la notification du moteur.
 	w.MatchesSinceLastLevel = 0
 	w.SpawnLevel = 2
-	h.finishArcadeTurn("g")
+	h.finishArcadeTurn("g", true)
 
 	if !engine.IsPreviewActive("g") {
 		t.Fatal("le preview des nouvelles paires doit être actif")
@@ -62,6 +64,46 @@ func TestArcadeSpawnPreviewSurvivesTurnClosure(t *testing.T) {
 	}
 	if !engine.IsPreviewActive("g") {
 		t.Error("Engine.Update ne doit pas annuler le preview des nouvelles tuiles")
+	}
+}
+
+func TestFinishArcadeTurn_TrapPairDoesNotSpawn(t *testing.T) {
+	w := domain.NewWorld()
+	w.CreateGrid("g", 6, 6, board.BiomeDefault)
+	w.CurrentGridID = "g"
+	w.IsArcade = true
+	w.SpawnLevel = 1
+	w.MatchesSinceLastLevel = 0 // seuil atteint : un match normal déclencherait un spawn
+	t1, err := w.SpawnTrap("g", entity.Position{X: 0, Y: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.SpawnTrap("g", entity.Position{X: 1, Y: 0}); err != nil {
+		t.Fatal(err)
+	}
+	t1.SetState(entity.Revealed)
+
+	h := NewHandler(w, domain.NewAssocEngine())
+	h.SetRenderer(renderer.NewBoardRenderer(assets.NewManager()))
+	gameOver := false
+	h.OnGameOver = func() { gameOver = true }
+
+	// Paire de pièges : aucun spawn de nouvelles paires.
+	h.finishArcadeTurn("g", false)
+	if got := len(w.Entities.GetByType(entity.TypeTrap)); got != 2 {
+		t.Errorf("aucune tuile ne doit être spawnée après une paire de pièges, pièges=%d", got)
+	}
+	if got := w.Entities.Count(); got != 2 {
+		t.Errorf("entités attendues=2, eu %d", got)
+	}
+	if gameOver {
+		t.Error("Game Over ne doit pas être déclenché (une paire de pièges reste valide)")
+	}
+
+	// Un match normal au même stade déclenche bien le spawn.
+	h.finishArcadeTurn("g", true)
+	if w.Entities.Count() <= 2 {
+		t.Errorf("un match normal doit déclencher le spawn, entités=%d", w.Entities.Count())
 	}
 }
 

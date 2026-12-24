@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"math/rand"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain"
@@ -75,6 +76,12 @@ type Application struct {
 
 	// External APIs
 	GameJolt *gamejolt.Client
+
+	// Soumission unique des scores (concurrence fins de partie / fuite)
+	scoreMu        sync.Mutex
+	scoreSubmitted bool
+	escapeUsed     bool
+	scoreDone      chan struct{}
 
 	// Game State
 	State domain.GameState
@@ -181,6 +188,16 @@ func NewApplication() (*Application, error) {
 		func() bool { return app.Engine.IsPreviewActive(app.World.CurrentGridID) },
 		func() float64 { return app.Engine.PreviewProgress(app.World.CurrentGridID) },
 	)
+	// Condition stricte du bouton RETIRER / TAKE OFF : exactement une entité
+	// révélée confirmée, et c'est un piège.
+	btnManager.SetSingleTrapChecker(func() bool {
+		ids := app.Input.GetRevealedEntities()
+		if len(ids) != 1 {
+			return false
+		}
+		ent, ok := app.World.Entities.Get(domain.ID(ids[0]))
+		return ok && ent.GetType() == entity.TypeTrap && ent.GetState()&entity.Revealed != 0
+	})
 	app.Renderer.ActionButtons = btnManager
 	app.Input.SetActionButtonsManager(btnManager)
 
@@ -218,17 +235,17 @@ func NewApplication() (*Application, error) {
 	app.Input.OnToggleHelp = app.HUD.ToggleHelp
 	app.Input.OnHoverButton = app.HUD.SetPotentialCosts
 
+	app.Input.IsDeleteMode = app.HUD.IsDeleteMode
 	app.Input.OnLongPress = func(pos board.Position, gridID string) {
-		if gridID != board.InventoryGridID {
+		if gridID != board.InventoryGridID || !app.HUD.IsDeleteMode() {
 			return
 		}
 		inventoryIdx := pos.Y*ui.LootSlotsPerRow + pos.X
 		if inventoryIdx >= 0 && inventoryIdx < len(app.World.Player.Inventory.Items) {
 			item := app.World.Player.Inventory.Items[inventoryIdx]
 			if item.IsDeletable {
-				fmt.Printf("[INPUT] Appui long : Suppression de %s\n", item.Name)
-				_ = app.World.RemoveLootItem(inventoryIdx)
-				app.HUD.ClearActiveLootSelection()
+				fmt.Printf("[INPUT] Appui long (mode suppression) : Suppression de %s\n", item.Name)
+				app.HUD.DeleteSelectedLoot(inventoryIdx)
 			}
 		}
 	}
@@ -499,8 +516,9 @@ func (app *Application) resolveTooltip(x, y int) (tooltip.Target, tooltip.Conten
 		if id, ok := app.Renderer.ActionButtons.HitTestIncludingInactive(x, y, states); ok {
 			ctx.Active = states[id].Active
 			ctx.ActiveLabel = states[id].Label
-			ctx.CostMana, ctx.CostHealth, ctx.CostSanity = actionbuttons.EstimateActionCost(id, ctx.RevealedCount, ctx.CumulationLevel)
-			t := tooltip.Target{Kind: tooltip.KindActionButton, ID: id.Key()}
+			effectiveID := app.Renderer.ActionButtons.EffectiveButtonID(id, states)
+			ctx.CostMana, ctx.CostHealth, ctx.CostSanity = actionbuttons.EstimateActionCost(effectiveID, ctx.RevealedCount, ctx.CumulationLevel)
+			t := tooltip.Target{Kind: tooltip.KindActionButton, ID: effectiveID.Key()}
 			return t, app.TooltipProvider.Build(t, ctx)
 		}
 	}
@@ -533,90 +551,30 @@ func (app *Application) setupCallbacks() {
 		app.Engine.Update()
 	}
 
-	// Spawn et remplissage aléatoire d'une grille (Utilise la liste de debug)
-	app.Input.OnSpawnEntities = func(gridID string) {
-		fmt.Printf("[ACTION] Debug fill button pressed on grid %s\n", gridID)
-		app.debug.Action()
-
-		if gridID == "" {
-			gridID = app.World.CurrentGridID
-		}
-
-		// Nouvelle logique de spawn filtré par le debug
-		app.spawnFilteredEntities(gridID)
-	}
-
-	// Spawn de toutes les variétés de créatures (Shift+S)
-	app.Input.OnSpawnAllCreatures = func(gridID string) {
-		fmt.Printf("[ACTION] Spawn ALL creatures on grid %s\n", gridID)
-		app.debug.Action()
-
-		if gridID == "" {
-			gridID = app.World.CurrentGridID
-		}
-
-		creatures := []struct {
-			species string
-			desc    string
-		}{
-			{"lumifly", "Flying (Over)"},
-			{"shadowstalker", "Hunter (Shadow)"},
-			{"burrower", "Burrower (Under)"},
-			{"specter", "Ghost (Phase)"},
-			{"echo_hound", "Fast (Echo)"},
-			{"fleeing_sprite", "Fleeing (Repulsion)"},
-		}
-
-		spawned := 0
-		for _, c := range creatures {
-			pos := app.findEmptyPosition(gridID)
-			if pos == nil {
-				fmt.Printf("[ERROR] No empty position for %s\n", c.species)
-				continue
-			}
-
-			if _, err := app.World.SpawnCreature(gridID, c.species, *pos); err != nil {
-				fmt.Printf("[ERROR] Failed to spawn %s: %v\n", c.species, err)
-			} else {
-				fmt.Printf("[SPAWN] %s at %v - %s\n", c.species, *pos, c.desc)
-				spawned++
-			}
-		}
-		fmt.Printf("[SPAWN] Total spawned: %d\n", spawned)
-	}
-
-	// Spawn d'une créature aléatoire (F9)
+	// F9 : apparition d'une paire de créatures aléatoire (jamais d'apparition partielle)
 	app.Input.OnSpawnRandomCreature = func(gridID string) {
 		if gridID == "" {
 			gridID = app.World.CurrentGridID
 		}
+		app.spawnRandomCreaturePair(gridID)
+	}
 
-		creatures := []string{}
-		for c, allowed := range app.World.Debug.AllowedCreatures {
-			if allowed {
-				creatures = append(creatures, c)
-			}
+	// Boutons de la console F12 : uniquement des paires (tuile orpheline conservée pour FILTERED)
+	app.DebugWindow.OnSpawnPair = func() {
+		if app.spawnRandomCreaturePair(app.World.CurrentGridID) {
+			app.World.IsCheated = true
 		}
-
-		if len(creatures) == 0 {
-			fmt.Println("[DEBUG] Aucune créature autorisée dans les paramètres de debug.")
-			return
+	}
+	app.DebugWindow.OnSpawnAllPairs = func() {
+		if app.spawnAllCreaturePairs(app.World.CurrentGridID) {
+			app.World.IsCheated = true
 		}
-
-		species := creatures[app.randSource.Intn(len(creatures))]
-
-		pos := app.findEmptyPosition(gridID)
-		if pos == nil {
-			fmt.Println("[ERROR] No empty position available")
-			return
-		}
-
-		if _, err := app.World.SpawnCreature(gridID, species, *pos); err != nil {
-			fmt.Printf("[ERROR] Failed to spawn %s: %v\n", species, err)
-		} else {
-			fmt.Printf("[SPAWN RANDOM] %s at %v\n", species, *pos)
-			app.debug.Spawn()
-		}
+	}
+	app.DebugWindow.OnSpawnFiltered = func() {
+		fmt.Printf("[ACTION] Spawn filtré sur %s\n", app.World.CurrentGridID)
+		app.debug.Action()
+		app.spawnFilteredEntities(app.World.CurrentGridID)
+		app.World.IsCheated = true
 	}
 
 	// Nettoyage complet du plateau de jeu
@@ -670,13 +628,13 @@ func (app *Application) setupCallbacks() {
 
 	app.Input.OnGameOver = func() {
 		fmt.Println("[STATE] GAME OVER - Arcade (No pairs left)")
-		app.submitScoreAndCloseSession()
+		app.submitScoreAndCloseSession("Défaite")
 		app.SetState(domain.StateGameOver)
 	}
 
 	app.Input.OnVictory = func() {
 		fmt.Println("[STATE] VICTOIRE - Portail franchi")
-		app.submitScoreAndCloseSession()
+		app.submitScoreAndCloseSession("Victoire")
 		app.HUD.ShowVictory()
 	}
 
@@ -768,6 +726,11 @@ func (app *Application) setupDebugCallbacks() {
 // setupEventSubscriptions connecte l'EventBus aux animations graphiques du Renderer.
 func (app *Application) setupEventSubscriptions() {
 	app.World.EventBus.SubscribeFunc(event.TileMatched, func(e event.Event) {
+		// Une paire de pièges ne progresse pas dans l'Arcade et ne déclenche
+		// pas l'apparition de nouvelles paires.
+		if domain.IsTrapMatchEvent(e) {
+			return
+		}
 		app.World.Player.GainExperience(10)
 
 		if app.World.IsArcade {
@@ -794,6 +757,13 @@ func (app *Application) setupEventSubscriptions() {
 				// On vérifie juste si le jeu peut continuer.
 			}
 		}
+	})
+
+	// Déploiement du portail portable = fuite (pour la légende du score Game Jolt).
+	app.World.EventBus.SubscribeFunc(event.Type("portable_portal_deployed"), func(e event.Event) {
+		app.scoreMu.Lock()
+		app.escapeUsed = true
+		app.scoreMu.Unlock()
 	})
 
 	app.World.EventBus.SubscribeFunc(event.TileRevealed, func(e event.Event) {
@@ -1087,7 +1057,7 @@ func (app *Application) updatePlaying() error {
 	if !app.World.Player.IsAlive() || app.World.Player.Stats.Sanity <= 0 || app.World.Player.Stats.Mana < 0 {
 		fmt.Println("[STATE] GAME OVER - Statistiques épuisées")
 
-		app.submitScoreAndCloseSession()
+		app.submitScoreAndCloseSession("Défaite")
 
 		diff := string(app.World.Difficulty.Level)
 		duration := time.Since(app.sessionStartTime).Seconds()
@@ -1117,6 +1087,7 @@ func (app *Application) updatePlaying() error {
 				if selectedItem != nil && selectedItem.SourceID == player.PortablePortalItemSourceID {
 					app.HUD.ClearActiveLootSelection()
 					app.Input.SetPortablePortalMode(false)
+					_ = app.Input.Update() // Enregistre le début de geste (isolation du X)
 					return nil
 				}
 
@@ -1161,17 +1132,14 @@ func (app *Application) updatePlaying() error {
 					}
 				}
 			}
+			// Même quand le HUD consomme l'appui, le Handler doit enregistrer le
+			// début de geste : cela isole le relâchement (et l'appui long) du X.
+			_ = app.Input.Update()
 			return nil
 		}
 	}
 
 	if !debugVisible {
-		if inpututil.IsMouseButtonJustPressed(ebiten.MouseButtonRight) {
-			if app.HUD.HandleRightClick(mx, my) {
-				return nil
-			}
-		}
-
 		app.HUD.HandleScroll(mx, my)
 
 		err := app.Input.Update()
@@ -1310,6 +1278,11 @@ func (app *Application) StartGame() {
 	app.HUD.ClearMessages()
 	app.World.RevealedBySpecies = make(map[string]int)
 	app.World.IsCheated = false
+	app.scoreMu.Lock()
+	app.scoreSubmitted = false
+	app.escapeUsed = false
+	app.scoreDone = make(chan struct{})
+	app.scoreMu.Unlock()
 
 	app.World.Turn = 0
 	app.World.MaxTurns = app.World.Player.Stats.MaxSanity
@@ -1352,11 +1325,19 @@ func (app *Application) StartGame() {
 func (app *Application) ReturnToMenu() {
 	app.HUD.HideVictory()
 
-	// On ne ferme la session ici que si elle n'a pas été fermée par une victoire/défaite
-	if app.GameJolt.IsActive() {
-		go func() {
-			_ = app.GameJolt.SessionClose()
-		}()
+	// Soumission systématique (y compris abandon) ; idempotente si une victoire
+	// ou une défaite avait déjà soumis. Attente bornée pour laisser ScoreAdd
+	// se terminer avant la transition vers le menu.
+	app.submitScoreAndCloseSession("Abandon")
+	app.scoreMu.Lock()
+	done := app.scoreDone
+	app.scoreMu.Unlock()
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			fmt.Println("[GAMEJOLT] Attente de soumission expirée (2s)")
+		}
 	}
 
 	if app.World.TurnTimer != nil {
@@ -1414,28 +1395,94 @@ func (app *Application) calculateFinalScore() int {
 	return score
 }
 
-func (app *Application) submitScoreAndCloseSession() {
+const maxGameJoltScoreLen = 50
+
+// resolveRunOutcome détermine l'issue à afficher dans le score Game Jolt.
+// « Victoire » reste prioritaire ; dès que le portail portable a été déployé,
+// l'issue est « Fuite » (sauf victoire avérée).
+func resolveRunOutcome(requested string, escapeUsed bool) string {
+	if requested == "Victoire" {
+		return "Victoire"
+	}
+	if escapeUsed {
+		return "Fuite"
+	}
+	return requested
+}
+
+// formatGameJoltScore construit la chaîne soumise à Game Jolt :
+// "<score> XP | <difficulté> | <issue>" (+ suffixe anti-triche).
+func formatGameJoltScore(finalScore int, difficulty, outcome string, cheated bool) string {
+	if cheated {
+		finalScore = 0
+	}
+	scoreStr := fmt.Sprintf("%d XP | %s | %s", finalScore, difficulty, outcome)
+	if cheated {
+		scoreStr += " (triche détectée)"
+	}
+	return scoreStr
+}
+
+// beginSubmission réserve de façon atomique l'unique soumission de la partie.
+// Retourne false et le canal de la soumission en cours si une fin de partie a
+// déjà déclenché l'envoi.
+func (app *Application) beginSubmission() (bool, chan struct{}) {
+	app.scoreMu.Lock()
+	defer app.scoreMu.Unlock()
+	if app.scoreSubmitted {
+		return false, app.scoreDone
+	}
+	app.scoreSubmitted = true
+	done := make(chan struct{})
+	app.scoreDone = done
+	return true, done
+}
+
+// submitScoreAndCloseSession soumet le score exactement une fois par partie,
+// quelle que soit l'issue (victoire, défaite, fuite ou abandon), puis ferme la
+// session. Les erreurs ScoreAdd sont loggées sans empêcher SessionClose.
+func (app *Application) submitScoreAndCloseSession(outcome string) {
 	if !app.GameJolt.IsActive() {
 		return
 	}
 
-	finalScore := app.calculateFinalScore()
+	first, done := app.beginSubmission()
+	if !first {
+		if done != nil {
+			<-done // Attend la soumission déjà en cours.
+		}
+		return
+	}
 
-	// Anti-cheat : si triche, le score soumis est 0
-	if app.World.IsCheated {
+	app.scoreMu.Lock()
+	escapeUsed := app.escapeUsed
+	finalScore := app.calculateFinalScore()
+	cheated := app.World.IsCheated
+	if cheated {
 		fmt.Println("[GAMEJOLT] Triche détectée : Score invalidé (0 XP soumis)")
 		finalScore = 0
 	}
-
+	difficulty := string(app.World.Difficulty.Level)
+	if app.World.IsArcade {
+		difficulty = "Arcade"
+	}
+	resolvedOutcome := resolveRunOutcome(outcome, escapeUsed)
+	scoreStr := formatGameJoltScore(finalScore, difficulty, resolvedOutcome, cheated)
+	if len(scoreStr) > maxGameJoltScoreLen {
+		fmt.Printf("[GAMEJOLT] Attention : chaîne de score longue (%d > %d) : %q\n",
+			len(scoreStr), maxGameJoltScoreLen, scoreStr)
+	}
 	tableID := gamejolt.TableIDMain
 	if app.World.IsArcade {
 		tableID = gamejolt.TableIDArcade
 	}
+	app.scoreMu.Unlock()
 
-	fmt.Printf("[GAMEJOLT] Submission du score final (%s) : %d XP\n", tableID, finalScore)
+	fmt.Printf("[GAMEJOLT] Submission du score final (%s) : %s\n", tableID, scoreStr)
 
 	go func() {
-		if err := app.GameJolt.ScoreAdd(fmt.Sprintf("%d XP", finalScore), finalScore, tableID); err != nil {
+		defer close(done)
+		if err := app.GameJolt.ScoreAdd(scoreStr, finalScore, tableID); err != nil {
 			fmt.Printf("[GAMEJOLT] Score submission error: %v\n", err)
 		}
 		if err := app.GameJolt.SessionClose(); err != nil {
@@ -1621,8 +1668,29 @@ func (app *Application) drawGameOver(screen *ebiten.Image) {
 	textutil.Draw(screen, i18n.T("victory.menu"), bx2+60, by+25, color.White)
 }
 
-// findEmptyPosition localise aléatoirement une parcelle exempte d'obstacles et d'entités.
-func (app *Application) findEmptyPosition(gridID string) *entity.Position {
+// allCreatureSpecies liste les espèces créatures filtrables dans la console F12.
+var allCreatureSpecies = []string{
+	"lumifly", "shadowstalker", "burrower", "specter", "echo_hound",
+	"fleeing_sprite", "moss_monkey", "stonewarden", "flutterwing",
+}
+
+// allowedCreatureSpecies retourne les espèces créatures autorisées par le filtre F12.
+func (app *Application) allowedCreatureSpecies() []string {
+	out := make([]string, 0, len(allCreatureSpecies))
+	for _, s := range allCreatureSpecies {
+		if app.World.Debug.AllowedCreatures[s] {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// findEmptyPositions réserve exactement needed cases libres distinctes et non
+// obstruées, ou retourne nil s'il n'y en a pas assez : aucune apparition partielle.
+func (app *Application) findEmptyPositions(gridID string, needed int) []entity.Position {
+	if needed <= 0 {
+		return nil
+	}
 	grid, ok := app.World.GetGrid(gridID)
 	if !ok {
 		return nil
@@ -1638,13 +1706,64 @@ func (app *Application) findEmptyPosition(gridID string) *entity.Position {
 			}
 		}
 	}
-
-	if len(emptyPositions) == 0 {
+	if len(emptyPositions) < needed {
 		return nil
 	}
+	rand.Shuffle(len(emptyPositions), func(i, j int) {
+		emptyPositions[i], emptyPositions[j] = emptyPositions[j], emptyPositions[i]
+	})
+	return emptyPositions[:needed]
+}
 
-	pos := emptyPositions[app.randSource.Intn(len(emptyPositions))]
-	return &pos
+// spawnRandomCreaturePair apparie 2 créatures de la même espèce aléatoire
+// parmi les espèces autorisées. Ne crée rien si moins de 2 cases sont libres.
+func (app *Application) spawnRandomCreaturePair(gridID string) bool {
+	species := app.allowedCreatureSpecies()
+	if len(species) == 0 {
+		fmt.Println("[DEBUG] Aucune créature autorisée dans les paramètres de debug.")
+		return false
+	}
+	positions := app.findEmptyPositions(gridID, 2)
+	if positions == nil {
+		fmt.Println("[DEBUG] Moins de 2 cases libres : aucune paire créée.")
+		return false
+	}
+	chosen := species[app.randSource.Intn(len(species))]
+	for _, pos := range positions {
+		if _, err := app.World.SpawnCreature(gridID, chosen, pos); err != nil {
+			fmt.Printf("[ERROR] Failed to spawn %s: %v\n", chosen, err)
+			return false
+		}
+	}
+	fmt.Printf("[SPAWN PAIR] %s x2 à %v\n", chosen, positions)
+	app.debug.Spawn()
+	return true
+}
+
+// spawnAllCreaturePairs apparie chaque espèce créature autorisée (2 exemplaires
+// par espèce). Réserve toutes les cases avant toute création : aucune apparition
+// partielle si la grille est trop pleine.
+func (app *Application) spawnAllCreaturePairs(gridID string) bool {
+	species := app.allowedCreatureSpecies()
+	if len(species) == 0 {
+		fmt.Println("[DEBUG] Aucune créature autorisée dans les paramètres de debug.")
+		return false
+	}
+	positions := app.findEmptyPositions(gridID, 2*len(species))
+	if positions == nil {
+		fmt.Println("[DEBUG] Places insuffisantes pour toutes les paires : aucune apparition.")
+		return false
+	}
+	for i, name := range species {
+		for _, pos := range positions[i*2 : i*2+2] {
+			if _, err := app.World.SpawnCreature(gridID, name, pos); err != nil {
+				fmt.Printf("[ERROR] Failed to spawn %s: %v\n", name, err)
+			}
+		}
+	}
+	fmt.Printf("[SPAWN ALL PAIRS] %d paires créées\n", len(species))
+	app.debug.Action()
+	return true
 }
 
 func (app *Application) spawnFilteredEntities(gridID string) {
@@ -1688,7 +1807,6 @@ func (app *Application) spawnFilteredEntities(gridID string) {
 		emptyPositions[i], emptyPositions[j] = emptyPositions[j], emptyPositions[i]
 	})
 
-	posIdx := 0
 	creatures := map[string]bool{
 		"lumifly": true, "shadowstalker": true, "burrower": true, "specter": true,
 		"echo_hound": true, "fleeing_sprite": true, "moss_monkey": true, "stonewarden": true, "flutterwing": true,
@@ -1698,30 +1816,39 @@ func (app *Application) spawnFilteredEntities(gridID string) {
 		"moss_truffle": true, "void_bloom": true, "echo_crystal": true, "sand_core": true,
 	}
 
+	// Seules les entités appairables (créatures, ressources, pièges) peuvent être
+	// spawnées : les structures/portails ont un GetMatchID() vide et ne forment
+	// jamais de paire dans un jeu de Memory.
+	pairable := make([]string, 0, len(allowed))
+	for _, etype := range allowed {
+		if creatures[etype] || resources[etype] || etype == "trap" {
+			pairable = append(pairable, etype)
+		}
+	}
+	if len(pairable) == 0 {
+		fmt.Println("[DEBUG] Aucune entité appairable autorisée (structures/portails exclus).")
+		return
+	}
+
 	// Remplit autant que possible avec des paires
+	posIdx := 0
 	for posIdx < len(emptyPositions)-1 {
-		etype := allowed[app.randSource.Intn(len(allowed))]
+		etype := pairable[app.randSource.Intn(len(pairable))]
 
 		if creatures[etype] {
 			_, _ = app.World.SpawnCreature(gridID, etype, emptyPositions[posIdx])
 			_, _ = app.World.SpawnCreature(gridID, etype, emptyPositions[posIdx+1])
-			posIdx += 2
 		} else if resources[etype] {
 			_, _ = app.World.SpawnResource(gridID, etype, emptyPositions[posIdx])
 			_, _ = app.World.SpawnResource(gridID, etype, emptyPositions[posIdx+1])
-			posIdx += 2
-		} else if etype == "trap" {
+		} else {
 			_, _ = app.World.SpawnTrap(gridID, emptyPositions[posIdx])
 			_, _ = app.World.SpawnTrap(gridID, emptyPositions[posIdx+1])
-			posIdx += 2
-		} else {
-			// Structures et autres entités uniques
-			_, _ = app.World.SpawnStructure(gridID, etype, emptyPositions[posIdx])
-			posIdx++
 		}
+		posIdx += 2
 	}
 
-	// Tente de placer la dernière entité si possible (Trap par défaut pour paires)
+	// Tuile orpheline si le nombre de cases libres est impair.
 	if posIdx < len(emptyPositions) {
 		_, _ = app.World.SpawnTrap(gridID, emptyPositions[posIdx])
 	}

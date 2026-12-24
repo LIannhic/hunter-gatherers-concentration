@@ -75,6 +75,27 @@ const (
 	DeleteLootSize      = 43.75
 )
 
+// DeleteLootButtonRect retourne la zone tactile du bouton X de suppression
+// dans le repère logique de l'écran (1280x720).
+func DeleteLootButtonRect() LayoutRect {
+	return LayoutRect{
+		X: InventoryX + DeleteLootRelativeX,
+		Y: InventoryY + DeleteLootRelativeY,
+		W: 44, // arrondi supérieur de DeleteLootSize (43.75)
+		H: 44,
+	}
+}
+
+// IsDeleteLootButtonAt indique si un point (clic ou appui tactile) touche le X.
+// Cette zone recouvre géométriquement la grille des slots d'inventaire : elle
+// doit donc être testée avant toute conversion en index de slot.
+func IsDeleteLootButtonAt(x, y int) bool {
+	r := DeleteLootButtonRect()
+	fx, fy := float64(x), float64(y)
+	return fx >= float64(r.X) && fx <= float64(r.X)+DeleteLootSize &&
+		fy >= float64(r.Y) && fy <= float64(r.Y)+DeleteLootSize
+}
+
 // Playmat
 const (
 	PlaymatX = 290

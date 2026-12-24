@@ -2,6 +2,7 @@ package system
 
 import (
 	"fmt"
+
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/event"
 )
 
@@ -53,9 +54,34 @@ func (s *ComboSystem) Update(world *World) {
 	s.matchThisTurn = false
 }
 
+// IsTrapMatchEvent détecte un appariement de 2 tuiles piège (via entity_type ou
+// le type d'association "trap_neutralization").
+func IsTrapMatchEvent(e event.Event) bool {
+	if fmt.Sprint(e.Payload["entity_type"]) == "trap" {
+		return true
+	}
+	if assocTypes, ok := e.Payload["assoc_types"].([]string); ok {
+		for _, t := range assocTypes {
+			if t == "trap_neutralization" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (s *ComboSystem) onMatch(e event.Event) {
 	s.matchThisTurn = true
 	s.lastMatchTurn = s.world.Turn
+
+	// Une paire de pièges garde le combo actif à son niveau actuel :
+	// ni incrément, ni bonus XP, ni reset. On réémet l'affichage du combo
+	// pour qu'il reste visible dans la ComboZone.
+	if IsTrapMatchEvent(e) {
+		s.world.EventBus.PublishImmediate(event.NewComboTriggeredEvent("TRAP!", s.comboCount, 0, 1))
+		return
+	}
+
 	s.comboCount++
 
 	// Récupère les types d'association pour le bonus de synergie

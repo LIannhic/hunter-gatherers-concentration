@@ -33,7 +33,7 @@ Chaque zone (grille) est remplie selon un pool commun de créatures, ressources 
 - **Tirage aléatoire** : Toutes les variétés (dont pièges) sont tirées au hasard dans le pool commun.
 - **Max 4 tuiles par variété** : Chaque espèce ou type de ressource ne peut apparaître que 2 paires (4 tuiles) maximum dans une zone.
 - **Pièges dans le pool** : Les pièges font partie du pool global et sont tirés aléatoirement comme n'importe quelle autre entité (plus de paires fixes).
-- **Tuile orpheline** : Si le nombre de cases est impair, la dernière tuile est **systématiquement un piège** (neutralisé par `DiscardTrapCommand` pour 1 mana).
+- **Tuile orpheline** : Si le nombre de cases est impair, la dernière tuile est **systématiquement un piège** (retiré par `DiscardTrapCommand` pour **3 mana et 1 sanité**, via le bouton contextuel **RETIRER / TAKE OFF** ou un second clic sur le piège révélé).
 
 Cette répartition garantit une diversité maximale tout en laissant la part belle au hasard.
 
@@ -113,8 +113,8 @@ Les niveaux d'attaque (4, 6, 8, 10, 12) affichent la zone de menace du Lumifly (
 Le mode **Arcade** est un mode d'incursion rapide qui utilise une grille unique de type **BiomeDefault** (6x6) sans zone de départ/arrivée ni portail portable. Il permet d'expérimenter les mécaniques du jeu dans une session intense.
 
 #### Fonctionnalités
-- **Pool étendu** : Toutes les créatures et ressources exclusives de tous les biomes (Forest, Cave, Swamp, Desert) sont incluses, soit **19 types** au total.
-- **Progressive Spawn** : Le mode commence avec **1 paire** initiale. Chaque match ou merge ajoute **+2 paires** supplémentaires. Les paires sont piochées dans le pool étendu.
+- **Pool étendu** : Toutes les créatures et ressources exclusives de tous les biomes (Forest, Cave, Swamp, Desert) sont incluses, soit **17 types** au total (9 créatures + 8 ressources ; **pièges exclus** car le bouton RETIRER / TAKE OFF ne s'applique qu'à l'Aventure).
+- **Progressive Spawn** : Le mode commence avec **1 paire** initiale. Chaque match ou merge ajoute **+2 paires** supplémentaires. Les paires sont piochées dans le pool étendu. Une paire de pièges (cas résiduel) ne compte pas dans la progression et ne déclenche jamais d'apparition de nouvelles paires.
 - **Détection d'impossibilité** : Si aucune paire valide n'existe dans la grille, le jeu se termine immédiatement (Game Over).
 - **Prévisualisation des nouvelles tuiles** : À chaque ajout de paires (paire initiale, spawn après match/merge, refill automatique), les tuiles sont révélées puis masquées après la durée de prévisualisation de la difficulté (3 s en Arcade), avec les boutons **Cacher** / **Hide** et une jauge cyan→ambre. Les ressources issues de la propagation d'une tuile existante ne déclenchent pas cette prévisualisation. Un End Turn / Skip clôt immédiatement l'aperçu. L'apparition étant aléatoire, la position du joueur est neutralisée pendant le spawn : les créatures peuvent devenir excédées (le message reste affiché) mais aucune confrontation ne peut le frapper à ce moment.
 - **Score** : L'affichage du score est présent même en cas de défaite (Game Over).
@@ -140,7 +140,6 @@ Le mode **Arcade** est un mode d'incursion rapide qui utilise une grille unique 
 | Void Bloom | Ressource | Grotte |
 | Echo Crystal | Ressource | Marais |
 | Sand Core | Ressource | Désert |
-| Piège | Piège | Global |
 | Portail Portable | Structure | Global (exclu en Arcade) |
 
 ### Système d'Attaque par Révélation (par tuile)
@@ -313,6 +312,8 @@ Quatre boutons fixes occupent les coins du Playmat. Leur accessibilité est pure
 | **TURN** | Bas-gauche | Force la fin du tour. **Désactivé** quand 2+ tuiles sont retournées (le joueur doit choisir entre MATCH/MERGE/SKIP). Toujours actif sinon. |
 | **MERGE** | Bas-droite | Fusionne la paire en une version plus forte (Niveau +1). Se recache. Actif quand 2+ tuiles retournées. |
 
+**Cas particulier — piège isolé** : si et seulement si **une seule tuile révélée** est un piège, les positions **MATCH** et **MERGE** deviennent toutes deux **RETIRER** (*TAKE OFF* en anglais), avec le bouton logique `BtnTakeOff`, un coût de **3 mana + 1 sanité** et une infobulle dédiée (rôle + coût, sans risque). Le clic sur l'un de ces boutons, ou un second clic sur la tuile piège, retire l'entité et clôt le tour.
+
 #### Remplissage des boutons (Timer)
 
 Les boutons **SKIP** et **TURN** affichent un remplissage progressif correspondant au timer du tour :
@@ -356,7 +357,7 @@ Le système de progression immédiate sur le plateau repose sur le choix du joue
 
 ### Système de Score, Butin et Game Jolt
 
-La progression du joueur est quantifiée par l'expérience (XP) acquise. En fin de partie (Victoire ou Game Over), une **Valeur Totale** est calculée et soumise aux classements.
+La progression du joueur est quantifiée par l'expérience (XP) acquise. À chaque fin de partie — **Victoire, Défaite, Fuite ou Abandon** (retour au menu) — une **Valeur Totale** est calculée et soumise une seule fois aux classements.
 
 - **Expérience en jeu** : +10 XP par association réussie.
 - **Bonus Combo** : Points additionnels accordés pour les chaînes d'associations (GOOD!, NICE!, GREAT!...).
@@ -370,14 +371,15 @@ La progression du joueur est quantifiée par l'expérience (XP) acquise. En fin 
 - **Game Jolt (Social)** : Intégration automatique des sessions et des scores lorsque le jeu est hébergé sur Game Jolt. Deux tableaux distincts sont utilisés :
     - **Table "Main"** (ID `1094189`) : Pour les expéditions standards.
     - **Table "Arcade"** (ID `1097407`, anciennement "Playtest") : Pour le mode Arcade.
+  Le score est soumis **dans tous les cas de fin** (une seule fois par partie, protégé contre les courses entre chemins de fin) avec le format `"<XP> XP | <Difficulté> | <Issue>"` (ex. `"1234 XP | Normal | Victoire"`). La difficulté vaut `Arcade`, `Easy`, `Normal`, `Hard` ou `Insane` ; l'issue vaut `Victoire`, `Défaite`, `Fuite` (dès le déploiement du portail portable) ou `Abandon`. Le champ numérique `sort` reste la valeur totale ; `ScoreAdd` est suivi de `SessionClose()` même en cas d'erreur, avec une attente bornée (2 s) lors du retour au menu.
 - **Anti-Triche (Anti-Cheat)** :
-    - L'utilisation de touches de debug (`B`, `F5-F10`, `S`, `C`) ou de navigation rapide (`1-0`) active le flag de triche.
+    - L'utilisation de touches de debug (`B`, `F5-F10`, `C`), de boutons d'apparition de la console F12 ou de navigation rapide (`1-0`) active le flag de triche. `S` est réservé à la navigation Sud et n'active pas le flag.
     - Si la triche est détectée : la mention **"(triche détectée)"** apparaît en fin de partie et le score soumis à Game Jolt est forcé à **0 XP**.
     - Le flag est réinitialisé à chaque nouvelle partie.
 
 ### Système de Combo (Juicy Combo)
 
-Les associations consécutives déclenchent un système de combo qui récompense la précision et la mémoire. Le combo incrémente à chaque match réussi et se réinitialise en cas d'erreur.
+Les associations consécutives déclenchent un système de combo qui récompense la précision et la mémoire. Le combo incrémente à chaque match réussi et se réinitialise en cas d'erreur. Une paire de tuiles piège ne l'incrémente pas et ne le réinitialise pas : le compteur reste à son niveau actuel, sans bonus. En revanche, le bouton **RETIRER / TAKE OFF** (retrait d'une seule tuile piège) **brise le combo**.
 
 #### Messages et Progression
 
@@ -450,6 +452,7 @@ La zone est toujours rendue (fond sombre + bordure) même sans combo actif, au-d
 L'interface assiste le joueur dans sa gestion des ressources via un système de **feedback dynamique au survol** :
 - **Coûts et risques sur les jauges** : les coûts sont rendus en blanc plein ; les risques estimés sont rendus avec les assets blancs transparents `gauge_risk_low` / `gauge_risk_high`, alternés toutes 90 frames (~1,5 s). Ils suivent le sommet actuel de la partie remplie de la jauge.
 - **Risque réel à l'expiration** : si le timer expire avec deux tuiles révélées, SKIP utilise la même logique pénalisante qu'un SKIP utilisateur.
+- **Aucun risque sur END TURN** : terminer le tour avec 0 ou 1 tuile révélée n'expose à aucune pénalité ; l'infobulle du bouton TURN n'affiche donc jamais de ligne de risque.
 - **Anti-Triche** : Aucun feedback de coût n'est affiché au survol des tuiles cachées pour éviter de divulguer des informations sur leur nature (créature vs ressource).
 - **Rendu Sélectif** : Les tuiles cumulées n'apparaissent plus grandes et dorées que lorsqu'elles sont **Révélées**. À l'état caché, elles sont identiques aux tuiles normales. **Bordures de cumul** : Les tuiles cumulées affichent des bordures concentriques fines dont la couleur évolue avec le niveau (vert → jaune → orange → rouge).
 
@@ -498,7 +501,7 @@ Le joueur peut subir des altérations mentales qui déforment radicalement l'int
 - **Ataxia** (Burrower) – Les boutons d'action entrent en mode **"Tape-taupe" (Whack-a-mole)**. Ils sortent brutalement de l'écran par le haut ou le bas, changent de position cible aléatoirement parmi les 4 coins, puis reviennent en glissant. Chaque bouton est désynchronisé. Adopte le thème visuel du **Désert** (ocre/sable).
 - **Agnosia** (Moss Monkey) – Rend les boutons visuellement indifférenciés via un **Thème Monochrome standardisé**. Les boutons deviennent noirs avec un contenu blanc, et leurs labels affichent tous **"BOUTON"**.
 - **Effacement par le Timer** (Agnosia) – La jauge de remplissage du timer s'applique aux 4 boutons et progresse du **Noir vers le BLANC**. À 100%, elle masque totalement le texte et l'icône, rendant le bouton anonyme.
-- **Amnesia** (Specter) – Les tuiles butins sont face cachée. Déclenché par le Spectre lorsqu'une attaque touche le joueur ou la proximité d'une void bloom. Les tuiles de l'inventaire se retournent vers une direction dictée par l'ancrage du joueur (le Spectre "frotte" les objets dans le sens de son passage). Affiche "AMNÉSIE ! X tours." sur la zone droite et "Vous avez du mal à vous souvenir." sur la zone gauche. À la fin, "La mémoire revient..." et l'inventaire est révélé automatiquement.
+- **Amnesia** (Specter) – Les tuiles butins sont face cachée. Déclenché par le Spectre lorsqu'une attaque touche le joueur ou la proximité d'une void bloom. Les tuiles de l'inventaire se retournent vers une direction dictée par l'ancrage du joueur (le Spectre "frotte" les objets dans le sens de son passage). Les infobulles de butin masquent alors le nom (« Butin inconnu ») et remplacent la description d'effet par « Le souvenir m'échappe... », y compris pour le portail portable. Affiche "AMNÉSIE ! X tours." sur la zone droite et "Vous avez du mal à vous souvenir." sur la zone gauche. À la fin, "La mémoire revient..." et l'inventaire est révélé automatiquement.
 - **Vertige** (Fleeing Sprite) – Le monde tourne autour de vous. Déclenche un shader de **distorsion radiale** avec aberration chromatique (séparation R/G/B) et pulsation de panique. Les couleurs se séparent et l'image tremble, simulant une désorientation visuelle.
 - **Inversion** (Flutterwing) – Les couleurs s'inversent dans une palette psychédélique, rendant la lecture du plateau plus difficile (2 tours).
 
@@ -760,24 +763,34 @@ Distincte des parties jouées, la configuration générale conserve les préfér
 |--------|--------|
 | Révéler tuile | Relâchement Clic gauche / Doigt (Plateau) |
 | Sélectionner tuile révélée | Relâchement Clic gauche / Doigt (Tuile révélée) |
-| Désélectionner / Annuler | Clic droit (Plateau) / Échap / Toggle (Mobile) |
+| Désélectionner / Annuler | Échap / Tap hors inventaire (annule le mode suppression) |
 | Skip (si 2 tuiles révélées) | Espace ou Bouton SKIP |
 | Fin de tour forcée | Espace (sans match en cours) ou Bouton TURN |
 | Naviguer entre les zones | Flèches ou ZQSD / WASD / Clic Sortie |
 | Rotation plateau (Visuel) | + (Horaire) / - (Anti-horaire) — déclenche un effet de séisme visuel (ghost shader 90°) |
 | Reset rotation | R [TRICHE] — réinitialise la rotation avec l'angle correspondant (1, 2 ou 3 × 90°) |
 | Basculer Plein Écran | F11 ou Bouton F/W (Portrait) |
+
+Le bas du cadre **Portrait** affiche l'objectif de paires à réaliser pour ouvrir la navigation (`Objectif : Fais X paires (d/X)`), calculé depuis `NavThreshold` via `World.RequiredPairsForNavigation()`. Une paire = 2 tuiles appairées ou fusionnées (`+1` dans `MatchedTargetsCount`) ; le seuil est **calculé une seule fois à l'entrée de la zone** en Aventure (propagation et changement de difficulté ne le modifient plus) et le compteur peut le dépasser (`4/3`, `5/3`) ; en **Arcade**, l'objectif et les paires faites sont **réinitialisés à chaque `SpawnPairs`** (`0/X`, avec `X` = paires de créatures/ressources actuellement disponibles ; les pièges n'entrent ni dans `X` ni dans `d`, la propagation seule ne modifie rien). Le mode Arcade étant une grille unique sans changement de zone, il n'a ni navigation forcée ni plateau de sortie ouvert. Les rappels « WASD/ZQSD: Navigate » et « SPACE: End » ont été retirés du portrait.
+L'infobulle de la **Minimap** compte les **plateaux de navigation reliés et révélés** (1 par voie réelle, pas 1 par tuile du domino) : la zone de commencement, pourtant ouverte sur 4 plateaux, n'affiche ainsi que sa seule voie de sortie.
 | Aide | H |
 
 #### Gestion et Inventaire
 
 | Action | Touche / Geste |
 |--------|--------|
-| Sélection Butin (Usage) | Relâchement Clic gauche / Tap (Inventaire) |
-| Utiliser Butin sélectionné | Re-Relâchement / Re-Tap (Inventaire) |
-| Sélection Suppression | Clic droit / Appui Long (0.5s) (Inventaire) |
-| Désélectionner Butin | Clic droit / Tap hors inventaire |
+| Sélection Butin (Usage) | Relâchement Clic gauche / Tap (Inventaire, hors mode suppression) |
+| Utiliser Butin sélectionné | Re-Relâchement / Re-Tap (Inventaire, hors mode suppression) |
+| Activer le mode suppression | Clic gauche / Tap sur le bouton **X** (Inventaire) |
+| Sélection pour suppression | Tap sur un objet supprimable en mode suppression (bordure rouge) |
+| Confirmer la suppression | 2e clic / Tap sur le **X** (supprime uniquement la sélection) |
+| Annuler le mode suppression | **X** sans sélection, ou Tap hors inventaire |
+| Suppression rapide (tactile) | Appui long (0,5 s) sur un objet en mode suppression (sans infobulle) |
+| Infobulle | Appui long (0,5 s) sur un objet en mode utilisation (survol à la souris) |
+| Désélectionner Butin | Tap hors inventaire |
 | Défilement Inventaire | Molette / Glissement (Drag) vertical |
+
+> **Jouabilité tactile** : le clic droit n'est plus utilisé. Le bouton **X** ne déclenche plus « supprimer tout » : il active le mode suppression et reste isolé de la grille d'inventaire qu'il recouvre (aucune sélection d'usage, survol, appui long ou défilement ne peut démarrer sur le X). Le système distingue `GetInteractionPosition()` à l'appui et `GetReleasePosition()` au relâchement (via `TouchPositionInPreviousTick` et la dernière position du geste) pour que tuiles, boutons d'action et sorties répondent au tap comme au clic gauche.
 | Statistiques des zones | I |
 | Détails Inventaire | L |
 | Atlas des Assets (Toggle) | T |
@@ -791,9 +804,10 @@ Distincte des parties jouées, la configuration générale conserve les préfér
 | Difficulté (E, N, H, I) | F1 à F4 |
 | Augmenter Combo (Cheat) | F10 |
 | Fenêtre de Debug (Console) | F12 |
-| Spawn entités (Debug ouvert) | S |
-| Spawn toutes créatures | Shift + S |
-| Spawn créature aléatoire | F9 |
+| Spawn 1 paire de créatures aléatoire | F9 |
+| Spawn 1 paire (console F12) | Bouton `SPAWN PAIR` |
+| Spawn toutes les paires de créatures autorisées | Bouton `ALL PAIRS` (console F12) |
+| Spawn entités filtrées par paires (+ tuile orpheline) | Bouton `FILTERED` (console F12) |
 | Nettoyer plateau (Cheat) | C |
 | Révéler tout (Cheat) | F5 |
 | Cacher tout (Cheat) | F6 |
@@ -802,6 +816,8 @@ Distincte des parties jouées, la configuration générale conserve les préfér
 | Changer de grille active | 1 à 9 |
 | Retour menu / Abandon | \ ou Échap |
 | Remplir Inventaire (Debug) | B |
+
+> **Règle des paires** : tous les spawns debug créent des paires (2 entités identiques sur 2 cases distinctes), jamais une apparition partielle s'il reste moins de 2 cases libres ou pas assez pour toutes les espèces autorisées. La touche **S** est désormais réservée à la navigation Sud ; les spawns qui lui étaient attribués sont accessibles via les boutons de la console **F12** (placés sous la liste des filtres, le panneau « MEMORY / LOOT » étant décalé vers la droite). La liste de filtres F12 ne contient que les **18 entités apparaissables** (9 créatures, 8 ressources, piège) : les structures et portails, dépourvus de `MatchID` et non spawnables, en ont été retirés ; la tuile orpheline documentée plus haut est conservée.
 
 #### Tutoriel
 

@@ -69,6 +69,7 @@
   "btn.skip": "PASSER",
   "btn.turn": "TOUR",
   "btn.merge": "FUSIONNER",
+  "btn.take_off": "RETIRER",
   "preview_hide": "Cacher",
   "btn.close": "X",
   "btn.replay": "REJOUER",
@@ -78,6 +79,7 @@
   "label.sanity": "SM",
   "label.turn": "T:%d",
   "label.score": "S:%d",
+  "objective.pairs": "Objectif : Fais %d paires (%d/%d)",
   "label.action": "ACTION:",
   "label.in_zone": "SUR ZONE:",
   "label.empty_zone": "(Zone vide)",
@@ -260,6 +262,8 @@
   "tooltip.action.abort.cond": "Séquence d'obélisques en attente de validation",
   "tooltip.action.endgame.role": "Terminer la partie",
   "tooltip.action.endgame.cond": "Portail final déployé",
+  "tooltip.action.take_off.role": "Retirer le piège révélé",
+  "tooltip.action.take_off.cond": "Disponible avec un seul piège révélé",
   "tooltip.gauge.health.title": "Santé",
   "tooltip.gauge.mana.title": "Mana",
   "tooltip.gauge.sanity.title": "Santé mentale",
@@ -303,5 +307,6 @@
   "tooltip.effect.whispering_herb": "Apaise l'esprit (niveau %d)",
   "tooltip.effect.portable_portal": "Déploie un portail portable (niveau %d)",
   "tooltip.loot.portable_portal.first": "A utiliser en cas d'urgence",
-  "tooltip.loot.portable_portal.used": "Me permet de quitter les éclats de plan"
+  "tooltip.loot.portable_portal.used": "Me permet de quitter les éclats de plan",
+  "tooltip.loot.unknown": "Butin inconnu"
 }

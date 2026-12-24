@@ -177,7 +177,8 @@ var (
 	NewSaveData = persistence.NewSaveData
 
 	// Core World & Engine
-	NewWorld     = system.NewWorld
-	NewEngine    = system.NewEngine
-	NewTurnTimer = system.NewTurnTimer
+	NewWorld          = system.NewWorld
+	NewEngine         = system.NewEngine
+	NewTurnTimer      = system.NewTurnTimer
+	IsTrapMatchEvent  = system.IsTrapMatchEvent
 )

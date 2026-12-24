@@ -592,7 +592,7 @@ func TestCreatureAI(t *testing.T) {
 Le mode **Arcade** est un mode d'incursion rapide qui utilise une grille unique de type **BiomeDefault** (6x6) sans zone de départ/arrivée ni portail portable.
 
 ### Fonctionnalités
-- **Pool étendu** : Toutes les créatures et ressources exclusives de tous les biomes (Forest, Cave, Swamp, Desert) sont incluses, soit **19 types** au total.
+- **Pool étendu** : Toutes les créatures et ressources exclusives de tous les biomes (Forest, Cave, Swamp, Desert) sont incluses, soit **17 types** au total (9 créatures + 8 ressources, pièges exclus).
 - **Progressive Spawn** : Le mode commence avec **1 paire** initiale. Chaque match ou merge ajoute **+2 paires** supplémentaires.
 - **Détection d'impossibilité** : Si aucune paire valide n'existe dans la grille, le jeu se termine immédiatement (Game Over).
 - **Prévisualisation des nouvelles tuiles** : `SpawnPairs()` remplit `World.LastSpawnedTiles` et appelle `PreviewSystem.PreviewSpawnedTiles()` (via `Engine`). Le lot est révélé puis masqué après `PreviewDuration` (3 s en Arcade). Un second lot fusionne avec le premier et redémarre le timer. Le masquage suit les identifiants d'entités (et non les positions) : une tuile déplacée pendant l'aperçu est retrouvée et masquée à sa nouvelle case. La propagation d'une ressource existante ne déclenche pas cet aperçu. End Turn/Skip appelle `HidePreview()` pour clore immédiatement la prévisualisation.
@@ -617,7 +617,6 @@ Le mode **Arcade** est un mode d'incursion rapide qui utilise une grille unique 
 | Void Bloom | Ressource | Grotte |
 | Echo Crystal | Ressource | Marais |
 | Sand Core | Ressource | Désert |
-| Piège | Piège | Global |
 
 ### Événement GridRefilled
 

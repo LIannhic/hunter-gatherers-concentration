@@ -26,6 +26,7 @@ type Grid struct {
 	ExitsTransform        map[Direction][2]entity.Transformation
 	NavigationForcedOpen  bool
 	MatchedTargetsCount   int
+	ObjectivePairTarget   int  // Seuil de paires figé à l'entrée de la zone (-1 = non calculé)
 	LastNavigationOpen    bool // NOUVEAU: État mémorisé pour détecter les changements (Sealing/Unsealing)
 }
 
@@ -39,8 +40,9 @@ func NewGrid(id string, width, height int, biome BiomeType) *Grid {
 		CurrentSeason:  SeasonAwakening,
 		GlobalStage:    StagePreliminary,
 		Plots:          make(map[Position]*Plot),
-		ExitsState:     make(map[Direction][2]entity.TileState),
-		ExitsTransform: make(map[Direction][2]entity.Transformation),
+		ExitsState:          make(map[Direction][2]entity.TileState),
+		ExitsTransform:      make(map[Direction][2]entity.Transformation),
+		ObjectivePairTarget: -1,
 	}
 
 	for d := entity.DirNorth; d <= entity.DirWest; d++ {
