@@ -21,7 +21,7 @@ func TestHoverAllowedMouseVsTouch(t *testing.T) {
 	}{
 		{"curseur absent", -1, -1, 100, -1000, 99, false},
 		{"touch récent", 640, 360, 100, 90, 99, false},
-		{"curseur figé sans mouvement récent", 960, 620, 100, -1000, -1000, false},
+		{"curseur figé sans mouvement récent (jeu)", 960, 620, 100, -1000, -1000, false},
 		{"souris active", 640, 360, 100, -1000, 99, true},
 		{"souris active après touch ancien", 640, 360, 200, 90, 199, true},
 	}
@@ -32,10 +32,54 @@ func TestHoverAllowedMouseVsTouch(t *testing.T) {
 				lastTouchFrame:     tc.lastTouch,
 				lastMouseMoveFrame: tc.lastMouse,
 			}
-			if got := h.hoverAllowed(tc.cursorX, tc.cursorY); got != tc.want {
-				t.Errorf("hoverAllowed = %v, attendu %v", got, tc.want)
+			if got := h.hoverAllowed(tc.cursorX, tc.cursorY, true); got != tc.want {
+				t.Errorf("hoverAllowed(strict) = %v, attendu %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestMenuHoverAllowsStaticCursorButNotTouch(t *testing.T) {
+	h := &Handler{frameCount: 100, lastTouchFrame: -1000, lastMouseMoveFrame: -1000}
+	if !h.hoverAllowed(640, 360, false) {
+		t.Error("un curseur statique doit autoriser les infobulles de difficulté en menu")
+	}
+	if h.hoverAllowed(-1, -1, false) {
+		t.Error("curseur absent doit être refusé")
+	}
+	h.lastTouchFrame = 90
+	if h.hoverAllowed(640, 360, false) {
+		t.Error("un touch récent doit bloquer le survol en menu")
+	}
+}
+
+func TestTrackPointerFrameInitializesCounters(t *testing.T) {
+	h := NewHandler(domain.NewWorld(), domain.NewAssocEngine())
+	if h.frameCount != 0 || h.lastMouseMoveFrame != -1000 {
+		t.Fatal("conteneurs initiaux attendus")
+	}
+	h.TrackPointerFrame()
+	if h.frameCount != 1 {
+		t.Errorf("frameCount = %d, attendu 1", h.frameCount)
+	}
+}
+
+func TestSetDifficultyIgnoredInArcade(t *testing.T) {
+	w := domain.NewWorld()
+	w.Difficulty = meta.GetSettings(meta.LevelArcade)
+	w.IsArcade = true
+	h := NewHandler(w, domain.NewAssocEngine())
+
+	before := w.Difficulty
+	h.setDifficulty(meta.LevelHard)
+	if w.Difficulty != before {
+		t.Errorf("les réglages Arcade ne doivent pas changer, eu %+v", w.Difficulty)
+	}
+
+	w.IsArcade = false
+	h.setDifficulty(meta.LevelHard)
+	if w.Difficulty != meta.GetSettings(meta.LevelHard) {
+		t.Errorf("Aventure doit pouvoir changer de difficulté, eu %+v", w.Difficulty)
 	}
 }
 

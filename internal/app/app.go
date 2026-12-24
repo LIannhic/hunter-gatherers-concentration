@@ -856,6 +856,11 @@ func (app *Application) Update() error {
 	if app.EffectRenderer != nil {
 		app.EffectRenderer.Update()
 	}
+	// Suivi pointeur actif dès la première frame, y compris au lancement sans
+	// config.json ni sauvegarde (nécessaire aux infobulles de difficulté).
+	if app.Input != nil {
+		app.Input.TrackPointerFrame()
+	}
 
 	switch app.State {
 	case domain.StateMenu:
@@ -872,8 +877,10 @@ func (app *Application) Update() error {
 
 // updateMenu orchestre la navigation de l'écran titre et de la sélection de sauvegarde.
 func (app *Application) updateMenu() error {
-	// Les infobulles du sélecteur de difficulté vivent en menu au survol souris.
-	if app.TooltipRenderer != nil && app.Input.HasMouseHover() {
+	// Appui long tactile pour les infobulles (options de difficulté) dès le premier lancement.
+	_ = app.Input.UpdatePointer()
+	// Infobulles du sélecteur de difficulté au survol souris (curseur réel, même immobile).
+	if app.TooltipRenderer != nil && app.Input.HasMouseHoverAllowStatic() {
 		mx, my := app.Input.GetInteractionPosition()
 		target, content := app.resolveTooltip(mx, my)
 		app.TooltipRenderer.Update(1.0/60.0, target, content, mx, my)

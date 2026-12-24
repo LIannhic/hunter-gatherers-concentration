@@ -247,7 +247,9 @@ func (h *Handler) SetActionButtonsManager(m *actionbuttons.Manager) {
 	h.actionButtons = m
 }
 
-func (h *Handler) Update() error {
+// TrackPointerFrame met à jour le suivi souris/tactile ; appelé chaque frame
+// dans tous les états de l'application (y compris le menu au premier lancement).
+func (h *Handler) TrackPointerFrame() {
 	h.frameCount++
 	cx, cy := ebiten.CursorPosition()
 	if cx >= 0 && cy >= 0 && (cx != h.lastCursorX || cy != h.lastCursorY) {
@@ -257,6 +259,19 @@ func (h *Handler) Update() error {
 	if len(ebiten.TouchIDs()) > 0 || len(inpututil.AppendJustPressedTouchIDs(nil)) > 0 {
 		h.lastTouchFrame = h.frameCount
 	}
+}
+
+// UpdatePointer traite uniquement les entrées pointeur (survol, appui long),
+// sans raccourcis clavier ni double comptage de frame : TrackPointerFrame()
+// est appelé une fois par Application.Update().
+func (h *Handler) UpdatePointer() error {
+	h.updateButtonHover()
+	h.updateHover()
+	return h.handleMouse()
+}
+
+func (h *Handler) Update() error {
+	h.TrackPointerFrame()
 
 	if h.isTransitioning {
 		h.transitionTimer--
@@ -351,15 +366,26 @@ func (h *Handler) resolveReleasePosition(
 // doivent apparaître que sur appui long, jamais sur la position figée du curseur.
 func (h *Handler) HasMouseHover() bool {
 	cx, cy := ebiten.CursorPosition()
-	return h.hoverAllowed(cx, cy)
+	return h.hoverAllowed(cx, cy, true)
 }
 
-func (h *Handler) hoverAllowed(cursorX, cursorY int) bool {
+// HasMouseHoverAllowStatic autorise une souris réelle même immobile (menu,
+// infobulles de difficulté au premier lancement), tant qu'aucun touch récent
+// n'est actif.
+func (h *Handler) HasMouseHoverAllowStatic() bool {
+	cx, cy := ebiten.CursorPosition()
+	return h.hoverAllowed(cx, cy, false)
+}
+
+func (h *Handler) hoverAllowed(cursorX, cursorY int, requireMovement bool) bool {
 	if cursorX < 0 || cursorY < 0 {
 		return false
 	}
 	if h.frameCount-h.lastTouchFrame <= 30 { // ~0,5 s après le dernier touch
 		return false
+	}
+	if !requireMovement {
+		return true
 	}
 	return h.frameCount-h.lastMouseMoveFrame <= 180 // curseur mû dans les ~3 dernières secondes
 }
