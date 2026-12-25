@@ -936,13 +936,13 @@ func (r *BoardRenderer) renderSingleButton(screen *ebiten.Image, s actionbuttons
 	leftFrameX := x + float32(ui.ButtonIconLeftRelativeX)
 	leftFrameY := y + float32(ui.ButtonIconRelativeY)
 	leftLevel := r.revealedEntityCumulLevel(world, firstRevealedID(s.RevealedEntities))
-	drawCumulButtonFrame(screen, leftFrameX, leftFrameY, float32(ui.ButtonIconSize), leftLevel, 1, borderColor)
+	drawCumulButtonFrame(screen, r.assets.GetCumulFrameSprite(leftLevel), leftFrameX, leftFrameY, float32(ui.ButtonIconSize), borderColor)
 
 	// Cadre de droite (2ème tuile) - se superpose à l'indicateur d'activation
 	rightFrameX := x + float32(ui.ButtonIconRelativeX)
 	rightFrameY := y + float32(ui.ButtonIconRelativeY)
 	rightLevel := r.revealedEntityCumulLevel(world, secondRevealedID(s.RevealedEntities))
-	drawCumulButtonFrame(screen, rightFrameX, rightFrameY, float32(ui.ButtonIconSize), rightLevel, 1, borderColor)
+	drawCumulButtonFrame(screen, r.assets.GetCumulFrameSprite(rightLevel), rightFrameX, rightFrameY, float32(ui.ButtonIconSize), borderColor)
 
 	// Rendu des icônes — géré par le système d'animation
 	animButtonID := r.AnimatingButtonID()
@@ -1657,9 +1657,9 @@ func (r *BoardRenderer) renderSingleTileIDAt(screen *ebiten.Image, x, y float64,
 		r.renderFlippingEntityTriangles(screen, geo.V[:4], ent, ent.GetTransformation())
 	}
 
-	// 2b. Liseré de fusion (octogone + pointes) par-dessus le fond polygonal et la silhouette
+	// 2b. Liseré de fusion pré-rendu par-dessus le fond polygonal et la silhouette
 	if shouldShowContent && ent.GetCumulationLevel() > 0 {
-		drawCumulBorder(screen, geo.V[:4], ent.GetCumulationLevel(), alpha)
+		drawCumulBorder(screen, r.assets.GetCumulBorderSprite(ent.GetCumulationLevel()), geo.V[:4], alpha)
 	}
 
 	// 4. Informations graphiques de la tuile en dernier calque : jamais masquées par le liseré
@@ -2492,9 +2492,9 @@ func (r *BoardRenderer) RenderInventoryLoot(target *ebiten.Image, world *domain.
 
 			r.renderFlippingEntityTriangles(target, geo.V[:4], ent, entity.TransIdentity)
 
-			// Liseré de fusion (octogone + pointes) dans l'inventaire
+			// Liseré de fusion pré-rendu dans l'inventaire
 			if ent.GetCumulationLevel() > 0 {
-				drawCumulBorder(target, geo.V[:4], ent.GetCumulationLevel(), 1)
+				drawCumulBorder(target, r.assets.GetCumulBorderSprite(ent.GetCumulationLevel()), geo.V[:4], 1)
 			}
 		}
 

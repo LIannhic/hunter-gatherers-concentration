@@ -9,7 +9,7 @@ import (
 )
 
 // La géométrie et la palette du liseré vivent dans le package assets afin d'être
-// partagées avec la génération des tuiles de fusion de l'atlas.
+// partagées avec la génération des sprites et des tuiles de fusion de l'atlas.
 
 func cumulBorderColor(level int) color.RGBA {
 	return assets.CumulBorderColor(level)
@@ -28,8 +28,8 @@ func scaleCumulPolygon(pts [][2]float32, scale float32) [][2]float32 {
 }
 
 // mapCumulPolygonToQuad projette un contour normalisé [0,1]² sur le quad de la face,
-// via interpolation bilinéaire (TL, TR, BR, BL). Le liseré suit ainsi le tilt 3D,
-// la rotation du plateau, le bounce et la mise à l'échelle du cumul.
+// via interpolation bilinéaire (TL, TR, BR, BL). Le fond polygonal suit ainsi le
+// tilt 3D, la rotation du plateau, le bounce et la mise à l'échelle du cumul.
 func mapCumulPolygonToQuad(pts [][2]float32, v []ebiten.Vertex) [][2]float32 {
 	quad := [4][2]float32{
 		{v[0].DstX, v[0].DstY},
@@ -38,14 +38,6 @@ func mapCumulPolygonToQuad(pts [][2]float32, v []ebiten.Vertex) [][2]float32 {
 		{v[3].DstX, v[3].DstY},
 	}
 	return assets.MapCumulPolygonToQuad(pts, quad)
-}
-
-func strokeCumulPolygon(target *ebiten.Image, pts [][2]float32, width float32, clr color.Color) {
-	for i := 0; i < len(pts); i++ {
-		a := pts[i]
-		b := pts[(i+1)%len(pts)]
-		vector.StrokeLine(target, a[0], a[1], b[0], b[1], width, clr, true)
-	}
 }
 
 func alphaCumulColor(c color.RGBA, alpha float32) color.RGBA {
@@ -66,7 +58,7 @@ func toCumulRGBA(c color.Color) color.RGBA {
 }
 
 // drawCumulFill remplit l'intérieur du liseré avec la couleur de fond de l'entité,
-// en suivant la même géométrie (tilt, rotation, échelle de cumul).
+// en un seul appel DrawTriangles (tilt, rotation, échelle de cumul conservés).
 func drawCumulFill(target, white *ebiten.Image, v []ebiten.Vertex, level int, clr color.Color, alpha float32) {
 	if level <= 0 || clr == nil || white == nil || len(v) < 4 {
 		return
@@ -89,42 +81,44 @@ func drawCumulFill(target, white *ebiten.Image, v []ebiten.Vertex, level int, cl
 	target.DrawTriangles(vertices, indices, white, &ebiten.DrawTrianglesOptions{AntiAlias: true})
 }
 
-// drawCumulButtonFrame trace le cadre d'une icône de bouton selon le niveau de cumul.
-// Seule la forme change ; la couleur est fournie par l'appelant (inchangée).
-func drawCumulButtonFrame(target *ebiten.Image, x, y, size float32, level int, width float32, clr color.Color) {
-	quad := []ebiten.Vertex{
-		{DstX: x, DstY: y},
-		{DstX: x + size, DstY: y},
-		{DstX: x + size, DstY: y + size},
-		{DstX: x, DstY: y + size},
-	}
-	strokeCumulPolygon(target, mapCumulPolygonToQuad(cumulFramePolygon(level), quad), width, clr)
-}
-
-// drawCumulBorder dessine le liseré de fusion (octogone + pointes) sur la face d'une
-// tuile cumulée. Double contour sombre/coloré, avec un filet interne pour les niveaux 2+.
-func drawCumulBorder(target *ebiten.Image, v []ebiten.Vertex, level int, alpha float32) {
-	if level <= 0 || len(v) < 4 {
+// drawCumulButtonFrame dessine le cadre d'icône pré-rendu teinté par la couleur du
+// bouton : 1 DrawImage au lieu de dizaines de vector.StrokeLine par frame.
+func drawCumulButtonFrame(target, sprite *ebiten.Image, x, y, size float32, clr color.Color) {
+	if sprite == nil || clr == nil {
 		return
 	}
+	sw, sh := sprite.Size()
+	op := &ebiten.DrawImageOptions{}
+	op.GeoM.Scale(float64(size)/float64(sw), float64(size)/float64(sh))
+	op.GeoM.Translate(float64(x), float64(y))
+	op.ColorScale.ScaleWithColor(clr)
+	target.DrawImage(sprite, op)
+}
 
-	base := cumulBorderPolygon(level)
-	bright := cumulBorderColor(level)
-
-	// Contour externe sombre pour détacher le liseré du fond de la tuile.
-	strokeCumulPolygon(target, mapCumulPolygonToQuad(base, v), 3.5, alphaCumulColor(color.RGBA{20, 15, 25, 235}, alpha))
-
-	// Liseré principal coloré, légèrement rentré.
-	strokeCumulPolygon(target, mapCumulPolygonToQuad(scaleCumulPolygon(base, 0.96), v), 2, alphaCumulColor(bright, alpha))
-
-	// Filet interne éclairci à partir du niveau 2 (effet « double liseré »).
-	if level >= 2 {
-		highlight := color.RGBA{
-			R: min(uint8(255), bright.R+55),
-			G: min(uint8(255), bright.G+55),
-			B: min(uint8(255), bright.B+55),
-			A: 220,
-		}
-		strokeCumulPolygon(target, mapCumulPolygonToQuad(scaleCumulPolygon(base, 0.91), v), 1, alphaCumulColor(highlight, alpha))
+// drawCumulBorder dessine le liseré de fusion pré-rendu sur la géométrie de la face
+// (tilt, rotation, échelle de cumul) en un seul appel DrawTriangles.
+func drawCumulBorder(target, sprite *ebiten.Image, v []ebiten.Vertex, alpha float32) {
+	if sprite == nil || len(v) < 4 {
+		return
 	}
+	sw, sh := sprite.Size()
+	vBorder := make([]ebiten.Vertex, 4)
+	copy(vBorder, v[:4])
+	vBorder[0].SrcX, vBorder[0].SrcY = 0, 0
+	vBorder[1].SrcX, vBorder[1].SrcY = float32(sw), 0
+	vBorder[2].SrcX, vBorder[2].SrcY = float32(sw), float32(sh)
+	vBorder[3].SrcX, vBorder[3].SrcY = 0, float32(sh)
+
+	if alpha < 1 {
+		if alpha < 0 {
+			alpha = 0
+		}
+		for i := range vBorder {
+			vBorder[i].ColorR *= alpha
+			vBorder[i].ColorG *= alpha
+			vBorder[i].ColorB *= alpha
+			vBorder[i].ColorA *= alpha
+		}
+	}
+	target.DrawTriangles(vBorder, []uint16{0, 1, 2, 0, 2, 3}, sprite, &ebiten.DrawTrianglesOptions{AntiAlias: true})
 }

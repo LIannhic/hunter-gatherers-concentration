@@ -142,7 +142,6 @@ func GenerateCumulTile(size int, level int) *ebiten.Image {
 	s := float32(size)
 	quad := [4][2]float32{{0, 0}, {s, 0}, {s, s}, {0, s}}
 	base := CumulBorderPolygon(level)
-	bright := CumulBorderColor(level)
 
 	// Fond polygonal neutre (sans silhouette d'entité)
 	filled := MapCumulPolygonToQuad(ScaleCumulPolygon(base, 0.96), quad)
@@ -164,9 +163,30 @@ func GenerateCumulTile(size int, level int) *ebiten.Image {
 	img.DrawTriangles(vertices, indices, white, &ebiten.DrawTrianglesOptions{AntiAlias: true})
 	white.Deallocate()
 
-	// Contour externe sombre, liseré coloré, filet interne éclairci dès le niveau 2
-	strokeCumulTilePolygon(img, MapCumulPolygonToQuad(base, quad), 3.5, color.RGBA{20, 15, 25, 235})
-	strokeCumulTilePolygon(img, MapCumulPolygonToQuad(ScaleCumulPolygon(base, 0.96), quad), 2, bright)
+	// Liseré pré-rendu une seule fois (contour sombre + couleur + filet interne).
+	border := GenerateCumulBorderSprite(size, level)
+	img.DrawImage(border, nil)
+	border.Deallocate()
+	return img
+}
+
+// GenerateCumulBorderSprite génère une sprite transparente du liseré de fusion
+// (contour sombre + couleur de niveau + filet interne dès le niveau 2).
+// Pré-rendue au démarrage pour éviter les appels vector.StrokeLine par frame en WASM.
+func GenerateCumulBorderSprite(size int, level int) *ebiten.Image {
+	img := ebiten.NewImage(size, size)
+	if level <= 0 {
+		return img
+	}
+
+	s := float32(size)
+	quad := [4][2]float32{{0, 0}, {s, 0}, {s, s}, {0, s}}
+	base := CumulBorderPolygon(level)
+	bright := CumulBorderColor(level)
+	widthScale := s / 88 // référence : 88px (taille des tuiles)
+
+	strokeCumulTilePolygon(img, MapCumulPolygonToQuad(base, quad), 3.5*widthScale, color.RGBA{20, 15, 25, 235})
+	strokeCumulTilePolygon(img, MapCumulPolygonToQuad(ScaleCumulPolygon(base, 0.96), quad), 2*widthScale, bright)
 	if level >= 2 {
 		highlight := color.RGBA{
 			R: uint8(min(255, int(bright.R)+55)),
@@ -174,7 +194,22 @@ func GenerateCumulTile(size int, level int) *ebiten.Image {
 			B: uint8(min(255, int(bright.B)+55)),
 			A: 220,
 		}
-		strokeCumulTilePolygon(img, MapCumulPolygonToQuad(ScaleCumulPolygon(base, 0.91), quad), 1, highlight)
+		strokeCumulTilePolygon(img, MapCumulPolygonToQuad(ScaleCumulPolygon(base, 0.91), quad), 1*widthScale, highlight)
+	}
+	return img
+}
+
+// GenerateCumulButtonFrameSprite génère une sprite blanche transparente du cadre
+// d'icône de bouton selon le niveau de cumul ; le renderer la teinte avec la
+// couleur du bouton via ColorScale (forme seule, couleur inchangée).
+func GenerateCumulButtonFrameSprite(size int, level int) *ebiten.Image {
+	img := ebiten.NewImage(size, size)
+	s := float32(size)
+	quad := [4][2]float32{{0, 0}, {s, 0}, {s, s}, {0, s}}
+	pts := MapCumulPolygonToQuad(CumulFramePolygon(level), quad)
+	for i := range pts {
+		a, b := pts[i], pts[(i+1)%len(pts)]
+		vector.StrokeLine(img, a[0], a[1], b[0], b[1], max(1, s/32), color.White, true)
 	}
 	return img
 }

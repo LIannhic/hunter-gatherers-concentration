@@ -5,6 +5,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/infrastructure/assets"
 	"github.com/hajimehoshi/ebiten/v2"
 )
 
@@ -110,10 +111,12 @@ func TestDrawCumulBorderSmoke(t *testing.T) {
 		{DstX: 90, DstY: 90},
 		{DstX: 10, DstY: 90},
 	}
-	for level := 0; level <= 5; level++ {
+	for level := 1; level <= 4; level++ {
+		sprite := assets.GenerateCumulBorderSprite(88, level)
 		for _, a := range []float32{0, 0.5, 1} {
-			drawCumulBorder(img, quad, level, a)
+			drawCumulBorder(img, sprite, quad, a)
 		}
+		sprite.Deallocate()
 	}
 }
 
@@ -180,6 +183,8 @@ func TestDrawCumulButtonFrameSmoke(t *testing.T) {
 	img := ebiten.NewImage(100, 100)
 	defer img.Deallocate()
 	for level := 0; level <= 4; level++ {
-		drawCumulButtonFrame(img, 10, 10, 40, level, 1, color.White)
+		sprite := assets.GenerateCumulButtonFrameSprite(32, level)
+		drawCumulButtonFrame(img, sprite, 10, 10, 40, color.White)
+		sprite.Deallocate()
 	}
 }

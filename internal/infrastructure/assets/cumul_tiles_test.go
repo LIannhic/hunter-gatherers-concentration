@@ -39,3 +39,28 @@ func TestGenerateCumulTile(t *testing.T) {
 		img.Deallocate()
 	}
 }
+
+func TestGenerateCumulSpritesAndManagerCache(t *testing.T) {
+	for level := 1; level <= 4; level++ {
+		border := GenerateCumulBorderSprite(88, level)
+		frame := GenerateCumulButtonFrameSprite(32, level)
+		if border == nil || frame == nil {
+			t.Fatalf("niveau %d : sprite nil", level)
+		}
+		border.Deallocate()
+		frame.Deallocate()
+	}
+
+	m := NewManager()
+	for level := 1; level <= 4; level++ {
+		if m.GetCumulBorderSprite(level) == nil || m.GetCumulFrameSprite(level) == nil {
+			t.Errorf("niveau %d : sprite manquant dans le manager", level)
+		}
+	}
+	if m.GetCumulFrameSprite(0) == nil {
+		t.Error("cadre carré niveau 0 manquant")
+	}
+	if m.GetCumulBorderSprite(9) != m.GetCumulBorderSprite(4) {
+		t.Error("niveaux >4 devraient partager le sprite du niveau 4")
+	}
+}
