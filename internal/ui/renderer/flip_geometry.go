@@ -12,7 +12,6 @@ import (
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/textutil"
 	"github.com/hajimehoshi/ebiten/v2"
-	"github.com/hajimehoshi/ebiten/v2/vector"
 )
 
 // Constantes pour l'animation de flip
@@ -303,21 +302,21 @@ func (r *BoardRenderer) renderBehaviorIndicator(screen *ebiten.Image, e entity.E
 	dist01 := math.Sqrt(math.Pow(float64(vFace[1].DstX-vFace[0].DstX), 2) + math.Pow(float64(vFace[1].DstY-vFace[0].DstY), 2))
 	currentScale := float32(dist01) / ui.FaceSize
 
-	behaviorColor := color.RGBA{200, 200, 200, 255}
-	switch cre.Behavior.State {
-	case "hunting":
-		behaviorColor = color.RGBA{255, 100, 100, 255}
-	case "fleeing":
-		behaviorColor = color.RGBA{100, 100, 255, 255}
-	case "pollinating":
-		behaviorColor = color.RGBA{100, 255, 100, 255}
+	dot := r.assets.GetBehaviorDotSprite(cre.Behavior.State)
+	if dot == nil {
+		return
 	}
-
 	tx := (vFace[0].DstX + vFace[1].DstX) / 2
 	ty := (vFace[0].DstY + vFace[1].DstY) / 2
 	bx := tx + (cx-tx)*0.25
 	by := ty + (cy-ty)*0.25
-	vector.FillCircle(screen, bx, by, 4*currentScale, behaviorColor, true)
+
+	dw, dh := dot.Size()
+	diameter := 8 * currentScale
+	op := &ebiten.DrawImageOptions{}
+	op.GeoM.Scale(float64(diameter)/float64(dw), float64(diameter)/float64(dh))
+	op.GeoM.Translate(float64(bx-diameter/2), float64(by-diameter/2))
+	screen.DrawImage(dot, op)
 }
 
 // renderAggressionBar dessine la barre d'agressivité en dernier calque (au-dessus
@@ -351,11 +350,11 @@ func (r *BoardRenderer) renderAggressionBar(screen *ebiten.Image, e entity.Entit
 	gVal := uint8(150 - (agg * 150 / 100))
 	barColor := color.RGBA{rVal, gVal, 0, 255}
 
-	// Fond de la barre
-	vector.DrawFilledRect(screen, barX, barY, barW, barH, color.RGBA{20, 20, 20, 180}, true)
+	// Fond de la barre (pixel blanc pré-alloué, pas de commande vectorielle)
+	r.drawSolidRect(screen, barX, barY, barW, barH, color.RGBA{20, 20, 20, 180})
 	// Remplissage
 	fillW := barW * float32(agg) / 100.0
-	vector.DrawFilledRect(screen, barX, barY, fillW, barH, barColor, true)
+	r.drawSolidRect(screen, barX, barY, fillW, barH, barColor)
 }
 
 // renderResourceStageLabel dessine la première lettre du stade de maturation d'une
@@ -374,10 +373,17 @@ func (r *BoardRenderer) renderResourceStageLabel(screen *ebiten.Image, e entity.
 	dist01 := math.Sqrt(math.Pow(float64(vFace[1].DstX-vFace[0].DstX), 2) + math.Pow(float64(vFace[1].DstY-vFace[0].DstY), 2))
 	currentScale := float32(dist01) / ui.FaceSize
 
-	// Cercle noir dans le coin inférieur droit, posé sur la bordure de la tuile.
+	// Cercle noir pré-rendu dans le coin inférieur droit, sur la bordure de la tuile.
 	pos := mapCumulPolygonToQuad([][2]float32{{0.875, 0.875}}, vFace)[0]
 	radius := 9 * currentScale
-	vector.DrawFilledCircle(screen, pos[0], pos[1], radius, color.RGBA{15, 15, 20, 235}, true)
+	if badge := r.assets.GetStageBadgeSprite(); badge != nil {
+		bw, bh := badge.Size()
+		diameter := 2 * radius
+		op := &ebiten.DrawImageOptions{}
+		op.GeoM.Scale(float64(diameter)/float64(bw), float64(diameter)/float64(bh))
+		op.GeoM.Translate(float64(pos[0]-radius), float64(pos[1]-radius))
+		screen.DrawImage(badge, op)
+	}
 
 	// Lettre centrée dans le cercle (textutil.Draw attend une baseline).
 	letter := string(stage[0])

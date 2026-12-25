@@ -2,7 +2,7 @@ package actionbuttons
 
 import (
 	"math"
-	"math/rand"
+
 	"sort"
 	"time"
 
@@ -89,6 +89,7 @@ type Manager struct {
 	// Cache du frame précédent pour stabilité visuelle
 	lastScrambleSeed int64
 	scrambleMapping  [btnCount]int // index -> permuted index
+	rng              *xorshift     // générateur léger local (pas de verrou math/rand)
 }
 
 // SetSingleTrapChecker branche la détection du cas « un seul piège révélé ».
@@ -122,6 +123,7 @@ func NewManager(getRevealedTileCount func() int, getRevealedEntities func() []st
 		},
 		baseLabels: [btnCount]string{"MATCH", "SKIP", "TURN", "MERGE"},
 		startTime:  time.Now(),
+		rng:        newXorshift(time.Now().UnixNano()),
 	}
 	for i := 0; i < btnCount; i++ {
 		m.currentPos[i].x = ui.PlaymatX + m.baseCoords[i].x
@@ -364,7 +366,7 @@ func (m *Manager) applyImpairments(p *player.Player, states *[btnCount]ButtonSta
 				states[i].X = float64(ui.PlaymatX) + base.x
 				states[i].Y = slotY
 
-				duration := 0.8 + rand.Float64()*1.2 // 0.8–2.0s
+				duration := 0.8 + m.rng.float64()*1.2 // 0.8–2.0s
 				if elapsed-m.ataxiaPhaseTime[i] >= duration {
 					occupied &^= 1 << uint(slot) // libère le slot
 					m.ataxiaPhase[i] = 1
@@ -390,7 +392,7 @@ func (m *Manager) applyImpairments(p *player.Player, states *[btnCount]ButtonSta
 							candidates = append(candidates, b)
 						}
 					}
-					slot = candidates[rand.Intn(len(candidates))]
+					slot = candidates[m.rng.intn(len(candidates))]
 					m.ataxiaSlot[i] = slot
 					occupied |= 1 << uint(slot) // réserve le nouveau slot
 					m.ataxiaPhase[i] = 2
@@ -452,9 +454,9 @@ func (m *Manager) applyImpairments(p *player.Player, states *[btnCount]ButtonSta
 				// Glitch proportionnel à la longueur (environ 30-40% des caractères)
 				numGlitches := (len(label) / 3) + 1
 				for n := 0; n < numGlitches; n++ {
-					idx := rand.Intn(len(label))
+					idx := m.rng.intn(len(label))
 					// Remplacement par un symbole ou un chiffre "glitché"
-					label[idx] = symbols[rand.Intn(len(symbols))]
+					label[idx] = symbols[m.rng.intn(len(symbols))]
 				}
 				m.glitchLabels[i] = string(label)
 			}
@@ -534,8 +536,7 @@ func (m *Manager) regenerateScramble(effects *player.StatusEffects, seed int64) 
 		composite += int64(imp) * 997
 	}
 
-	r := rand.New(rand.NewSource(composite))
-	perm := r.Perm(btnCount)
+	perm := newXorshift(composite).perm(btnCount)
 	for i := 0; i < btnCount; i++ {
 		m.scrambleMapping[i] = perm[i]
 	}

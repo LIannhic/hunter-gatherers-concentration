@@ -186,6 +186,13 @@ func (m *Manager) generateAllAssets() {
 		m.images[fmt.Sprintf("cumul_frame_%d", level)] = GenerateCumulButtonFrameSprite(32, level)
 	}
 
+	// Pastilles pré-rendues (point de comportement, badge de stade)
+	for state := range behaviorDotColors {
+		m.images["behavior_dot_"+state] = GenerateBehaviorDotSprite(state)
+	}
+	m.images["behavior_dot_idle"] = GenerateBehaviorDotSprite("")
+	m.images["stage_badge"] = GenerateStageBadgeSprite()
+
 	// Image pour case vide (sol nu avec quadrillage)
 	m.images["square_empty"] = generateEmptySquare(size)
 
@@ -502,6 +509,19 @@ func (m *Manager) GetCumulFrameSprite(level int) *ebiten.Image {
 		level = 4
 	}
 	return m.images[fmt.Sprintf("cumul_frame_%d", level)]
+}
+
+// GetBehaviorDotSprite retourne la pastille pré-rendue d'un état d'IA.
+func (m *Manager) GetBehaviorDotSprite(state string) *ebiten.Image {
+	if _, ok := behaviorDotColors[state]; !ok {
+		state = "idle"
+	}
+	return m.images["behavior_dot_"+state]
+}
+
+// GetStageBadgeSprite retourne le cercle sombre pré-rendu de la lettre de stade.
+func (m *Manager) GetStageBadgeSprite() *ebiten.Image {
+	return m.images["stage_badge"]
 }
 
 // GetCreatureSilhouette retourne la silhouette (sans fond) d'une créature
