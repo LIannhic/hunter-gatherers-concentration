@@ -8,6 +8,7 @@ import (
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/entity"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/player"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/infrastructure/assets"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/textutil"
 	"github.com/hajimehoshi/ebiten/v2"
@@ -182,6 +183,9 @@ func (r *BoardRenderer) renderFlippingTile(screen *ebiten.Image, x, y float64, a
 
 	if shouldShowIcon && ent != nil {
 		r.renderFlippingEntityTriangles(screen, g.V[:4], ent, trans)
+		r.renderBehaviorIndicator(screen, ent, g.V[:4])
+		r.renderAggressionBar(screen, ent, g.V[:4])
+		r.renderResourceStageLabel(screen, ent, g.V[:4])
 	}
 }
 
@@ -206,25 +210,30 @@ func (r *BoardRenderer) renderFlippingEntityTriangles(screen *ebiten.Image, vFac
 	}
 
 	var icon *ebiten.Image
+	var silhouette *ebiten.Image
+	var bg color.Color
 	var label string
-	var behaviorState string
 
 	switch ent := e.(type) {
 	case *domain.Creature:
 		icon = r.assets.GetCreatureIcon(ent.Species)
-		behaviorState = ent.Behavior.State
+		silhouette = r.assets.GetCreatureSilhouette(ent.Species)
+		bg = assets.GetCreatureBackground(ent.Species)
 	case *domain.Resource:
 		stageName := ent.Lifecycle.GetCurrentStageName()
 		icon = r.assets.GetResourceIcon(ent.ResourceType, stageName)
-		if len(stageName) > 0 {
-			label = string(stageName[0])
-		}
+		silhouette = r.assets.GetResourceSilhouette(ent.ResourceType, stageName)
+		bg = assets.GetResourceBackground(ent.ResourceType)
 	case *player.LootItem:
 		// On tente de récupérer l'icône appropriée selon le type d'origine ou le SourceID
 		if ent.OriginalType == entity.TypeCreature {
 			icon = r.assets.GetCreatureIcon(ent.SourceID)
+			silhouette = r.assets.GetCreatureSilhouette(ent.SourceID)
+			bg = assets.GetCreatureBackground(ent.SourceID)
 		} else if ent.OriginalType == entity.TypeResource {
 			icon = r.assets.GetResourceIcon(ent.SourceID, "")
+			silhouette = r.assets.GetResourceSilhouette(ent.SourceID, "")
+			bg = assets.GetResourceBackground(ent.SourceID)
 		} else {
 			// Fallback sur le SourceID pour les artefacts etc.
 			icon = r.assets.GetImage("resource_" + ent.SourceID)
@@ -239,6 +248,13 @@ func (r *BoardRenderer) renderFlippingEntityTriangles(screen *ebiten.Image, vFac
 
 	if icon == nil {
 		return
+	}
+
+	// Pour les tuiles cumulées, le fond de l'entité remplit l'intérieur du liseré
+	// et seule la silhouette (sans fond carré) est dessinée par-dessus.
+	if level := e.GetCumulationLevel(); level > 0 && bg != nil && silhouette != nil {
+		drawCumulFill(screen, r.assets.GetImage("white"), vFace, level, bg, 1)
+		icon = silhouette
 	}
 
 	// 3. Réglage des UV pour l'icône avec prise en compte de la transformation diédrique fournie
@@ -261,50 +277,112 @@ func (r *BoardRenderer) renderFlippingEntityTriangles(screen *ebiten.Image, vFac
 	dist01 := math.Sqrt(math.Pow(float64(vFace[1].DstX-vFace[0].DstX), 2) + math.Pow(float64(vFace[1].DstY-vFace[0].DstY), 2))
 	currentScale := float32(dist01) / ui.FaceSize
 
-	if behaviorState != "" {
-		behaviorColor := color.RGBA{200, 200, 200, 255}
-		switch behaviorState {
-		case "hunting":
-			behaviorColor = color.RGBA{255, 100, 100, 255}
-		case "fleeing":
-			behaviorColor = color.RGBA{100, 100, 255, 255}
-		case "pollinating":
-			behaviorColor = color.RGBA{100, 255, 100, 255}
-		}
-
-		tx := (vFace[0].DstX + vFace[1].DstX) / 2
-		ty := (vFace[0].DstY + vFace[1].DstY) / 2
-		bx := tx + (cx-tx)*0.25
-		by := ty + (cy-ty)*0.25
-		vector.FillCircle(screen, bx, by, 4*currentScale, behaviorColor, true)
-
-		// --- NOUVEAU: BARRE D'AGRESSIVITÉ (Feedback Visuel) ---
-		if cre, ok := e.(*domain.Creature); ok && cre.Behavior.Aggression > 0 {
-			agg := cre.Behavior.Aggression
-			// Barre en bas de la tuile
-			barW := 40.0 * currentScale
-			barH := 4.0 * currentScale
-			barX := cx - barW/2
-			barY := vFace[2].DstY - 12*currentScale
-
-			// Couleur dégradée : Orange (Peu énervé) -> Rouge (Très énervé)
-			rVal := uint8(200 + (agg * 55 / 100))
-			gVal := uint8(150 - (agg * 150 / 100))
-			barColor := color.RGBA{rVal, gVal, 0, 255}
-
-			// Fond de la barre
-			vector.DrawFilledRect(screen, barX, barY, barW, barH, color.RGBA{20, 20, 20, 180}, true)
-			// Remplissage
-			fillW := barW * float32(agg) / 100.0
-			vector.DrawFilledRect(screen, barX, barY, fillW, barH, barColor, true)
-		}
-	}
-
 	if label != "" {
 		lx := vFace[2].DstX - 12*currentScale
 		ly := vFace[2].DstY - 5*currentScale
 		textutil.Draw(screen, label, int(lx), int(ly), color.White)
 	}
+}
+
+// renderBehaviorIndicator dessine le point d'état d'IA de la créature en dernier
+// calque (au-dessus du liseré), avec la jauge d'agressivité et la lettre de stade.
+func (r *BoardRenderer) renderBehaviorIndicator(screen *ebiten.Image, e entity.Entity, vFace []ebiten.Vertex) {
+	cre, ok := e.(*domain.Creature)
+	if !ok || cre.Behavior.State == "" || len(vFace) < 4 {
+		return
+	}
+
+	var cx, cy float32
+	for i := 0; i < 4; i++ {
+		cx += vFace[i].DstX
+		cy += vFace[i].DstY
+	}
+	cx /= 4
+	cy /= 4
+
+	dist01 := math.Sqrt(math.Pow(float64(vFace[1].DstX-vFace[0].DstX), 2) + math.Pow(float64(vFace[1].DstY-vFace[0].DstY), 2))
+	currentScale := float32(dist01) / ui.FaceSize
+
+	behaviorColor := color.RGBA{200, 200, 200, 255}
+	switch cre.Behavior.State {
+	case "hunting":
+		behaviorColor = color.RGBA{255, 100, 100, 255}
+	case "fleeing":
+		behaviorColor = color.RGBA{100, 100, 255, 255}
+	case "pollinating":
+		behaviorColor = color.RGBA{100, 255, 100, 255}
+	}
+
+	tx := (vFace[0].DstX + vFace[1].DstX) / 2
+	ty := (vFace[0].DstY + vFace[1].DstY) / 2
+	bx := tx + (cx-tx)*0.25
+	by := ty + (cy-ty)*0.25
+	vector.FillCircle(screen, bx, by, 4*currentScale, behaviorColor, true)
+}
+
+// renderAggressionBar dessine la barre d'agressivité en dernier calque (au-dessus
+// du liseré de fusion) afin qu'elle reste entièrement visible sur les tuiles cumulées.
+func (r *BoardRenderer) renderAggressionBar(screen *ebiten.Image, e entity.Entity, vFace []ebiten.Vertex) {
+	cre, ok := e.(*domain.Creature)
+	if !ok || cre.Behavior.Aggression <= 0 || len(vFace) < 4 {
+		return
+	}
+
+	var cx, cy float32
+	for i := 0; i < 4; i++ {
+		cx += vFace[i].DstX
+		cy += vFace[i].DstY
+	}
+	cx /= 4
+	cy /= 4
+
+	dist01 := math.Sqrt(math.Pow(float64(vFace[1].DstX-vFace[0].DstX), 2) + math.Pow(float64(vFace[1].DstY-vFace[0].DstY), 2))
+	currentScale := float32(dist01) / ui.FaceSize
+
+	agg := cre.Behavior.Aggression
+	// Barre en bas de la tuile
+	barW := 40.0 * currentScale
+	barH := 4.0 * currentScale
+	barX := cx - barW/2
+	barY := vFace[2].DstY - 12*currentScale
+
+	// Couleur dégradée : Orange (Peu énervé) -> Rouge (Très énervé)
+	rVal := uint8(200 + (agg * 55 / 100))
+	gVal := uint8(150 - (agg * 150 / 100))
+	barColor := color.RGBA{rVal, gVal, 0, 255}
+
+	// Fond de la barre
+	vector.DrawFilledRect(screen, barX, barY, barW, barH, color.RGBA{20, 20, 20, 180}, true)
+	// Remplissage
+	fillW := barW * float32(agg) / 100.0
+	vector.DrawFilledRect(screen, barX, barY, fillW, barH, barColor, true)
+}
+
+// renderResourceStageLabel dessine la première lettre du stade de maturation d'une
+// ressource en dernier calque (au-dessus du liseré), dans un médaillon sombre pour
+// garantir sa lisibilité sur tous les niveaux de cumul.
+func (r *BoardRenderer) renderResourceStageLabel(screen *ebiten.Image, e entity.Entity, vFace []ebiten.Vertex) {
+	res, ok := e.(*domain.Resource)
+	if !ok || len(vFace) < 4 {
+		return
+	}
+	stage := res.Lifecycle.GetCurrentStageName()
+	if len(stage) == 0 {
+		return
+	}
+
+	dist01 := math.Sqrt(math.Pow(float64(vFace[1].DstX-vFace[0].DstX), 2) + math.Pow(float64(vFace[1].DstY-vFace[0].DstY), 2))
+	currentScale := float32(dist01) / ui.FaceSize
+
+	// Cercle noir dans le coin inférieur droit, posé sur la bordure de la tuile.
+	pos := mapCumulPolygonToQuad([][2]float32{{0.875, 0.875}}, vFace)[0]
+	radius := 9 * currentScale
+	vector.DrawFilledCircle(screen, pos[0], pos[1], radius, color.RGBA{15, 15, 20, 235}, true)
+
+	// Lettre centrée dans le cercle (textutil.Draw attend une baseline).
+	letter := string(stage[0])
+	letterW := textutil.MeasureWidth(letter)
+	textutil.Draw(screen, letter, int(pos[0]-float32(letterW)/2), int(pos[1]+4*currentScale), color.White)
 }
 
 func (r *BoardRenderer) extrude(v []ebiten.Vertex, dir entity.FlipDirection, isIdle bool, hover float32, flipTime float32, clr color.Color) {
@@ -686,6 +764,9 @@ func (r *BoardRenderer) renderEarthquakeTile360(screen *ebiten.Image, x, y float
 	showIcon := isFrontVisible && ent != nil && ent.GetType() != entity.TypeTrap
 	if showIcon {
 		r.renderFlippingEntityTriangles(screen, g.V[:4], ent, entity.TransIdentity)
+		r.renderBehaviorIndicator(screen, ent, g.V[:4])
+		r.renderAggressionBar(screen, ent, g.V[:4])
+		r.renderResourceStageLabel(screen, ent, g.V[:4])
 	}
 }
 

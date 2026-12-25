@@ -175,6 +175,10 @@ func (m *Manager) generateAllAssets() {
 	m.images["resource_portable_portal"] = m.images["tile_portal_default"]
 	m.images["tile_exit"] = m.images["tile_exit_default"]
 
+	// Tuiles de fusion sans entité (atlas / debug visuel)
+	m.images["tile_cumul_1"] = GenerateCumulTile(size, 1)
+	m.images["tile_cumul_2"] = GenerateCumulTile(size, 2)
+
 	// Image pour case vide (sol nu avec quadrillage)
 	m.images["square_empty"] = generateEmptySquare(size)
 

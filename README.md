@@ -176,7 +176,7 @@ Lorsqu'une créature est révélée (fin d'animation de flip `AnimationEnded`, �
 - Publie l'événement `CreatureAttacked` pour l'animation et `PlayerDamaged` pour le HUD.
 
 #### Feedback Visuel
-Sur les tuiles révélées, une **barre d'agressivité** (orange → rouge) s'affiche en bas de la créature, permettant d'anticiper le danger à partir des révélations déjà effectuées.
+Sur les tuiles révélées, une **barre d'agressivité** (orange → rouge) s'affiche en bas de la créature, permettant d'anticiper le danger à partir des révélations déjà effectuées. Les **informations graphiques de la tuile** — point de comportement, jauge d'agressivité et lettre de stade — sont dessinées en dernier calque, au-dessus du liseré de fusion, pour rester entièrement visibles à tous les niveaux : le **point** coloré près du centre d'une créature indique son état d'IA (`hunting` rouge, `fleeing` bleu, `pollinating` vert, gris sinon), la **lettre de stade** des ressources est la première lettre du stade de maturation centrée dans un cercle noir posé sur la bordure en bas à droite de la tuile, et le **fond** `Bg` est la couleur propre à l'espèce/ressource qui remplit l'intérieur du liseré (carré 75 % au niveau 0).
 
 > **Note** : il existe deux variantes de build. `fair` utilise `RevealAttackSystem` ; l'agressivité est indépendante pour chaque tuile/créature et le nombre de révélations sans risque vient de la difficulté. `brave` utilise l'ancien `AggressionSystem` modulaire ; tous les facteurs sont accentués par le multiplicateur de difficulté. Sans tag de build, la variante par défaut est `brave`.
 
@@ -466,7 +466,7 @@ L'interface assiste le joueur dans sa gestion des ressources via un système de 
 - **Risque réel à l'expiration** : si le timer expire avec deux tuiles révélées, SKIP utilise la même logique pénalisante qu'un SKIP utilisateur.
 - **Aucun risque sur END TURN** : terminer le tour avec 0 ou 1 tuile révélée n'expose à aucune pénalité ; l'infobulle du bouton TURN n'affiche donc jamais de ligne de risque.
 - **Anti-Triche** : Aucun feedback de coût n'est affiché au survol des tuiles cachées pour éviter de divulguer des informations sur leur nature (créature vs ressource).
-- **Rendu Sélectif** : Les tuiles cumulées n'apparaissent plus grandes et dorées que lorsqu'elles sont **Révélées**. À l'état caché, elles sont identiques aux tuiles normales. **Bordures de cumul** : Les tuiles cumulées affichent des bordures concentriques fines dont la couleur évolue avec le niveau (vert → jaune → orange → rouge).
+- **Rendu Sélectif** : Les tuiles cumulées n'apparaissent plus grandes et dorées que lorsqu'elles sont **Révélées**. À l'état caché, elles sont identiques aux tuiles normales. **Liseré de cumul** : Les tuiles cumulées révélées affichent un liseré en forme d'**octogone + pointes** (niv. 1 : octogone vert ; niv. 2 : octogone + 4 pointes cardinales dorées ; niv. 3+ : + 4 pointes diagonales, orange puis rouge). Le fond de couleur de l'entité (créature ou ressource) remplit l'intérieur du liseré, avec la silhouette dessinée par-dessus ; le contour suit le tilt 3D, la rotation du plateau et l'échelle de cumul. Les tuiles cachées restent sans liseré. Dans les boutons contextuels, le **cadre de l'asset** adopte la même forme selon le niveau de cumul (carré → octogone → pointes), sans changement de couleur.
 
 ### Cadres d'Action (Tile Action Frames)
 

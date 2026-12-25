@@ -830,6 +830,8 @@ func (h *HUD) renderAssetsWindow(screen *ebiten.Image) {
 	}{
 		{"Dos Tuile Std", "tile_hidden"},
 		{"Tuile Révélée", "tile_revealed"},
+		{"Tuile Cumul Niv.1", "tile_cumul_1"},
+		{"Tuile Cumul Niv.2", "tile_cumul_2"},
 		{"Tuile Matchée", "tile_matched"},
 		{"Tuile Piège", "tile_trap"},
 		{"Tuile Bloquée", "tile_blocked"},
@@ -1880,6 +1882,8 @@ func (h *HUD) HandleClick(x, y int) bool {
 		}{
 			{"Std Tile Back", "tile_hidden"},
 			{"Revealed Tile", "tile_revealed"},
+			{"Merge Tile Lv.1", "tile_cumul_1"},
+			{"Merge Tile Lv.2", "tile_cumul_2"},
 			{"Matched Tile", "tile_matched"},
 			{"Trap Tile", "tile_trap"},
 			{"Blocked Tile", "tile_blocked"},
