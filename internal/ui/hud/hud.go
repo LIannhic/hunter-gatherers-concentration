@@ -72,6 +72,7 @@ type HUD struct {
 	// Pre-allocated offscreen buffers for message areas (clipping)
 	messageLeftBuffer  *ebiten.Image
 	messageRightBuffer *ebiten.Image
+	whitePixel         *ebiten.Image // Pixel blanc 1×1 réutilisé pour les rectangles teintés
 
 	// Cached entity counts (reused across frames to avoid map allocation)
 	cachedDetailedCounts map[string]int
@@ -141,6 +142,7 @@ func NewHUD(world *domain.World) *HUD {
 		// Pre-allocate offscreen buffers for message area clipping
 		messageLeftBuffer:    ebiten.NewImage(ui.MessageBoxWLeft, ui.MessageBoxHLeft),
 		messageRightBuffer:   ebiten.NewImage(ui.MessageBoxWRight, ui.MessageBoxHRight),
+		whitePixel:           ebiten.NewImage(1, 1),
 		selectedLoots:        make(map[int]bool),
 		selectedLootIndex:    -1,
 		deleteMode:           false,
@@ -152,6 +154,7 @@ func NewHUD(world *domain.World) *HUD {
 		cachedDetailedCounts: make(map[string]int),
 		lootMessageCache:     make(map[string]string),
 	}
+	h.whitePixel.Fill(color.White)
 
 	// S'abonne aux événements d'inventaire plein
 	world.EventBus.SubscribeFunc("inventory_full", func(e event.Event) {
@@ -658,7 +661,7 @@ func (h *HUD) renderMessageArea(screen *ebiten.Image, area string) {
 
 	// Draw background + text to offscreen buffer (automatic clipping at buffer edges)
 	buf.Fill(color.RGBA{20, 20, 30, 180})
-	vector.StrokeRect(buf, 0, 0, float32(w), float32(hBox), 1, color.RGBA{100, 100, 150, 100}, true)
+	h.strokeRect(buf, 0, 0, float32(w), float32(hBox), 1, color.RGBA{100, 100, 150, 100})
 
 	if active != nil {
 		ty := (hBox / 2) + 5
@@ -674,12 +677,12 @@ func (h *HUD) renderMessageArea(screen *ebiten.Image, area string) {
 
 func (h *HUD) renderJuicyCombo(screen *ebiten.Image) {
 	// APRÈS (style message box)
-	vector.DrawFilledRect(screen, float32(ui.ComboZoneX), float32(ui.ComboZoneY),
+	h.fillRect(screen, float32(ui.ComboZoneX), float32(ui.ComboZoneY),
 		float32(ui.ComboZoneW), float32(ui.ComboZoneH),
-		color.RGBA{20, 20, 30, 180}, true)
-	vector.StrokeRect(screen, float32(ui.ComboZoneX), float32(ui.ComboZoneY),
+		color.RGBA{20, 20, 30, 180})
+	h.strokeRect(screen, float32(ui.ComboZoneX), float32(ui.ComboZoneY),
 		float32(ui.ComboZoneW), float32(ui.ComboZoneH),
-		1, color.RGBA{100, 100, 150, 100}, true)
+		1, color.RGBA{100, 100, 150, 100})
 
 	if h.comboMsg == nil {
 		return
@@ -703,8 +706,8 @@ func (h *HUD) renderJuicyCombo(screen *ebiten.Image) {
 	case 5:
 		bgClr = color.RGBA{60, 20, 80, 220}
 	}
-	vector.DrawFilledRect(screen, float32(ui.ComboZoneX+2), float32(ui.ComboZoneY+2),
-		float32(ui.ComboZoneW-4), float32(ui.ComboZoneH-4), bgClr, true)
+	h.fillRect(screen, float32(ui.ComboZoneX+2), float32(ui.ComboZoneY+2),
+		float32(ui.ComboZoneW-4), float32(ui.ComboZoneH-4), bgClr)
 
 	// Animation de tremblement (Shake)
 	shakeX := 0.0
@@ -744,7 +747,7 @@ func (h *HUD) renderJuicyCombo(screen *ebiten.Image) {
 			dist := 30.0 + math.Sin(float64(h.pulseFrame)*0.2)*5.0
 			px := float64(baseX) + math.Cos(angle)*dist
 			py := float64(baseY) + math.Sin(angle)*dist
-			vector.DrawFilledRect(screen, float32(px-2), float32(py-2), 4, 4, clr, true)
+			h.fillRect(screen, float32(px-2), float32(py-2), 4, 4, clr)
 		}
 	}
 
@@ -807,8 +810,8 @@ func (h *HUD) renderAssetsWindow(screen *ebiten.Image) {
 	x := (ui.ScreenWidth - winW) / 2
 	y := (ui.ScreenHeight - winH) / 2
 
-	vector.DrawFilledRect(screen, float32(x), float32(y), float32(winW), float32(winH), color.RGBA{30, 30, 40, 255}, true)
-	vector.StrokeRect(screen, float32(x), float32(y), float32(winW), float32(winH), 2, color.RGBA{100, 100, 150, 255}, true)
+	h.fillRect(screen, float32(x), float32(y), float32(winW), float32(winH), color.RGBA{30, 30, 40, 255})
+	h.strokeRect(screen, float32(x), float32(y), float32(winW), float32(winH), 2, color.RGBA{100, 100, 150, 255})
 
 	// Bouton Fermer (Style identique à I et L)
 	h.drawCloseButton(screen, winW, winH)
@@ -830,6 +833,8 @@ func (h *HUD) renderAssetsWindow(screen *ebiten.Image) {
 	}{
 		{"Dos Tuile Std", "tile_hidden"},
 		{"Tuile Révélée", "tile_revealed"},
+		{"Tuile Cumul Niv.1", "tile_cumul_1"},
+		{"Tuile Cumul Niv.2", "tile_cumul_2"},
 		{"Tuile Matchée", "tile_matched"},
 		{"Tuile Piège", "tile_trap"},
 		{"Tuile Bloquée", "tile_blocked"},
@@ -911,7 +916,7 @@ func (h *HUD) renderAssetsWindow(screen *ebiten.Image) {
 		}
 
 		// Cadre de l'asset
-		vector.StrokeRect(screen, float32(ax), float32(ay), 88, 88, 1, color.RGBA{60, 60, 80, 255}, true)
+		h.strokeRect(screen, float32(ax), float32(ay), 88, 88, 1, color.RGBA{60, 60, 80, 255})
 
 		// Dessin de l'asset si disponible
 		if h.assets != nil {
@@ -955,9 +960,30 @@ func (h *HUD) renderAssetsWindow(screen *ebiten.Image) {
 	}
 }
 
+// fillRect dessine un rectangle teinté avec le pixel blanc pré-alloué (batched,
+// sans commande vectorielle par frame).
+func (h *HUD) fillRect(dst *ebiten.Image, x, y, w, ht float32, clr color.Color) {
+	if h.whitePixel == nil || w <= 0 || ht <= 0 {
+		return
+	}
+	op := &ebiten.DrawImageOptions{}
+	op.GeoM.Scale(float64(w), float64(ht))
+	op.GeoM.Translate(float64(x), float64(y))
+	op.ColorScale.ScaleWithColor(clr)
+	dst.DrawImage(h.whitePixel, op)
+}
+
+// strokeRect dessine un contour rectangulaire à partir du pixel blanc pré-alloué.
+func (h *HUD) strokeRect(dst *ebiten.Image, x, y, w, ht, thickness float32, clr color.Color) {
+	h.fillRect(dst, x, y, w, thickness, clr)
+	h.fillRect(dst, x, y+ht-thickness, w, thickness, clr)
+	h.fillRect(dst, x, y, thickness, ht, clr)
+	h.fillRect(dst, x+w-thickness, y, thickness, ht, clr)
+}
+
 func (h *HUD) drawButton(screen *ebiten.Image, x, y, w, buttonH float32, label string, bg color.RGBA) {
-	vector.DrawFilledRect(screen, x, y, w, buttonH, bg, true)
-	vector.StrokeRect(screen, x, y, w, buttonH, 1, color.RGBA{150, 150, 200, 255}, true)
+	h.fillRect(screen, x, y, w, buttonH, bg)
+	h.strokeRect(screen, x, y, w, buttonH, 1, color.RGBA{150, 150, 200, 255})
 
 	// Centrage sommaire du texte
 	tw := len(label) * 7
@@ -969,15 +995,15 @@ func (h *HUD) drawButton(screen *ebiten.Image, x, y, w, buttonH float32, label s
 
 // renderVictoryWindow dessine l'écran de victoire
 func (h *HUD) renderVictoryWindow(screen *ebiten.Image) {
-	// Use vector.DrawFilledRect for overlay instead of creating new image
-	vector.DrawFilledRect(screen, 0, 0, float32(ui.ScreenWidth), float32(ui.ScreenHeight), color.RGBA{0, 0, 0, 220}, true)
+	// Overlay plein écran via le buffer pré-alloué
+	h.fillRect(screen, 0, 0, float32(ui.ScreenWidth), float32(ui.ScreenHeight), color.RGBA{0, 0, 0, 220})
 
 	winW, winH := 600, 400
 	x := (ui.ScreenWidth - winW) / 2
 	y := (ui.ScreenHeight - winH) / 2
 
-	vector.DrawFilledRect(screen, float32(x), float32(y), float32(winW), float32(winH), color.RGBA{20, 40, 20, 255}, true)
-	vector.StrokeRect(screen, float32(x), float32(y), float32(winW), float32(winH), 3, color.RGBA{100, 255, 100, 255}, true)
+	h.fillRect(screen, float32(x), float32(y), float32(winW), float32(winH), color.RGBA{20, 40, 20, 255})
+	h.strokeRect(screen, float32(x), float32(y), float32(winW), float32(winH), 3, color.RGBA{100, 255, 100, 255})
 
 	textutil.Draw(screen, i18n.T("victory.title"), x+250, y+50, color.RGBA{100, 255, 100, 255})
 	textutil.Draw(screen, i18n.T("victory.sub"), x+150, y+80, color.White)
@@ -1026,14 +1052,14 @@ func (h *HUD) renderVictoryWindow(screen *ebiten.Image) {
 	// Bouton REJOUER
 	bx1 := x + 100
 	by := y + 300
-	vector.DrawFilledRect(screen, float32(bx1), float32(by), float32(btnW), float32(btnH), color.RGBA{40, 80, 40, 255}, true)
-	vector.StrokeRect(screen, float32(bx1), float32(by), float32(btnW), float32(btnH), 1, color.White, true)
+	h.fillRect(screen, float32(bx1), float32(by), float32(btnW), float32(btnH), color.RGBA{40, 80, 40, 255})
+	h.strokeRect(screen, float32(bx1), float32(by), float32(btnW), float32(btnH), 1, color.White)
 	textutil.Draw(screen, i18n.T("victory.replay"), bx1+50, by+25, color.White)
 
 	// Bouton MENU
 	bx2 := x + 340
-	vector.DrawFilledRect(screen, float32(bx2), float32(by), float32(btnW), float32(btnH), color.RGBA{80, 40, 40, 255}, true)
-	vector.StrokeRect(screen, float32(bx2), float32(by), float32(btnW), float32(btnH), 1, color.White, true)
+	h.fillRect(screen, float32(bx2), float32(by), float32(btnW), float32(btnH), color.RGBA{80, 40, 40, 255})
+	h.strokeRect(screen, float32(bx2), float32(by), float32(btnW), float32(btnH), 1, color.White)
 	textutil.Draw(screen, i18n.T("victory.menu"), bx2+60, by+25, color.White)
 
 	textutil.Draw(screen, i18n.T("victory.esc_hint"), x+130, y+360, color.RGBA{150, 150, 150, 255})
@@ -1153,7 +1179,7 @@ func (h *HUD) getGridEntityCounts(gridID string) (resCount, creCount, structCoun
 
 func (h *HUD) renderPortrait(screen *ebiten.Image) {
 	// Portrait Holder
-	vector.StrokeRect(screen, ui.PortraitX, ui.PortraitY, ui.PortraitW, ui.PortraitH, 1, color.RGBA{100, 100, 100, 255}, true)
+	h.strokeRect(screen, ui.PortraitX, ui.PortraitY, ui.PortraitW, ui.PortraitH, 1, color.RGBA{100, 100, 100, 255})
 
 	// Turn and Difficulty (aligned)
 	infoX := int(ui.PortraitX) + 60
@@ -1273,13 +1299,13 @@ func (h *HUD) renderPortraitButtons(screen *ebiten.Image) {
 	// Menu Icon
 	mxIcon := ui.PortraitX + ui.MenuIconRelativeX
 	myIcon := ui.PortraitY + ui.MenuIconRelativeY
-	vector.DrawFilledRect(screen, float32(mxIcon), float32(myIcon), float32(ui.MenuIconSize), float32(ui.MenuIconSize), color.RGBA{150, 150, 150, 255}, true)
+	h.fillRect(screen, float32(mxIcon), float32(myIcon), float32(ui.MenuIconSize), float32(ui.MenuIconSize), color.RGBA{150, 150, 150, 255})
 	textutil.Draw(screen, "M", int(mxIcon)+15, int(myIcon)+23, color.Black)
 
 	// Fullscreen Icon (top-right corner)
 	fxIcon := float64(ui.ScreenWidth) - ui.FullscreenIconSize - float64(ui.PortraitX)
 	fyIcon := float64(ui.PortraitY) + ui.FullscreenIconRelativeY
-	vector.DrawFilledRect(screen, float32(fxIcon), float32(fyIcon), float32(ui.FullscreenIconSize), float32(ui.FullscreenIconSize), color.RGBA{150, 150, 150, 255}, true)
+	h.fillRect(screen, float32(fxIcon), float32(fyIcon), float32(ui.FullscreenIconSize), float32(ui.FullscreenIconSize), color.RGBA{150, 150, 150, 255})
 	fsLabel := "F"
 	if ebiten.IsFullscreen() {
 		fsLabel = "W"
@@ -1302,7 +1328,7 @@ func (h *HUD) renderInventory(screen *ebiten.Image) {
 			panelClr = color.RGBA{255, 100, 0, 255} // Flash Orange/Darker Orange
 		}
 	}
-	vector.StrokeRect(screen, ui.InventoryX, ui.InventoryY, ui.InventoryW, ui.InventoryH, 1, panelClr, true)
+	h.strokeRect(screen, ui.InventoryX, ui.InventoryY, ui.InventoryW, ui.InventoryH, 1, panelClr)
 	textutil.Draw(screen, i18n.T("label.inventory"), int(ui.InventoryX)+10, int(ui.InventoryY)+20, color.RGBA{100, 200, 255, 255})
 
 	items := inv.Items
@@ -1321,7 +1347,7 @@ func (h *HUD) renderInventory(screen *ebiten.Image) {
 	// 3. Loot counter et bouton X (mode suppression)
 	lcx := ui.InventoryX + ui.LootCounterRelativeX
 	lcy := ui.InventoryY + ui.LootCounterRelativeY
-	vector.DrawFilledRect(screen, float32(lcx), float32(lcy), float32(ui.LootCounterSize), float32(ui.LootCounterSize), color.RGBA{50, 50, 50, 255}, true)
+	h.fillRect(screen, float32(lcx), float32(lcy), float32(ui.LootCounterSize), float32(ui.LootCounterSize), color.RGBA{50, 50, 50, 255})
 	textutil.Draw(screen, fmt.Sprintf("%d", len(items)), int(lcx)+15, int(lcy)+25, color.White)
 
 	xRect := ui.DeleteLootButtonRect()
@@ -1329,9 +1355,9 @@ func (h *HUD) renderInventory(screen *ebiten.Image) {
 	if h.deleteMode || len(h.selectedLoots) > 0 {
 		btnXClr = color.RGBA{255, 50, 50, 255} // Rouge vif : mode suppression actif
 	}
-	vector.DrawFilledRect(screen, float32(xRect.X), float32(xRect.Y), float32(ui.DeleteLootSize), float32(ui.DeleteLootSize), btnXClr, true)
+	h.fillRect(screen, float32(xRect.X), float32(xRect.Y), float32(ui.DeleteLootSize), float32(ui.DeleteLootSize), btnXClr)
 	if h.deleteMode {
-		vector.StrokeRect(screen, float32(xRect.X), float32(xRect.Y), float32(ui.DeleteLootSize), float32(ui.DeleteLootSize), 2, color.RGBA{255, 220, 220, 255}, true)
+		h.strokeRect(screen, float32(xRect.X), float32(xRect.Y), float32(ui.DeleteLootSize), float32(ui.DeleteLootSize), 2, color.RGBA{255, 220, 220, 255})
 	}
 	textutil.Draw(screen, i18n.T("btn.close"), xRect.X+15, xRect.Y+25, color.White)
 
@@ -1619,8 +1645,8 @@ func (h *HUD) renderDetailWindow(screen *ebiten.Image) {
 	winW, winH, winX, winY := h.detailModalGeometry()
 
 	// Fond translucide
-	vector.DrawFilledRect(screen, float32(winX), float32(winY), float32(winW), float32(winH), color.RGBA{10, 10, 20, 230}, true)
-	vector.StrokeRect(screen, float32(winX), float32(winY), float32(winW), float32(winH), 2, color.RGBA{100, 100, 150, 255}, true)
+	h.fillRect(screen, float32(winX), float32(winY), float32(winW), float32(winH), color.RGBA{10, 10, 20, 230})
+	h.strokeRect(screen, float32(winX), float32(winY), float32(winW), float32(winH), 2, color.RGBA{100, 100, 150, 255})
 
 	// Titre
 	textutil.Draw(screen, i18n.T("stats.title"), winX+20, winY+30, color.RGBA{100, 200, 255, 255})
@@ -1744,8 +1770,8 @@ func (h *HUD) renderHelpWindow(screen *ebiten.Image) {
 	winW, winH, winX, winY := h.helpModalGeometry()
 
 	// Fond translucide (Yellow/Orange theme)
-	vector.DrawFilledRect(screen, float32(winX), float32(winY), float32(winW), float32(winH), color.RGBA{30, 25, 10, 230}, true)
-	vector.StrokeRect(screen, float32(winX), float32(winY), float32(winW), float32(winH), 2, color.RGBA{200, 150, 50, 255}, true)
+	h.fillRect(screen, float32(winX), float32(winY), float32(winW), float32(winH), color.RGBA{30, 25, 10, 230})
+	h.strokeRect(screen, float32(winX), float32(winY), float32(winW), float32(winH), 2, color.RGBA{200, 150, 50, 255})
 
 	// Titre
 	textutil.Draw(screen, i18n.T("help.title"), winX+20, winY+30, color.RGBA{255, 200, 50, 255})
@@ -1779,8 +1805,8 @@ func (h *HUD) renderInventoryWindow(screen *ebiten.Image) {
 	winW, winH, winX, winY := h.inventoryModalGeometry()
 
 	// Fond translucide
-	vector.DrawFilledRect(screen, float32(winX), float32(winY), float32(winW), float32(winH), color.RGBA{10, 20, 10, 230}, true)
-	vector.StrokeRect(screen, float32(winX), float32(winY), float32(winW), float32(winH), 2, color.RGBA{100, 150, 100, 255}, true)
+	h.fillRect(screen, float32(winX), float32(winY), float32(winW), float32(winH), color.RGBA{10, 20, 10, 230})
+	h.strokeRect(screen, float32(winX), float32(winY), float32(winW), float32(winH), 2, color.RGBA{100, 150, 100, 255})
 
 	// Titre
 	textutil.Draw(screen, i18n.T("inventory.title"), winX+20, winY+30, color.RGBA{100, 255, 100, 255})
@@ -1880,6 +1906,8 @@ func (h *HUD) HandleClick(x, y int) bool {
 		}{
 			{"Std Tile Back", "tile_hidden"},
 			{"Revealed Tile", "tile_revealed"},
+			{"Merge Tile Lv.1", "tile_cumul_1"},
+			{"Merge Tile Lv.2", "tile_cumul_2"},
 			{"Matched Tile", "tile_matched"},
 			{"Trap Tile", "tile_trap"},
 			{"Blocked Tile", "tile_blocked"},

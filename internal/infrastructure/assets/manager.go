@@ -175,6 +175,24 @@ func (m *Manager) generateAllAssets() {
 	m.images["resource_portable_portal"] = m.images["tile_portal_default"]
 	m.images["tile_exit"] = m.images["tile_exit_default"]
 
+	// Tuiles de fusion sans entité (atlas / debug visuel)
+	m.images["tile_cumul_1"] = GenerateCumulTile(size, 1)
+	m.images["tile_cumul_2"] = GenerateCumulTile(size, 2)
+
+	// Sprites pré-rendus du liseré et des cadres de boutons (évite le vector par frame)
+	m.images["cumul_frame_0"] = GenerateCumulButtonFrameSprite(32, 0)
+	for level := 1; level <= 4; level++ {
+		m.images[fmt.Sprintf("cumul_border_%d", level)] = GenerateCumulBorderSprite(size, level)
+		m.images[fmt.Sprintf("cumul_frame_%d", level)] = GenerateCumulButtonFrameSprite(32, level)
+	}
+
+	// Pastilles pré-rendues (point de comportement, badge de stade)
+	for state := range behaviorDotColors {
+		m.images["behavior_dot_"+state] = GenerateBehaviorDotSprite(state)
+	}
+	m.images["behavior_dot_idle"] = GenerateBehaviorDotSprite("")
+	m.images["stage_badge"] = GenerateStageBadgeSprite()
+
 	// Image pour case vide (sol nu avec quadrillage)
 	m.images["square_empty"] = generateEmptySquare(size)
 
@@ -469,6 +487,41 @@ func (m *Manager) GetTileImage(tileType string, themeName string) *ebiten.Image 
 	}
 	// Retourne l'image par défaut
 	return m.images["tile_"+tileType]
+}
+
+// GetCumulBorderSprite retourne le liseré pré-rendu pour un niveau de cumul.
+func (m *Manager) GetCumulBorderSprite(level int) *ebiten.Image {
+	if level < 1 {
+		return nil
+	}
+	if level > 4 {
+		level = 4
+	}
+	return m.images[fmt.Sprintf("cumul_border_%d", level)]
+}
+
+// GetCumulFrameSprite retourne le cadre d'icône pré-rendu pour un niveau de cumul.
+func (m *Manager) GetCumulFrameSprite(level int) *ebiten.Image {
+	if level < 0 {
+		level = 0
+	}
+	if level > 4 {
+		level = 4
+	}
+	return m.images[fmt.Sprintf("cumul_frame_%d", level)]
+}
+
+// GetBehaviorDotSprite retourne la pastille pré-rendue d'un état d'IA.
+func (m *Manager) GetBehaviorDotSprite(state string) *ebiten.Image {
+	if _, ok := behaviorDotColors[state]; !ok {
+		state = "idle"
+	}
+	return m.images["behavior_dot_"+state]
+}
+
+// GetStageBadgeSprite retourne le cercle sombre pré-rendu de la lettre de stade.
+func (m *Manager) GetStageBadgeSprite() *ebiten.Image {
+	return m.images["stage_badge"]
 }
 
 // GetCreatureSilhouette retourne la silhouette (sans fond) d'une créature

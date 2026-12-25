@@ -931,15 +931,18 @@ func (r *BoardRenderer) renderSingleButton(screen *ebiten.Image, s actionbuttons
 	}
 
 	// --- CADRES D'ICÔNES POUR LES TUILES RÉVÉLÉES ---
-	// Cadre de gauche (1ère tuile)
+	// La forme suit le niveau de cumul de chaque tuile (carré -> octogone + pointes),
+	// la couleur reste celle du bouton (inchangée).
 	leftFrameX := x + float32(ui.ButtonIconLeftRelativeX)
 	leftFrameY := y + float32(ui.ButtonIconRelativeY)
-	r.drawRectStroke(screen, leftFrameX, leftFrameY, float32(ui.ButtonIconSize), float32(ui.ButtonIconSize), 1, borderColor)
+	leftLevel := r.revealedEntityCumulLevel(world, firstRevealedID(s.RevealedEntities))
+	drawCumulButtonFrame(screen, r.assets.GetCumulFrameSprite(leftLevel), leftFrameX, leftFrameY, float32(ui.ButtonIconSize), borderColor)
 
 	// Cadre de droite (2ème tuile) - se superpose à l'indicateur d'activation
 	rightFrameX := x + float32(ui.ButtonIconRelativeX)
 	rightFrameY := y + float32(ui.ButtonIconRelativeY)
-	r.drawRectStroke(screen, rightFrameX, rightFrameY, float32(ui.ButtonIconSize), float32(ui.ButtonIconSize), 1, borderColor)
+	rightLevel := r.revealedEntityCumulLevel(world, secondRevealedID(s.RevealedEntities))
+	drawCumulButtonFrame(screen, r.assets.GetCumulFrameSprite(rightLevel), rightFrameX, rightFrameY, float32(ui.ButtonIconSize), borderColor)
 
 	// Rendu des icônes — géré par le système d'animation
 	animButtonID := r.AnimatingButtonID()
@@ -961,6 +964,31 @@ func (r *BoardRenderer) renderSingleButton(screen *ebiten.Image, s actionbuttons
 			}
 		}
 	}
+}
+
+func firstRevealedID(ids []string) string {
+	if len(ids) >= 1 {
+		return ids[0]
+	}
+	return ""
+}
+
+func secondRevealedID(ids []string) string {
+	if len(ids) >= 2 {
+		return ids[1]
+	}
+	return ""
+}
+
+func (r *BoardRenderer) revealedEntityCumulLevel(world *domain.World, id string) int {
+	if world == nil || id == "" {
+		return 0
+	}
+	ent, ok := world.Entities.Get(entity.ID(id))
+	if !ok || ent == nil {
+		return 0
+	}
+	return ent.GetCumulationLevel()
 }
 
 // renderButtonIcon dessine l'icône d'une entité dans un cadre de bouton d'action
@@ -1605,31 +1633,6 @@ func (r *BoardRenderer) renderSingleTileIDAt(screen *ebiten.Image, x, y float64,
 
 	r.drawGeometryPart(screen, geo.V, geo.I[:6], faceImg)
 
-	// 2b. Bordures fines pour tuiles cumulées
-	if (visualState&entity.Revealed != 0 || visualState&entity.Matched != 0) && ent.GetCumulationLevel() > 0 {
-		level := ent.GetCumulationLevel()
-		var borderColor color.Color
-		switch {
-		case level >= 4:
-			borderColor = color.RGBA{200, 50, 50, 255} // Rouge profond
-		case level == 3:
-			borderColor = color.RGBA{200, 120, 20, 255} // Orange ambré
-		case level == 2:
-			borderColor = color.RGBA{180, 160, 30, 255} // Jaune doré
-		default:
-			borderColor = color.RGBA{120, 200, 80, 255} // Vert doux
-		}
-		// Dessiner `level` bordures concentriques fines
-		for b := 0; b < level; b++ {
-			inset := float32(2 + b*3)
-			strokeW := float32(1)
-			vector.StrokeRect(screen,
-				float32(x)+inset, float32(y)+inset,
-				float32(r.tileSize)-inset*2, float32(r.tileSize)-inset*2,
-				strokeW, borderColor, true)
-		}
-	}
-
 	// 3. Dessin de l'Overlay (si présent)
 	if overlayImg != nil {
 		r.drawGeometryPart(screen, geo.V, geo.I[:6], overlayImg)
@@ -1652,6 +1655,18 @@ func (r *BoardRenderer) renderSingleTileIDAt(screen *ebiten.Image, x, y float64,
 	if shouldShowContent {
 		// On applique la transformation de l'entité (qui inclut déjà la rotation de la grille via RotateGrid)
 		r.renderFlippingEntityTriangles(screen, geo.V[:4], ent, ent.GetTransformation())
+	}
+
+	// 2b. Liseré de fusion pré-rendu par-dessus le fond polygonal et la silhouette
+	if shouldShowContent && ent.GetCumulationLevel() > 0 {
+		drawCumulBorder(screen, r.assets.GetCumulBorderSprite(ent.GetCumulationLevel()), geo.V[:4], alpha)
+	}
+
+	// 4. Informations graphiques de la tuile en dernier calque : jamais masquées par le liseré
+	if shouldShowContent {
+		r.renderBehaviorIndicator(screen, ent, geo.V[:4])
+		r.renderAggressionBar(screen, ent, geo.V[:4])
+		r.renderResourceStageLabel(screen, ent, geo.V[:4])
 	}
 }
 
@@ -2475,30 +2490,12 @@ func (r *BoardRenderer) RenderInventoryLoot(target *ebiten.Image, world *domain.
 			// Révélé : Face + Icône
 			r.drawGeometryPart(target, geo.V, geo.I[:6], faceImg)
 
-			// Bordures fines pour tuiles cumulées dans l'inventaire
-			if ent.GetCumulationLevel() > 0 {
-				level := ent.GetCumulationLevel()
-				var borderColor color.Color
-				switch {
-				case level >= 4:
-					borderColor = color.RGBA{200, 50, 50, 255}
-				case level == 3:
-					borderColor = color.RGBA{200, 120, 20, 255}
-				case level == 2:
-					borderColor = color.RGBA{180, 160, 30, 255}
-				default:
-					borderColor = color.RGBA{120, 200, 80, 255}
-				}
-				for b := 0; b < level; b++ {
-					inset := float32(2 + b*3)
-					vector.StrokeRect(target,
-						float32(sx)+inset, float32(sy)+inset,
-						float32(r.tileSize)-inset*2, float32(r.tileSize)-inset*2,
-						1, borderColor, true)
-				}
-			}
-
 			r.renderFlippingEntityTriangles(target, geo.V[:4], ent, entity.TransIdentity)
+
+			// Liseré de fusion pré-rendu dans l'inventaire
+			if ent.GetCumulationLevel() > 0 {
+				drawCumulBorder(target, r.assets.GetCumulBorderSprite(ent.GetCumulationLevel()), geo.V[:4], 1)
+			}
 		}
 
 		// Highlights persistants (Usage / Suppression)
