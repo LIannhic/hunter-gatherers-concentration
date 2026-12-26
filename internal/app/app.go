@@ -1479,7 +1479,15 @@ func (app *Application) ReturnToMenu() {
 	// profil Aventure pour que le menu reflète l'Aventure et non Arcade.
 	if app.World.IsArcade {
 		app.tempDifficulty = ""
-		if save, err := app.Persistence.LoadLatestGame(); err == nil && save != nil {
+		slot := app.Persistence.GetCurrentSlot()
+		var save *domain.SaveData
+		var err error
+		if slot > 0 {
+			save, err = app.Persistence.LoadGame(slot)
+		} else {
+			save, err = app.Persistence.LoadLatestGame()
+		}
+		if err == nil && save != nil {
 			if level := meta.DifficultyLevel(save.Meta.Difficulty); level != "" && level != meta.LevelArcade {
 				app.World.Difficulty = meta.GetSettings(level)
 			}
