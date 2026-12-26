@@ -951,6 +951,12 @@ func (app *Application) updateMenu() error {
 			case renderer.ActionBack:
 				app.SaveMenu.SetVisible(false)
 			case renderer.ActionLoad:
+				app.Persistence.SetCurrentSlot(action.Slot)
+				app.SaveMenu.SetActiveSlot(action.Slot)
+				app.UserConfig.SelectedSlot = action.Slot
+				if err := app.ConfigStore.Save(app.UserConfig); err != nil {
+					fmt.Printf("[CONFIG] Échec de sauvegarde du profil actif : %v\n", err)
+				}
 				app.StartGameWithSlot(action.Slot)
 			case renderer.ActionNew:
 				// Pour un nouveau profil, on demande d'abord la difficulté
@@ -995,16 +1001,26 @@ func (app *Application) updateMenu() error {
 			return nil
 		}
 		if app.TitleScreen.IsStartButtonClicked(x, y) {
-			if app.hasSaves {
-				// Charge le dernier slot joué
-				app.StartGameWithSlot(0)
-			} else {
-				// Premier lancement : on demande la difficulté pour le slot 1
-				app.HUD.DiffSelection.SetVisible(true)
-				app.HUD.DiffSelection.OnSelected = func(level meta.DifficultyLevel) {
-					app.tempDifficulty = level
-					app.StartGameWithSlot(1)
+			selectedSlot := app.Persistence.GetCurrentSlot()
+			if selectedSlot < 1 {
+				selectedSlot = 1
+			}
+			selectedExists := false
+			metas, _ := app.Persistence.GetSaveSummaries()
+			for _, meta := range metas {
+				if meta.SlotID == selectedSlot {
+					selectedExists = true
+					break
 				}
+			}
+			if selectedExists {
+				app.StartGameWithSlot(selectedSlot)
+				return nil
+			}
+			app.HUD.DiffSelection.SetVisible(true)
+			app.HUD.DiffSelection.OnSelected = func(level meta.DifficultyLevel) {
+				app.tempDifficulty = level
+				app.StartGameWithSlot(selectedSlot)
 			}
 		} else if app.TitleScreen.IsArcadeButtonClicked(x, y) {
 			app.tempDifficulty = "" // Ne pas reporter un choix menu sur l'Aventure

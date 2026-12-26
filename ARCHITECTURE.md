@@ -217,7 +217,9 @@ if revealCmd.CanExecute() {
     - Web (`WebConfigStore`) : Clé `LocalStorage` `hgc_user_config`.
     - Persiste les préférences globales (`UserConfig`) : `TitleButtonsRevealed` (boutons de l'écran titre), `Language`, `TutorialMaxLevel` (niveau maximal débloqué, 1 à 12) et `SelectedSlot` (`selected_slot`, emplacement de profil actif de 1 à 3).
     - L'activation d'un profil depuis le menu met à jour `SelectedSlot` et sauvegarde immédiatement `UserConfig`; au démarrage, cette valeur est restaurée dans `PersistenceManager`.
-    - Le menu profil active un emplacement depuis tout le cadre ou depuis `ACTIVATE`, sans lancer de partie. `MERGE` est retiré du rendu et des tests tactiles tant que le mécanisme n'est pas débloqué.
+    - Le menu profil active un emplacement depuis tout le cadre sans lancer de partie; le bouton `LANCER`, centré horizontalement et verticalement dans sa zone, lance une partie sur cet emplacement et le persiste comme sélection active.
+    - Le bouton principal Aventure de l'écran titre charge l'emplacement persistamment sélectionné plutôt que le dernier emplacement modifié.
+    - `MERGE` est retiré du rendu et des tests tactiles tant que le mécanisme n'est pas débloqué.
     - Permet de conserver les réglages utilisateur indépendamment de la suppression des emplacements de sauvegarde de partie.
 
 

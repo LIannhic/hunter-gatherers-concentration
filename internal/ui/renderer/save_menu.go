@@ -155,17 +155,19 @@ func (m *SaveMenu) drawSlot(screen *ebiten.Image, id int) {
 	vector.FillRect(screen, float32(r.X), float32(r.Y), float32(r.W), float32(r.H), bgColor, true)
 	vector.StrokeRect(screen, float32(r.X), float32(r.Y), float32(r.W), float32(r.H), 2, borderColor, true)
 
-	// Sélection du profil actif sans lancer de partie (Aventure ou Arcade).
+	// Bouton de lancement de l'emplacement. La sélection seule reste assurée
+	// par le clic sur le cadre; ce bouton lance explicitement une partie.
 	sr := m.selectRects[id-1]
 	selBg := color.RGBA{50, 50, 60, 255}
-	selLabel := i18n.T("profile.select_slot")
+	selLabel := i18n.T("profile.launch")
 	if m.activeSlot == id {
 		selBg = color.RGBA{110, 80, 30, 255}
-		selLabel = i18n.T("profile.active_slot")
 	}
 	vector.FillRect(screen, float32(sr.X), float32(sr.Y), float32(sr.W), float32(sr.H), selBg, true)
 	vector.StrokeRect(screen, float32(sr.X), float32(sr.Y), float32(sr.W), float32(sr.H), 1, borderColor, true)
-	textutil.Draw(screen, selLabel, sr.X+10, sr.Y+12, color.White)
+	labelX := sr.X + (sr.W-textutil.MeasureWidth(selLabel))/2
+	labelY := sr.Y + (sr.H+10)/2
+	textutil.Draw(screen, selLabel, labelX, labelY, color.White)
 
 	if slotMeta == nil {
 		textutil.Draw(screen, fmt.Sprintf(i18n.T("profile.empty_slot"), id), r.X+20, r.Y+85, color.Gray{150})
@@ -272,10 +274,10 @@ func (m *SaveMenu) HandleClick(x, y int) SaveMenuAction {
 			}
 		}
 
-		// Sélectionner le profil actif sans lancer de partie ?
+		// Lancer une partie sur cet emplacement.
 		selr := m.selectRects[i-1]
 		if selr.Contains(x, y) {
-			return SaveMenuAction{Type: ActionSelectSlot, Slot: i}
+			return SaveMenuAction{Type: ActionLoad, Slot: i}
 		}
 
 		// Tout le cadre active le profil, sans charger ni lancer de partie.

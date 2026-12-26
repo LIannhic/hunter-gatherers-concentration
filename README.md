@@ -765,7 +765,8 @@ Distincte des parties jouées, la configuration générale conserve les préfér
 - **Desktop** : Stockée dans le fichier `./config.json` (à côté du dossier `./saves`).
 - **Web (WASM)** : Stockée dans le `LocalStorage` (`hgc_user_config`).
 - **Paramètres conservés** : `title_buttons_revealed` (état de révélation des boutons d'action sur l'écran titre), `language` (langue choisie), `tutorial_max_level` (niveau maximal débloqué dans le tutoriel, 1 à 12) et `selected_slot` (emplacement de profil actif, de 1 à 3).
-- **Sélection de profil** : cliquer sur un cadre de profil ou sur son bouton `ACTIVATE` active cet emplacement sans lancer de partie. Le choix est enregistré dans `config.json` / `LocalStorage` et restauré au démarrage.
+- **Sélection de profil** : cliquer sur un cadre de profil active cet emplacement sans lancer de partie. Le bouton `LANCER` (centré dans sa zone) lance une partie sur cet emplacement ; lorsqu'un autre emplacement est choisi depuis ce bouton, il devient également la sélection persistante. Le choix est enregistré dans `config.json` / `LocalStorage` et restauré au démarrage.
+- **Aventure depuis l'écran titre** : le bouton principal Aventure utilise l'emplacement sélectionné (et non automatiquement le dernier emplacement modifié).
 - **Bouton MERGE** : l'action n'est affichée que lorsque son mécanisme est débloqué par la condition de victoire configurée.
 - **Indépendance** : La suppression des sauvegardes de partie ne réinitialise pas la configuration générale, et inversement.
 

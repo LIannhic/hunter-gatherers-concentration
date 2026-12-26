@@ -6,7 +6,7 @@ import (
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/persistence"
 )
 
-func TestSaveMenuSelectSlotDoesNotLaunchGame(t *testing.T) {
+func TestSaveMenuLaunchButtonLoadsSelectedSlot(t *testing.T) {
 	m := NewSaveMenu()
 	data := persistence.NewSaveData(2)
 	data.Meta.VictoryCount = 3
@@ -16,15 +16,8 @@ func TestSaveMenuSelectSlotDoesNotLaunchGame(t *testing.T) {
 
 	sel := m.selectRects[1] // slot 2
 	action := m.HandleClick(sel.X+10, sel.Y+10)
-	if action.Type != ActionSelectSlot || action.Slot != 2 {
-		t.Fatalf("ActionSelectSlot(2) attendue, eu %+v", action)
-	}
-	m.SetActiveSlot(action.Slot)
-	if m.GetActiveSlot() != 2 {
-		t.Errorf("slot actif = %d, attendu 2", m.GetActiveSlot())
-	}
-	if m.IsVisible() != true {
-		t.Error("le menu doit rester ouvert (aucune partie lancée)")
+	if action.Type != ActionLoad || action.Slot != 2 {
+		t.Fatalf("ActionLoad(2) attendue depuis le bouton LANCER, eu %+v", action)
 	}
 }
 
