@@ -530,9 +530,12 @@ func (c *MergeTilesCommand) Execute() error {
 		// On retire l'autre entité
 		c.World.RemoveEntity(e2.GetID())
 
-		// Navigation : Une fusion compte pour 1 point
-		grid.MatchedTargetsCount += 1
-		c.World.IsNavigationOpen(c.GridID)
+		// Navigation : Une fusion de créature/ressource compte pour 1 point
+		// (les pièges n'entrent pas dans l'objectif de paires).
+		if e1.GetType() == entity.TypeCreature || e1.GetType() == entity.TypeResource {
+			grid.MatchedTargetsCount += 1
+			c.World.IsNavigationOpen(c.GridID)
+		}
 
 		// Notification de fusion
 		c.World.EventBus.Publish(event.NewTileMergedEvent(
@@ -577,6 +580,11 @@ func (c *MergeTilesCommand) Execute() error {
 				}
 			}
 		}
+
+		// Traite la file d'événements (notamment TileMerged) AVANT OnSuccess :
+		// en Arcade, la progression et le niveau de spawn doivent être à jour
+		// quand finishArcadeTurn décide du prochain lot de tuiles.
+		c.World.EventBus.ProcessQueue()
 
 		if c.OnSuccess != nil {
 			c.OnSuccess()

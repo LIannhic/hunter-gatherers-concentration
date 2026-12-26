@@ -42,11 +42,10 @@ func TestArcadeSpawnPreviewSurvivesTurnClosure(t *testing.T) {
 		t.Errorf("closeTurn(false) ne doit pas notifier le moteur, got %d appels", turnEndCalls)
 	}
 
-	// Level-up Arcade : les nouvelles paires démarrent un preview qui doit
-	// rester actif après la notification du moteur.
-	w.MatchesSinceLastLevel = 0
+	// Sécurité Arcade : aucune paire faisable -> les nouvelles paires démarrent
+	// un preview qui doit rester actif après la notification du moteur.
 	w.SpawnLevel = 2
-	h.finishArcadeTurn("g", true)
+	h.finishArcadeTurn("g")
 
 	if !engine.IsPreviewActive("g") {
 		t.Fatal("le preview des nouvelles paires doit être actif")
@@ -67,13 +66,12 @@ func TestArcadeSpawnPreviewSurvivesTurnClosure(t *testing.T) {
 	}
 }
 
-func TestFinishArcadeTurn_TrapPairDoesNotSpawn(t *testing.T) {
+func TestFinishArcadeTurn_TrapsExcludedFromFeasibility(t *testing.T) {
 	w := domain.NewWorld()
 	w.CreateGrid("g", 6, 6, board.BiomeDefault)
 	w.CurrentGridID = "g"
 	w.IsArcade = true
 	w.SpawnLevel = 1
-	w.MatchesSinceLastLevel = 0 // seuil atteint : un match normal déclencherait un spawn
 	t1, err := w.SpawnTrap("g", entity.Position{X: 0, Y: 0})
 	if err != nil {
 		t.Fatal(err)
@@ -83,27 +81,68 @@ func TestFinishArcadeTurn_TrapPairDoesNotSpawn(t *testing.T) {
 	}
 	t1.SetState(entity.Revealed)
 
+	if w.HasValidPair("g") {
+		t.Fatal("deux pièges ne constituent pas une paire faisable")
+	}
+
 	h := NewHandler(w, domain.NewAssocEngine())
 	h.SetRenderer(renderer.NewBoardRenderer(assets.NewManager()))
 	gameOver := false
 	h.OnGameOver = func() { gameOver = true }
 
-	// Paire de pièges : aucun spawn de nouvelles paires.
-	h.finishArcadeTurn("g", false)
-	if got := len(w.Entities.GetByType(entity.TypeTrap)); got != 2 {
-		t.Errorf("aucune tuile ne doit être spawnée après une paire de pièges, pièges=%d", got)
-	}
-	if got := w.Entities.Count(); got != 2 {
-		t.Errorf("entités attendues=2, eu %d", got)
+	// Aucune paire créature/ressource : le spawn de sécurité s'effectue.
+	h.finishArcadeTurn("g")
+	if !w.HasValidPair("g") {
+		t.Fatal("le spawn de sécurité doit fournir une paire faisable")
 	}
 	if gameOver {
-		t.Error("Game Over ne doit pas être déclenché (une paire de pièges reste valide)")
+		t.Error("Game Over ne doit pas être déclenché après un spawn réussi")
+	}
+	if got := len(w.Entities.GetByType(entity.TypeTrap)); got != 2 {
+		t.Errorf("les pièges existants doivent rester intacts, eu %d", got)
 	}
 
-	// Un match normal au même stade déclenche bien le spawn.
-	h.finishArcadeTurn("g", true)
-	if w.Entities.Count() <= 2 {
-		t.Errorf("un match normal doit déclencher le spawn, entités=%d", w.Entities.Count())
+	// Tant qu'une paire faisable existe, aucun nouveau spawn.
+	count := w.Entities.Count()
+	h.finishArcadeTurn("g")
+	if got := w.Entities.Count(); got != count {
+		t.Errorf("aucun spawn ne doit avoir lieu tant qu'une paire est faisable : %d -> %d", count, got)
+	}
+}
+
+func TestFinishArcadeTurn_RandomSpawnAfterFirstMergeLevelUp(t *testing.T) {
+	w := domain.NewWorld()
+	w.CreateGrid("g", 6, 6, board.BiomeDefault)
+	w.CurrentGridID = "g"
+	w.IsArcade = true
+	w.SpawnLevel = 2 // après la 1ère fusion : objectif atteint, niveau 1 -> 2
+
+	orphan, err := w.SpawnResource("g", "dreamberry", entity.Position{X: 0, Y: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphan.SetCumulationLevel(1)
+	orphan.AddTag("cumulated")
+	if w.HasValidPair("g") {
+		t.Fatal("un survivant Niv.1 isolé ne doit pas être considéré comme une paire faisable")
+	}
+
+	h := NewHandler(w, domain.NewAssocEngine())
+	h.finishArcadeTurn("g")
+
+	// Le level-up donne 2 paires aléatoires (4 tuiles), pas seulement les
+	// 2 tuiles du type de l'orphelin.
+	if got := w.Entities.Count(); got != 5 {
+		t.Fatalf("5 entités attendues (1 orphelin + 2 paires), eu %d", got)
+	}
+	if !w.HasValidPair("g") {
+		t.Error("le lot aléatoire doit contenir au moins une paire faisable")
+	}
+
+	// Tant qu'une paire faisable existe, aucun nouveau spawn.
+	h.finishArcadeTurn("g")
+	if got := w.Entities.Count(); got != 5 {
+		t.Errorf("aucun spawn tant qu'une paire est jouable : 5 -> %d", got)
 	}
 }
 
@@ -124,4 +163,25 @@ func countRevealedTiles(w *domain.World, gridID string) int {
 		}
 	}
 	return count
+}
+
+func TestFinishArcadeTurn_ManaZeroTriggersGameOver(t *testing.T) {
+	w := domain.NewWorld()
+	w.CreateGrid("g", 6, 6, board.BiomeDefault)
+	w.CurrentGridID = "g"
+	w.IsArcade = true
+	w.SpawnLevel = 1
+	w.Player.Stats.Mana = 0
+
+	h := NewHandler(w, domain.NewAssocEngine())
+	gameOver := false
+	h.OnGameOver = func() { gameOver = true }
+
+	h.finishArcadeTurn("g")
+	if !gameOver {
+		t.Error("mana à zéro en Arcade doit déclencher Game Over")
+	}
+	if got := w.Entities.Count(); got != 0 {
+		t.Errorf("aucune tuile ne doit apparaître après Game Over, eu %d", got)
+	}
 }

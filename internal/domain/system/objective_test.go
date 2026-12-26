@@ -157,6 +157,198 @@ func TestArcadeObjectiveIgnoresTrapPairs(t *testing.T) {
 	}
 }
 
+// simulateMerge reproduit l'effet d'une fusion réussie : 2 tuiles deviennent
+// 1 entité cumulée (le survivant n'est plus une tuile à résoudre).
+func simulateMerge(t *testing.T, w *World, gridID string) {
+	t.Helper()
+	var a, b entity.Entity
+	for _, e := range w.Entities.GetByType(entity.TypeResource) {
+		if e.GetGridID() != gridID || e.IsCumulated() || e.GetState()&entity.Matched != 0 {
+			continue
+		}
+		if a == nil {
+			a = e
+			continue
+		}
+		b = e
+		break
+	}
+	if a == nil || b == nil {
+		t.Fatal("pas assez de tuiles non cumulées pour simuler une fusion")
+	}
+	a.SetCumulationLevel(a.GetCumulationLevel() + 1)
+	a.AddTag("cumulated")
+	w.RemoveEntity(b.GetID())
+	grid, _ := w.GetGrid(gridID)
+	grid.MatchedTargetsCount++
+}
+
+func TestMergesOpenNavigationAtThreshold(t *testing.T) {
+	cases := []struct {
+		level  meta.DifficultyLevel
+		target int
+	}{
+		{meta.LevelEasy, 6},
+		{meta.LevelNormal, 7},
+		{meta.LevelHard, 8},
+		{meta.LevelInsane, 8},
+	}
+	for _, tc := range cases {
+		t.Run(string(tc.level), func(t *testing.T) {
+			w := NewWorld()
+			w.Difficulty = meta.GetSettings(tc.level)
+			w.CreateGrid("g", 6, 3, board.BiomeDefault)
+			w.CurrentGridID = "g"
+			for i := 0; i < 18; i++ {
+				if _, err := w.SpawnResource("g", "dreamberry", entity.Position{X: i % 6, Y: i / 6}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w.InitObjectivePairTarget("g")
+			if target, _ := w.RequiredPairsForNavigation("g"); target != tc.target {
+				t.Fatalf("seuil initial %d attendu, eu %d", tc.target, target)
+			}
+
+			for k := 1; k < tc.target; k++ {
+				simulateMerge(t, w, "g")
+				if w.IsNavigationOpen("g") {
+					t.Fatalf("navigation ouverte prématurément après %d fusions (seuil %d)", k, tc.target)
+				}
+			}
+			simulateMerge(t, w, "g")
+			if !w.IsNavigationOpen("g") {
+				t.Fatalf("navigation devrait être ouverte après %d fusions", tc.target)
+			}
+
+			// Le seuil figé reste stable à la réentrée dans la zone malgré les entités cumulées.
+			w.SetCurrentGridFrom("g", entity.DirNorth)
+			if target, done := w.RequiredPairsForNavigation("g"); target != tc.target || done != tc.target {
+				t.Errorf("à la réentrée : %d/%d attendu, eu %d/%d", tc.target, tc.target, target, done)
+			}
+			if !w.IsNavigationOpen("g") {
+				t.Error("navigation devrait rester ouverte à la réentrée")
+			}
+		})
+	}
+}
+
+// mergeByTypeAndLevel simule une fusion de 2 entités du même MatchID et du même
+// niveau de cumul (Niv.0->1 comme Niv.1->2).
+func mergeByTypeAndLevel(t *testing.T, w *World, gridID, matchID string, level int) {
+	t.Helper()
+	var a, b entity.Entity
+	for _, e := range w.Entities.GetAllActive() {
+		if e.GetGridID() != gridID || e.GetMatchID() != matchID || e.GetCumulationLevel() != level {
+			continue
+		}
+		if a == nil {
+			a = e
+			continue
+		}
+		b = e
+		break
+	}
+	if a == nil || b == nil {
+		t.Fatalf("pas assez de tuiles %s Niv.%d pour fusionner", matchID, level)
+	}
+	a.SetCumulationLevel(level + 1)
+	a.AddTag("cumulated")
+	w.RemoveEntity(b.GetID())
+	grid, _ := w.GetGrid(gridID)
+	grid.MatchedTargetsCount++
+}
+
+func TestMergesOnlyOpenAtFrozenObjectiveDespitePropagation(t *testing.T) {
+	// Reproduit zone_2 : Normal, 12 tuiles → objectif figé 5 paires.
+	w := NewWorld()
+	w.Difficulty = meta.GetSettings(meta.LevelNormal)
+	grid := w.CreateGrid("zone_2", 4, 3, board.BiomeDefault)
+	w.CurrentGridID = "zone_2"
+	for i := 0; i < 12; i++ {
+		if _, err := w.SpawnResource("zone_2", "dreamberry", entity.Position{X: i % 4, Y: i / 4}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.InitObjectivePairTarget("zone_2")
+	if target, _ := w.RequiredPairsForNavigation("zone_2"); target != 5 {
+		t.Fatalf("objectif 5 attendu, eu %d", target)
+	}
+
+	// 4 fusions Niv.0 -> 1.
+	for k := 1; k <= 4; k++ {
+		mergeByTypeAndLevel(t, w, "zone_2", "dreamberry", 0)
+		if w.IsNavigationOpen("zone_2") {
+			t.Fatalf("navigation ouverte prématurément après %d fusions", k)
+		}
+	}
+
+	// Propagation de 4 ressources stériles sur les cases libérées.
+	propagated := 0
+	for y := 0; y < grid.Height; y++ {
+		for x := 0; x < grid.Width; x++ {
+			pos := board.Position{X: x, Y: y}
+			plot, _ := grid.Get(pos)
+			if len(plot.EntitiesID) == 0 {
+				if _, err := w.SpawnResource("zone_2", "dreamberry", entity.Position(pos)); err != nil {
+					t.Fatal(err)
+				}
+				propagated++
+			}
+		}
+	}
+	if propagated != 4 {
+		t.Fatalf("4 cases libres attendues pour la propagation, eu %d", propagated)
+	}
+	// L'objectif reste figé à l'entrée malgré la propagation (aucun recalcul).
+	if target, done := w.RequiredPairsForNavigation("zone_2"); target != 5 || done != 4 {
+		t.Errorf("objectif figé 5 / 4 paires faites attendu après propagation, eu %d/%d", target, done)
+	}
+	if w.IsNavigationOpen("zone_2") {
+		t.Fatal("la propagation ne doit pas ouvrir la navigation")
+	}
+
+	// 5e paire : fusion de deux cumulés Niv.1 -> 2. Ouverture exactement à 5/5.
+	mergeByTypeAndLevel(t, w, "zone_2", "dreamberry", 1)
+	if target, done := w.RequiredPairsForNavigation("zone_2"); target != 5 || done != 5 {
+		t.Fatalf("5/5 attendu, eu %d/%d", done, target)
+	}
+	if !w.IsNavigationOpen("zone_2") {
+		t.Fatal("navigation devrait être ouverte à 5/5 paires faites (matchs + fusions)")
+	}
+}
+
+func TestMatchesAndMergesShareNavigationThreshold(t *testing.T) {
+	w := NewWorld()
+	w.Difficulty = meta.GetSettings(meta.LevelNormal) // seuil 7 pour 18 entités
+	w.CreateGrid("g", 6, 3, board.BiomeDefault)
+	w.CurrentGridID = "g"
+	for i := 0; i < 18; i++ {
+		if _, err := w.SpawnResource("g", "dreamberry", entity.Position{X: i % 6, Y: i / 6}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.InitObjectivePairTarget("g")
+	grid, _ := w.GetGrid("g")
+
+	// 4 appairages (8 tuiles retirées) + 2 fusions (2 tuiles retirées, 2 survivants cumulés).
+	for i := 0; i < 4; i++ {
+		w.RemoveEntity(w.Entities.GetByType(entity.TypeResource)[0].GetID())
+		w.RemoveEntity(w.Entities.GetByType(entity.TypeResource)[0].GetID())
+		grid.MatchedTargetsCount++
+	}
+	for i := 0; i < 2; i++ {
+		simulateMerge(t, w, "g")
+	}
+	if grid.MatchedTargetsCount != 6 || w.IsNavigationOpen("g") {
+		t.Fatalf("6 paires mixtes doivent laisser la navigation fermée (done=%d)", grid.MatchedTargetsCount)
+	}
+
+	simulateMerge(t, w, "g")
+	if grid.MatchedTargetsCount != 7 || !w.IsNavigationOpen("g") {
+		t.Fatalf("7 paires mixtes doivent ouvrir la navigation (done=%d)", grid.MatchedTargetsCount)
+	}
+}
+
 func countPairable(w *World, gridID string) int {
 	n := 0
 	for _, e := range w.Entities.GetAllActive() {

@@ -56,7 +56,10 @@ func (w *World) FindAvailable3x3DeploymentArea(gridID string) (board.Position, b
 	return board.Position{}, false
 }
 
-// findBest3x3DeploymentArea cherche une zone 3x3 avec un score optimal (moins d'obstructions)
+// findBest3x3DeploymentArea cherche la zone 3x3 sans structure qui génère le
+// moins de dégâts (aucune entité ni obstruction si possible). Chaque entité ou
+// obstruction dans la zone déclenche le Rêve Brisé (5 dégâts + taxe butin),
+// donc on minimise leur nombre total avant de choisir le centre.
 func (w *World) findBest3x3DeploymentArea(gridID string) (board.Position, bool) {
 	grid, ok := w.GetGrid(gridID)
 	if !ok || grid.Width < 3 || grid.Height < 3 {
@@ -90,9 +93,7 @@ func (w *World) findBest3x3DeploymentArea(gridID string) (board.Position, bool) 
 					if hasStructure {
 						break
 					}
-					if len(plot.EntitiesID) > 0 {
-						score += 1
-					}
+					score += 10 * len(plot.EntitiesID)
 				}
 				if hasStructure {
 					break
@@ -276,14 +277,16 @@ func (w *World) DeployPortablePortalAt(gridID string, center board.Position) (en
 
 	forced := false
 	if center.X < 0 || center.Y < 0 {
-		center, ok = w.FindAvailable3x3DeploymentArea(gridID)
+		// Déploiement automatique : on privilégie toujours la zone 3x3 la moins
+		// coûteuse (0 entité, 0 obstruction), pas la première zone sans structure.
+		center, ok = w.findBest3x3DeploymentArea(gridID)
 		if !ok {
-			forced = true
-			center, ok = w.findBest3x3DeploymentArea(gridID)
-			if !ok {
-				return nil, errors.New("impossible de trouver une zone 3x3 pour le portail portable")
-			}
+			center, ok = w.FindAvailable3x3DeploymentArea(gridID)
 		}
+		if !ok {
+			return nil, errors.New("impossible de trouver une zone 3x3 pour le portail portable")
+		}
+		forced = !w.is3x3DeploymentAreaClear(grid, center) || w.hasEntitiesIn3x3Area(grid, center)
 	} else {
 		if !w.isValid3x3DeploymentCenter(grid, center) {
 			return nil, errors.New("zone de déploiement invalide")
@@ -308,9 +311,11 @@ func (w *World) DeployPortablePortalAt(gridID string, center board.Position) (en
 	}
 
 	w.RemovePortablePortal()
-	w.applyPortablePortalLootTax()
 
 	if forced {
+		// Rêve Brisé (5 dégâts) et taxe butin 50% uniquement si la zone
+		// détruite contenait des entités ou obstructions.
+		w.applyPortablePortalLootTax()
 		w.applyDreamBreachPenalty()
 	}
 

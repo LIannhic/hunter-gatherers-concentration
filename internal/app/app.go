@@ -631,7 +631,7 @@ func (app *Application) setupCallbacks() {
 	}
 
 	app.Input.OnGameOver = func() {
-		fmt.Println("[STATE] GAME OVER - Arcade (No pairs left)")
+		fmt.Println("[STATE] GAME OVER - Arcade")
 		app.submitScoreAndCloseSession("Défaite")
 		app.SetState(domain.StateGameOver)
 	}
@@ -733,40 +733,45 @@ func (app *Application) setupDebugCallbacks() {
 	}
 }
 
+// recordArcadePair comptabilise une paire réussie (match ou fusion, pièges
+// exclus) dans la progression Arcade. Les nouvelles tuiles n'apparaissent pas
+// sur ce compteur mais uniquement lorsqu'il ne reste plus de paire faisable.
+func (app *Application) recordArcadePair() {
+	if !app.World.IsArcade {
+		return
+	}
+	app.World.MatchesSinceLastLevel++
+	fmt.Printf("[ARCADE] Paire ! %d/%d pour niveau %d\n",
+		app.World.MatchesSinceLastLevel, app.World.SpawnLevel, app.World.SpawnLevel+1)
+
+	if app.World.SpawnLevel < 18 && app.World.MatchesSinceLastLevel >= app.World.SpawnLevel {
+		app.World.SpawnLevel++
+		app.World.MatchesSinceLastLevel = 0
+		fmt.Printf("[ARCADE] OBJECTIF ATTEINT -> SpawnLevel passe à %d. Compteur remis à 0.\n", app.World.SpawnLevel)
+	}
+}
+
 // setupEventSubscriptions connecte l'EventBus aux animations graphiques du Renderer.
 func (app *Application) setupEventSubscriptions() {
 	app.World.EventBus.SubscribeFunc(event.TileMatched, func(e event.Event) {
-		// Une paire de pièges ne progresse pas dans l'Arcade et ne déclenche
-		// pas l'apparition de nouvelles paires.
+		// Une paire de pièges ne progresse pas dans l'Arcade.
 		if domain.IsTrapMatchEvent(e) {
 			return
 		}
 		app.World.Player.GainExperience(10)
-
-		if app.World.IsArcade {
-			gridID, _ := e.Payload["grid_id"].(string)
-			if gridID != "" {
-				app.World.MatchesSinceLastLevel++
-				fmt.Printf("[ARCADE] Match ! %d/%d pour niveau %d\n", app.World.MatchesSinceLastLevel, app.World.SpawnLevel, app.World.SpawnLevel+1)
-
-				if app.World.SpawnLevel < 18 && app.World.MatchesSinceLastLevel >= app.World.SpawnLevel {
-					app.World.SpawnLevel++
-					app.World.MatchesSinceLastLevel = 0
-					fmt.Printf("[ARCADE] OBJECTIF ATTEINT -> SpawnLevel passe à %d. Compteur remis à 0.\n", app.World.SpawnLevel)
-				}
-			}
-		}
+		app.recordArcadePair()
 	})
 
 	app.World.EventBus.SubscribeFunc(event.TileMerged, func(e event.Event) {
-		if app.World.IsArcade {
-			gridID, _ := e.Payload["grid_id"].(string)
-			if gridID != "" {
-				// Pour les fusions, on ne compte pas cela comme un "match" final pour le level up
-				// afin d'éviter les doubles incréments ou la confusion.
-				// On vérifie juste si le jeu peut continuer.
-			}
+		// Une fusion compte comme une paire au même titre qu'un appairage.
+		gridID, _ := e.Payload["grid_id"].(string)
+		if gridID == "" {
+			return
 		}
+		if entType, ok := e.Payload["entity_type"].(entity.Type); ok && entType == entity.TypeTrap {
+			return
+		}
+		app.recordArcadePair()
 	})
 
 	// Déploiement du portail portable = fuite (pour la légende du score Game Jolt).
@@ -1074,7 +1079,8 @@ func (app *Application) updatePlaying() error {
 	// Met à jour les messages HUD après le ProcessQueue pour traiter les événements fraîchement dispatchés
 	app.HUD.UpdateMessageAreas()
 
-	if !app.World.Player.IsAlive() || app.World.Player.Stats.Sanity <= 0 || app.World.Player.Stats.Mana < 0 {
+	if !app.World.Player.IsAlive() || app.World.Player.Stats.Sanity <= 0 || app.World.Player.Stats.Mana < 0 ||
+		(app.World.IsArcade && app.World.Player.Stats.Mana <= 0) {
 		fmt.Println("[STATE] GAME OVER - Statistiques épuisées")
 
 		app.submitScoreAndCloseSession("Défaite")
@@ -1095,7 +1101,18 @@ func (app *Application) updatePlaying() error {
 
 		if app.HUD.HandleClick(mx, my) {
 			newSelectedIdx := app.HUD.GetSelectedLootIndex()
-			app.Input.SetPortablePortalMode(app.HUD.IsPortablePortalSelected())
+
+			// En Aventure, la sélection du portail portable déclenche
+			// automatiquement le déploiement sur la zone 3x3 la moins coûteuse.
+			if app.HUD.IsPortablePortalSelected() {
+				app.Input.SetPortablePortalMode(false)
+				if err := app.Input.AutoDeployPortablePortal(app.World.CurrentGridID); err != nil {
+					fmt.Printf("[ERROR] Impossible de déployer le portail portable : %v\n", err)
+				}
+				app.HUD.ClearActiveLootSelection()
+				_ = app.Input.Update() // Enregistre le début de geste (isolation du X)
+				return nil
+			}
 			if newSelectedIdx >= 0 {
 				if selectedItem := app.HUD.GetSelectedLootItem(); selectedItem != nil {
 					app.DebugWindow.SetKnowledgeSource(selectedItem.SourceID, selectedItem.GetCumulationLevel())
@@ -1104,14 +1121,6 @@ func (app *Application) updatePlaying() error {
 
 			if prevSelectedIdx == newSelectedIdx && newSelectedIdx != -1 {
 				selectedItem := app.HUD.GetSelectedLootItem()
-
-				// Recliquer sur un portail portable désactive le mode déploiement
-				if selectedItem != nil && selectedItem.SourceID == player.PortablePortalItemSourceID {
-					app.HUD.ClearActiveLootSelection()
-					app.Input.SetPortablePortalMode(false)
-					_ = app.Input.Update() // Enregistre le début de geste (isolation du X)
-					return nil
-				}
 
 				if selectedItem != nil {
 					inventoryIdx := -1

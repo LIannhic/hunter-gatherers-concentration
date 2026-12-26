@@ -211,13 +211,16 @@ func NewHandler(world *domain.World, assocEng *domain.AssocEngine) *Handler {
 			}
 
 			// On déscelle les sorties qui sont dans un état "ouvert" (Matched ou Revealed)
+			var openedDirs []string
 			for d := entity.DirNorth; d <= entity.DirWest; d++ {
 				states := grid.ExitsState[d]
 				// Si une des tuiles de la sortie est déjà "active" (pas cachée et bloquée), on anime
 				if states[0]&entity.Matched != 0 || states[0]&entity.Revealed != 0 {
+					openedDirs = append(openedDirs, board.DirectionToName(d))
 					h.triggerSealingAnimation(gridID, d, false)
 				}
 			}
+			fmt.Printf("[NAVIGATION] Ouverture des plateaux sur %s : %v\n", gridID, openedDirs)
 		})
 
 		world.EventBus.SubscribeFunc(event.NavigationClosed, func(e event.Event) {
@@ -1280,6 +1283,9 @@ func (h *Handler) discardRevealedTrap(gridID string, pos board.Position) {
 // redevient indéterminée (nil) : il est présent sur le tapis mais sans position de jeu forcée.
 func (h *Handler) endTurn() {
 	h.closeTurn(true)
+	if h.world.IsArcade {
+		h.finishArcadeTurn(h.world.CurrentGridID)
+	}
 }
 
 // closeTurn termine la partie "UI/état" d'un tour. Le paramètre notify permet
@@ -1306,17 +1312,24 @@ func (h *Handler) closeTurn(notify bool) {
 	h.isMovedThisTurn = false
 }
 
-// finishArcadeTurn gère le spawn progressif et la détection de fin de partie
-// après la clôture UI d'un tour Arcade (Engine.Update n'est pas encore appelé).
-func (h *Handler) finishArcadeTurn(gridID string, allowSpawn bool) {
-	// On ne spawn de nouvelles paires QUE si l'objectif vient d'être atteint
-	// (le compteur a été remis à 0 par app.go via ProcessQueue juste avant)
-	// et que le match ne portait pas sur une paire de pièges.
-	if allowSpawn && h.world.MatchesSinceLastLevel == 0 {
-		h.world.SpawnPairs(gridID, h.world.SpawnLevel)
+// finishArcadeTurn applique la sécurité de faisabilité des paires en Arcade :
+// aucune nouvelle tuile n'apparaît tant qu'une paire légale (match ou fusion,
+// pièges exclus) reste jouable ; dès qu'il n'y en a plus, un lot de paires est
+// généré (avec résolution prioritaire des survivants cumulés orphelins).
+// Si le plateau reste sans paire jouable après ce lot, la partie est terminée.
+func (h *Handler) finishArcadeTurn(gridID string) {
+	// En Arcade, sans mana le joueur ne peut plus former de paire (Match = 1 mana).
+	if h.world.IsArcade && h.world.Player.Stats.Mana <= 0 {
+		fmt.Println("[ARCADE] Mana épuisé - Game Over")
+		if h.OnGameOver != nil {
+			h.OnGameOver()
+		}
+		return
 	}
-
-	// On vérifie s'il reste des paires possibles APRÈS le spawn éventuel
+	if h.world.HasValidPair(gridID) {
+		return
+	}
+	h.world.SpawnPairs(gridID, h.world.SpawnLevel)
 	if !h.world.HasValidPair(gridID) {
 		fmt.Println("[ARCADE] Plus de paire possible après traitement - Game Over")
 		if h.OnGameOver != nil {
@@ -1556,7 +1569,7 @@ func (h *Handler) processMergeAttempt() {
 			// ne doit pas être annulé par endTurn().
 			h.closeTurn(false)
 			if h.world.IsArcade {
-				h.finishArcadeTurn(gridID, true)
+				h.finishArcadeTurn(gridID)
 			}
 			if h.OnTurnEnd != nil {
 				h.OnTurnEnd()
@@ -1656,8 +1669,7 @@ func (h *Handler) processMatchAttempt() {
 			// ne doit pas être annulé par endTurn().
 			h.closeTurn(false)
 			if h.world.IsArcade {
-				trapPair := e1.GetType() == entity.TypeTrap && e2.GetType() == entity.TypeTrap
-				h.finishArcadeTurn(gridID1, !trapPair)
+				h.finishArcadeTurn(gridID1)
 			}
 			if h.OnTurnEnd != nil {
 				h.OnTurnEnd()
@@ -2269,6 +2281,27 @@ func (h *Handler) computeExitTileActionState(dir entity.Direction, index int) Ti
 func (h *Handler) ClearSelection() {
 	h.selectedTile = nil
 	h.selectedGridID = ""
+}
+
+// AutoDeployPortablePortal déploie immédiatement le portail portable sur la
+// zone 3x3 la moins coûteuse de la grille courante (aucune entité si possible)
+// et lance le compte à rebours d'extraction.
+func (h *Handler) AutoDeployPortablePortal(gridID string) error {
+	if gridID == "" {
+		gridID = h.world.CurrentGridID
+	}
+	cmd := &usecase.UsePortablePortalCommand{
+		World:  h.world,
+		GridID: gridID,
+		Center: board.Position{X: -1, Y: -1}, // déploiement automatique optimal
+	}
+	if err := cmd.Execute(); err != nil {
+		return err
+	}
+	h.portablePortalMode = false
+	h.StartVictoryTimer(5.0)
+	fmt.Println("[SUCCESS] Portail portable déployé automatiquement. Démarrage du timer de victoire.")
+	return nil
 }
 
 func (h *Handler) SetPortablePortalMode(active bool) {

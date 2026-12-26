@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/board"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/entity"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/player"
 )
 
@@ -115,5 +116,60 @@ func TestDeployPortablePortal_NoItem(t *testing.T) {
 	_, err := w.DeployPortablePortal(gridID)
 	if err == nil {
 		t.Error("Le déploiement aurait dû échouer car le joueur n'a pas de portail")
+	}
+}
+
+func TestDeployPortablePortal_ChoosesLeastDamagingArea(t *testing.T) {
+	w := NewWorld()
+	gridID := "least_damage"
+	w.CreateGrid(gridID, 6, 6, board.BiomeDefault)
+	grid, _ := w.GetGrid(gridID)
+
+	// La première zone 3x3 (centre 1,1) contient des entités : l'ancien
+	// FindAvailable3x3DeploymentArea la choisissait et infligeait 5 dégâts + taxe.
+	if _, err := w.SpawnResource(gridID, "dreamberry", entity.Position{X: 0, Y: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.SpawnResource(gridID, "dreamberry", entity.Position{X: 1, Y: 1}); err != nil {
+		t.Fatal(err)
+	}
+	// Une zone vide existe en bas à droite (centre 4,4).
+	for _, pos := range []board.Position{{X: 3, Y: 3}, {X: 4, Y: 4}, {X: 5, Y: 5}} {
+		plot, _ := grid.Get(pos)
+		if len(plot.EntitiesID) != 0 {
+			t.Fatalf("zone attendue vide en %v", pos)
+		}
+	}
+
+	_ = w.AddLootItem(player.NewPortablePortalItem(0))
+	_ = w.AddLootItem(player.NewPortablePortalItem(1))
+	_ = w.AddLootItem(player.NewPortablePortalItem(2))
+	initialHealth := w.Player.Stats.Health
+
+	portal, err := w.DeployPortablePortal(gridID)
+	if err != nil {
+		t.Fatalf("déploiement automatique échoué : %v", err)
+	}
+	if portal.GetPosition() == (entity.Position{X: 1, Y: 1}) {
+		t.Errorf("la zone contenant des entités (1,1) ne doit pas être choisie")
+	}
+	// La zone retenue doit être réellement vide (coût 0, aucun dégât).
+	center := portal.GetPosition()
+	for dy := -1; dy <= 1; dy++ {
+		for dx := -1; dx <= 1; dx++ {
+			if dx == 0 && dy == 0 {
+				continue // le portail vient d'y être déployé
+			}
+			plot, err := grid.Get(board.Position{X: center.X + dx, Y: center.Y + dy})
+			if err == nil && (len(plot.EntitiesID) > 0 || plot.Modifier.Obstructed) {
+				t.Errorf("case non vide dans la zone choisie : %v", plot.Position)
+			}
+		}
+	}
+	if w.Player.Stats.Health != initialHealth {
+		t.Errorf("aucun dégât attendu, vie %d -> %d", initialHealth, w.Player.Stats.Health)
+	}
+	if got := w.Player.Inventory.GetTotalItems(); got != 2 {
+		t.Errorf("seul le portail consommé doit être retiré (2 items), eu %d", got)
 	}
 }

@@ -8,6 +8,37 @@ import (
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/entity"
 )
 
+// pairGroupKey identifie un groupe d'entités associables : même type d'association
+// et même niveau de cumul (contrainte imposée par AssocEngine.TryAssociate).
+type pairGroupKey struct {
+	matchID string
+	level   int
+}
+
+// topPairableEntities retourne les entités créature/ressource au sommet des
+// parcelles d'une grille, susceptibles d'être appairées ou fusionnées.
+func (w *World) topPairableEntities(gridID string) []entity.Entity {
+	grid, ok := w.GetGrid(gridID)
+	if !ok {
+		return nil
+	}
+	var ents []entity.Entity
+	for _, plot := range grid.Plots {
+		if len(plot.EntitiesID) == 0 {
+			continue
+		}
+		topID := plot.EntitiesID[len(plot.EntitiesID)-1]
+		ent, ok := w.Entities.Get(entity.ID(topID))
+		if !ok || !ent.IsActive() || ent.GetState()&entity.Matched != 0 {
+			continue
+		}
+		if ent.GetType() == entity.TypeCreature || ent.GetType() == entity.TypeResource {
+			ents = append(ents, ent)
+		}
+	}
+	return ents
+}
+
 type gridEntity struct {
 	name       string
 	isCreature bool
@@ -169,7 +200,9 @@ func buildArcadePool() []gridEntity {
 	return pool
 }
 
-// SpawnPairs place des paires d'entités sur les positions vides d'un grid.
+// SpawnPairs place au hasard des paires d'entités distinctes sur les positions
+// vides d'un grid, sans apparition partielle. Le hasard seul détermine les types
+// apparus : un survivant cumulé orphelin n'est pas favorisé.
 // Retourne le nombre de paires effectivement spawnées.
 func (w *World) SpawnPairs(gridID string, pairCount int) int {
 	grid, ok := w.GetGrid(gridID)
@@ -183,7 +216,7 @@ func (w *World) SpawnPairs(gridID string, pairCount int) int {
 	// d'agressivité conservé) et retrouvera une position à son prochain clic.
 	w.ClearPlayerPosition()
 
-	// Collecte les positions vides
+	// Collecte les positions vides disponibles.
 	var positions []entity.Position
 	for y := 0; y < grid.Height; y++ {
 		for x := 0; x < grid.Width; x++ {
@@ -204,6 +237,7 @@ func (w *World) SpawnPairs(gridID string, pairCount int) int {
 	posIdx := 0
 	spawnedTiles := make([]board.Position, 0, pairCount*2)
 
+	// Paires aléatoires distinctes jusqu'à pairCount.
 	for spawned < pairCount && posIdx+1 < len(positions) {
 		if len(pool) == 0 {
 			pool = buildArcadePool()
@@ -268,34 +302,20 @@ func (w *World) SpawnPairs(gridID string, pairCount int) int {
 	return spawned
 }
 
-// HasValidPair vérifie qu'il existe au moins une paire d'entités matchables sur le grid.
+// HasValidPair vérifie qu'il existe au moins une paire légale (appairage ou
+// fusion) parmi les créatures/ressources de la grille : 2 entités au sommet de
+// parcelles distinctes avec le même MatchID et le même CumulationLevel.
+// Les pièges sont exclus de ce calcul.
 func (w *World) HasValidPair(gridID string) bool {
-	grid, ok := w.GetGrid(gridID)
-	if !ok {
-		return false
-	}
-
-	// Compte les MatchID présents
-	matchCounts := make(map[string]int)
-	for _, plot := range grid.Plots {
-		if len(plot.EntitiesID) == 0 {
-			continue
-		}
-		topID := plot.EntitiesID[len(plot.EntitiesID)-1]
-		ent, ok := w.Entities.Get(entity.ID(topID))
-		if !ok {
-			continue
-		}
-		if ent.GetType() != entity.TypeResource && ent.GetType() != entity.TypeCreature && ent.GetType() != entity.TypeTrap {
-			continue
-		}
+	counts := make(map[pairGroupKey]int)
+	for _, ent := range w.topPairableEntities(gridID) {
 		matchID := ent.GetMatchID()
-		if matchID != "" {
-			matchCounts[matchID]++
+		if matchID == "" {
+			continue
 		}
+		counts[pairGroupKey{matchID: matchID, level: ent.GetCumulationLevel()}]++
 	}
-
-	for _, count := range matchCounts {
+	for _, count := range counts {
 		if count >= 2 {
 			return true
 		}

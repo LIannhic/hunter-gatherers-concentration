@@ -26,6 +26,115 @@ func TestSpawnPairsClearsPlayerPosition(t *testing.T) {
 	}
 }
 
+func TestHasValidPairRespectsCumulationLevelAndExcludesTraps(t *testing.T) {
+	w := NewWorld()
+	w.CreateGrid("g", 4, 4, board.BiomeDefault)
+	w.CurrentGridID = "g"
+
+	if _, err := w.SpawnTrap("g", entity.Position{X: 0, Y: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.SpawnTrap("g", entity.Position{X: 1, Y: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if w.HasValidPair("g") {
+		t.Error("deux pièges ne doivent pas former une paire faisable")
+	}
+
+	a, err := w.SpawnResource("g", "dreamberry", entity.Position{X: 0, Y: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := w.SpawnResource("g", "dreamberry", entity.Position{X: 1, Y: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !w.HasValidPair("g") {
+		t.Fatal("deux ressources Niv.0 identiques doivent former une paire faisable")
+	}
+
+	b.SetCumulationLevel(1)
+	b.AddTag("cumulated")
+	if w.HasValidPair("g") {
+		t.Error("Niv.0 + Niv.1 du même type ne sont pas associables")
+	}
+
+	c, err := w.SpawnResource("g", "dreamberry", entity.Position{X: 2, Y: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !w.HasValidPair("g") {
+		t.Fatal("deux tuiles Niv.0 identiques doivent rester faisables")
+	}
+
+	// Isole le Niv.1 puis forme une paire Niv.1 : seul le niveau compte.
+	w.RemoveEntity(a.GetID())
+	w.RemoveEntity(c.GetID())
+	d, err := w.SpawnResource("g", "dreamberry", entity.Position{X: 3, Y: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.SetCumulationLevel(1)
+	d.AddTag("cumulated")
+	if !w.HasValidPair("g") {
+		t.Fatal("deux entités Niv.1 du même type doivent former une paire faisable")
+	}
+}
+
+func TestSpawnPairsDoesNotFavorCumulatedOrphan(t *testing.T) {
+	w := NewWorld()
+	w.CreateGrid("g", 6, 6, board.BiomeDefault)
+	w.CurrentGridID = "g"
+	w.IsArcade = true
+	engine := NewEngine(w)
+	w.SpawnLevel = 2
+
+	orphan, err := w.SpawnCreature("g", "shadowstalker", entity.Position{X: 0, Y: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphan.SetCumulationLevel(1)
+	orphan.AddTag("cumulated")
+
+	got := w.SpawnPairs("g", 2)
+	if got != 2 {
+		t.Fatalf("2 paires attendues, eu %d", got)
+	}
+	if len(w.LastSpawnedTiles) != 4 {
+		t.Fatalf("4 tuiles attendues, eu %d", len(w.LastSpawnedTiles))
+	}
+	if !engine.IsPreviewActive("g") {
+		t.Error("les tuiles doivent être prévisualisées")
+	}
+	if orphan.GetCumulationLevel() != 1 {
+		t.Error("l'orphelin cumulé doit rester inchangé")
+	}
+
+	// Les 4 tuiles forment 2 paires aléatoires Niv.0 de types distincts,
+	// sans garantie d'appartenir au type de l'orphelin.
+	counts := make(map[string]int)
+	for _, e := range w.Entities.GetAllActive() {
+		if e.GetID() == orphan.GetID() {
+			continue
+		}
+		if e.GetCumulationLevel() != 0 {
+			t.Errorf("tuile spawnée Niv.0 attendue, eu Niv.%d", e.GetCumulationLevel())
+		}
+		counts[e.GetMatchID()]++
+	}
+	if len(counts) != 2 {
+		t.Fatalf("2 types distincts attendus, eu %d (%v)", len(counts), counts)
+	}
+	for matchID, n := range counts {
+		if n != 2 {
+			t.Errorf("2 tuiles du même type %s attendues, eu %d", matchID, n)
+		}
+	}
+	if !w.HasValidPair("g") {
+		t.Error("les paires aléatoires doivent être jouables")
+	}
+}
+
 func TestArcadePoolExcludesTraps(t *testing.T) {
 	pool := buildArcadePool()
 	if len(pool) != 17 {
