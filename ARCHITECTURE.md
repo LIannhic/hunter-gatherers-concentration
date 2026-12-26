@@ -390,8 +390,8 @@ Le mode Arcade est un mode de test rapide qui utilise une grille unique de type 
 #### Fonctionnalités
 - **Pool étendu** : Toutes les créatures et ressources exclusives de tous les biomes (Forest, Cave, Swamp, Desert) sont incluses, soit **17 types** au total (9 créatures + 8 ressources, pièges exclus).
 - **Isolation de la difficulté** : `Application.saveableDifficulty()` renvoie `""` en Arcade (aucun `SaveCurrentGame` / `HandleDeath`), `StartArcadeGame()` et le bouton Arcade effacent `tempDifficulty`, F1–F4 (`Handler.setDifficulty`) et la section difficulté F12 sont ignorés quand `IsArcade`, et `ReturnToMenu()` restaure sans écriture la difficulté du profil Aventure.
-- **Progressive Spawn** : Le mode commence avec **1 paire** initiale. Chaque match ou merge ajoute **+2 paires** supplémentaires.
-- **Détection d'impossibilité** : Si aucune paire valide n'existe dans la grille, le jeu se termine immédiatement (Game Over).
+- **Progressive Spawn** : Le mode commence avec **1 paire** initiale. Ensuite, aucune nouvelle tuile n'apparaît **tant qu'une paire légale (match ou fusion) existe** (pièges exclus) ; dès qu'il n'y en a plus, `finishArcadeTurn` déclenche `SpawnPairs(gridID, SpawnLevel)` avec un tirage aléatoire de paires distinctes (17 types, sans favoriser le type d'un survivant cumulé), puis revérifie la faisabilité. Les matchs **et** les fusions comptent comme des paires dans `MatchesSinceLastLevel` / montée de `SpawnLevel` (`TileMerged` est traité par `EventBus.ProcessQueue()` avant `OnSuccess`, comme `TileMatched`).
+- **Détection d'impossibilité** : `HasValidPair` regroupe les entités créature/ressource par **`(MatchID, CumulationLevel)`** (appairage ou fusion légal, pièges exclus). Si aucune paire n'est possible après le spawn de sécurité (grille pleine) ou si le **mana tombe à zéro** (le joueur ne peut plus former de paire), la partie se termine immédiatement (Game Over). `IsNavigationOpen` retourne `false` en Arcade (aucun plateau de navigation, aucun log `[NAVIGATION]`).
 - **Prévisualisation des nouvelles tuiles** : `SpawnPairs()` enregistre les positions dans `World.LastSpawnedTiles` et appelle `Engine.PreviewSpawnedTiles()`. Le lot est révélé puis masqué après la durée effective de prévisualisation (3 s en Arcade pour `fair`, 0,8 s pour `brave`, avec override F12). Si un lot est déjà actif, les positions sont fusionnées et le timer redémarre. Les tuiles nées de la propagation (`PropagationSystem`) ne sont pas concernées. Les boutons affichent `Cacher`/`Hide` avec la jauge cyan→ambre, et un End Turn/Skip clôt l'aperçu via `HidePreview()`. `SpawnPairs()` appelle `World.ClearPlayerPosition()` avant le spawn : `RevealAttackSystem.onAnimationEnded` peut toujours signaler une créature excédée, mais `triggerRevealAttack` ne trouve pas de cible et n'applique aucun dégât.
 
 #### Pool de Spawn (Arcade)
@@ -424,8 +424,8 @@ GridRefilled  // payload: grid_id, pair_count
 ```
 
 #### Fonctions de Spawn
-- **SpawnPairs(gridID, pairCount)** : Ajoute des paires de manière progressive. Utilise le pool étendu avec toutes les créatures et ressources exclusives.
-- **HasValidPair(gridID)** : Vérifie s'il existe au moins une paire valide dans la grille (utilisé pour la détection d'impossibilité).
+- **SpawnPairs(gridID, pairCount)** : Ajoute au hasard `pairCount` paires Niv.0 de types distincts (sans apparition partielle ni ciblage d'un survivant cumulé). Utilise le pool étendu avec toutes les créatures et ressources exclusives.
+- **HasValidPair(gridID)** : Vérifie s'il existe au moins une paire légale (2 entités créature/ressource de même `MatchID` et même `CumulationLevel`, pièges exclus) ; utilisé pour bloquer le spawn tant qu'une paire est jouable et pour la détection d'impossibilité.
 
 #### Pool de Spawn
 Le pool de spawn pour le mode Arcade inclut toutes les créatures et ressources exclusives de tous les biomes :
@@ -457,12 +457,15 @@ Le portail portable permet au joueur d'extraire rapidement du plan actif. Ce sys
 #### Recherche de Zone de Dégagement (3x3)
 
 ```go
-// Cherche une zone 3x3 libre n'importe où sur la grille
-pos, ok := world.FindAvailable3x3DeploymentArea(gridID)
-
-// Trouve la meilleure zone 3x3 (minimise les obstructions)
+// Trouve la zone 3x3 sans structure générant le moins de dégâts
+// (aucune entité ni obstruction si possible) — utilisée en priorité
 pos, ok := world.findBest3x3DeploymentArea(gridID)
+
+// Cherche une zone 3x3 sans structure/obstruction (repli)
+pos, ok := world.FindAvailable3x3DeploymentArea(gridID)
 ```
+
+En Aventure, la sélection du portail portable dans l'inventaire **déclenche automatiquement** `Handler.AutoDeployPortablePortal()` → `UsePortablePortalCommand` avec `Center = (-1,-1)` : le déploiement choisit aussitôt la zone 3×3 la moins coûteuse et lance le timer d'extraction de 5 s. Il n'y a plus de ciblage manuel de case ni d'aperçu au curseur.
 
 #### Déploiement du Portail et Effet Séisme
 
@@ -474,7 +477,7 @@ Si la zone 3x3 contient **des entités** (ressources, créatures, structures) :
 - **5 dégâts** au joueur (`applyDreamBreachPenalty` - Rêve Brisé)
 - **Taxe Butin 50%** : suppression aléatoire de la moitié de l'inventaire (`applyPortablePortalLootTax`)
 
-La détection utilise `hasEntitiesIn3x3Area()` qui compte **toutes** les entités (pas seulement les structures). Le mode `forced` est activé automatiquement.
+La détection utilise `hasEntitiesIn3x3Area()` et `is3x3DeploymentAreaClear()` (entités et obstructions). Le mode `forced` est calculé sur la zone réellement choisie, y compris en déploiement automatique ; la **taxe butin n'est appliquée que si `forced` est vrai** (une zone vide ne coûte ni vie ni butin).
 
 #### Feedback Graphique (Vortex)
 
@@ -482,9 +485,7 @@ Un shader spécial `vortex.kage` est déclenché par l'application (`app.go`) lo
 
 #### Aperçu au Curseur (Prévisualisation)
 
-En mode portail portable, un cadre 3x3 suit le curseur :
-- **Vert** (zone 3x3 vide) : Déploiement sans pénalité
-- **Jaune** (entités dans la zone 3x3) : Avertissement pénalité + destruction entités + taxe butin
+Le rendu `RenderPortalPlacementPreview` reste disponible pour le débogage, mais le déploiement en jeu est automatique et choisit la zone 3x3 sans entité ni obstruction dès qu'elle existe (0 dégât, 0 taxe).
 
 #### Activation via Commande
 
@@ -619,7 +620,7 @@ Variantes de couleur générées pour l'animation : `tile_exit_green_*`, `tile_e
 
 Le jeu utilise une résolution logique fixe de **1280x720**. L'interface est divisée en plusieurs zones gérées par le `HUD` :
 - **`ui/layout.go`** : Constantes de disposition et types UI partagés (ex: `TileActionState` pour les cadres d'action).
-- **Portrait** (270x270) : Affiche les statistiques du personnage, les contrôles (CLIC / H / F12, sans les rappels WASD et SPACE) et le contenu dynamique de la zone. En bas du cadre (baseline `PortraitH - 12`), `HUD.objectiveText()` affiche `objective.change_zone` en zone de commencement ou zone vide, `objective.leave_plane` en zone de fin, et sinon `objective.pairs` (seuil de paires + progression `d/X`), calculés par `World.RequiredPairsForNavigation()` ; `World.InitObjectivePairTarget()` fige `Grid.ObjectivePairTarget` à l'entrée de la zone (`SetCurrentGridFrom`) avec `ceil(NavThreshold * N / (1 + NavThreshold))` (`N = remaining + 2 * MatchedTargetsCount`), si bien que propagation et changement de difficulté n'altèrent pas l'objectif en cours de zone Aventure. En **Arcade** uniquement (grille unique sans changement de zone, `NavigationForcedOpen = false` et plateaux `Hidden|Blocked`), `InitObjectivePairTarget()` fixe le seuil aux paires disponibles (`(créatures + ressources) / 2`, pièges exclus) et `SpawnPairs()` remet `MatchedTargetsCount` à 0 puis réévalue le seuil à chaque ajout de paires ; ni un appariement de 2 pièges ni un retrait individuel (`DiscardTrapCommand`) ne font monter `MatchedTargetsCount` (paire initiale, +2 après match/merge, refill) ; la propagation seule ne modifie ni l'un ni l'autre entre deux spawns. Le seuil n'est pas plafonné à `done`, ce qui permet d'afficher `4/3`, `5/3`. `MatchedTargetsCount` vaut +1 par match ou fusion de 2 tuiles. L'infobulle de la minicarte (`Provider.minimap()`) compte les plateaux de navigation révélés **et connectés** dans `DreamPlane.Connections` (1 par direction, pas 1 par tuile).
+- **Portrait** (270x270) : Affiche les statistiques du personnage, les contrôles (CLIC / H / F12, sans les rappels WASD et SPACE) et le contenu dynamique de la zone. En bas du cadre (baseline `PortraitH - 12`), `HUD.objectiveText()` affiche `objective.change_zone` en zone de commencement ou zone vide, `objective.leave_plane` en zone de fin, et sinon `objective.pairs` (seuil de paires + progression `d/X`), calculés par `World.RequiredPairsForNavigation()` ; `World.InitObjectivePairTarget()` fige `Grid.ObjectivePairTarget` à l'entrée de la zone (`SetCurrentGridFrom`) avec `ceil(NavThreshold * N / (1 + NavThreshold))` (`N = remaining + 2 * MatchedTargetsCount`), si bien que propagation et changement de difficulté n'altèrent pas l'objectif en cours de zone Aventure. En **Arcade** uniquement (grille unique sans changement de zone, `NavigationForcedOpen = false` et plateaux `Hidden|Blocked`), `InitObjectivePairTarget()` fixe le seuil aux paires disponibles (`(créatures + ressources) / 2`, pièges exclus) et `SpawnPairs()` remet `MatchedTargetsCount` à 0 puis réévalue le seuil à chaque ajout de paires ; ni un appariement de 2 pièges ni un retrait individuel (`DiscardTrapCommand`) ne font monter `MatchedTargetsCount` (paire initiale, +2 après match/merge, refill) ; la propagation seule ne modifie ni l'un ni l'autre entre deux spawns. Le seuil n'est pas plafonné à `done`, ce qui permet d'afficher `4/3`, `5/3`. `MatchedTargetsCount` vaut +1 par match ou fusion de 2 tuiles (pièges exclus) : c'est la somme des paires faites par appairage **et** par fusion. Dès que `ObjectivePairTarget >= 0`, `World.IsNavigationOpen` ouvre la zone exactement quand `MatchedTargetsCount >= ObjectivePairTarget` (`5/5 paires`, sans paire supplémentaire même si le joueur ne fait que des fusions de cumulés ou que des ressources se propagent) ; le repli sur le ratio dynamique (`countRemainingPairable`, qui exclut les entités cumulées et `Matched`) ne s'applique qu'aux grilles sans objectif figé. La transition publie `NavigationOpened` / `NavigationClosed` via `PublishImmediate` avec un log console `[NAVIGATION] La zone ... est désormais libre d'accès ! (d/X paires)` et `[NAVIGATION] Ouverture des plateaux sur ... : [directions]`. L'infobulle de la minicarte (`Provider.minimap()`) compte les plateaux de navigation révélés **et connectés** dans `DreamPlane.Connections` (1 par direction, pas 1 par tuile).
 - **Inventaire** (270x420) : Grille 3x4 pour les objets récoltés.
 - **Playmat** (700x700) : Zone centrale contenant le plateau de jeu (525x525), les boutons d'action et les indicateurs de sortie.
 - **Gauges** (270x420) : Barres verticales de Santé, Mana et Santé Mentale.

@@ -77,9 +77,9 @@ func (s *LifecycleSystem) Update(world *World) {
   - `AggressionSystem` : Utilisé par le build `brave` (et par défaut) pour l'ancien calcul modulaire (Base + Facteurs), accentué par `AggressionMult` selon la difficulté.
   - `CreatureAttackEffectSystem` : Centralise les effets mondiaux déclenchés par les attaques réussies (ex: rotation de grille, troubles cognitifs Aphasia/Ataxia/Agnosia/Amnesia/Vertigo).
   - `Mechanics` : Flip, Match, Merge.
-  - `Navigation` : Gestion des grids et navigation.
-  - `Population` : `SpawnPairs(gridID, pairCount)` et `HasValidPair(gridID)` pour le mode Arcade. Pool étendu avec toutes les créatures et ressources exclusives.
-  - `Portal` : Système de portail portable (`world_portal.go`) — déploiement 3x3, effet séisme, pénalités (Rêve Brisé), vortex shader, prévisualisation curseur.
+  - `Navigation` : Gestion des grids et navigation ; `IsNavigationOpen` compare `MatchedTargetsCount` (matchs + fusions) à l'objectif figé `ObjectivePairTarget` et publie les logs `[NAVIGATION]`.
+  - `Population` : `SpawnPairs(gridID, pairCount)` (tirage aléatoire de paires distinctes) et `HasValidPair(gridID)` (faisabilité par `(MatchID, CumulationLevel)`, pièges exclus) pour le mode Arcade.
+  - `Portal` : Système de portail portable (`world_portal.go`) — déploiement automatique sur la zone 3x3 la moins coûteuse (`findBest3x3DeploymentArea`), effet séisme, pénalités (Rêve Brisé + taxe butin uniquement si `forced`), vortex shader.
   - `Query` : Fonctions de recherche.
   - `TriggerLumiflyEffect` : Publie l'événement `lumifly_effect_triggered` avec les positions des Lumifly, le rayon et la durée restante du tour (`TurnTimer.Remaining`).
 - **`board/`** : Gestion de la géométrie et de la structure du monde
@@ -593,8 +593,8 @@ Le mode **Arcade** est un mode d'incursion rapide qui utilise une grille unique 
 
 ### Fonctionnalités
 - **Pool étendu** : Toutes les créatures et ressources exclusives de tous les biomes (Forest, Cave, Swamp, Desert) sont incluses, soit **17 types** au total (9 créatures + 8 ressources, pièges exclus).
-- **Progressive Spawn** : Le mode commence avec **1 paire** initiale. Chaque match ou merge ajoute **+2 paires** supplémentaires.
-- **Détection d'impossibilité** : Si aucune paire valide n'existe dans la grille, le jeu se termine immédiatement (Game Over).
+- **Sécurité de faisabilité des paires** : Le mode commence avec **1 paire** initiale. Aucune tuile n'apparaît tant qu'une paire légale (match ou fusion, pièges exclus) existe ; sinon `SpawnPairs(gridID, SpawnLevel)` tire au hasard des paires distinctes (17 types, sans favoriser un survivant cumulé). Matchs et fusions comptent comme des paires pour `MatchesSinceLastLevel` / `SpawnLevel` (`TileMerged` est traité par `ProcessQueue()` avant `OnSuccess`). `IsNavigationOpen` renvoie toujours `false` en Arcade.
+- **Détection d'impossibilité** : `HasValidPair` regroupe par `(MatchID, CumulationLevel)` (pièges exclus). Game Over si aucune paire n'est possible après le spawn de sécurité ou si le mana atteint zéro.
 - **Prévisualisation des nouvelles tuiles** : `SpawnPairs()` remplit `World.LastSpawnedTiles` et appelle `PreviewSystem.PreviewSpawnedTiles()` (via `Engine`). Le lot est révélé puis masqué après la durée effective de prévisualisation (3 s en Arcade pour `fair`, 0,8 s pour `brave`). Un second lot fusionne avec le premier et redémarre le timer. Le masquage suit les identifiants d'entités (et non les positions) : une tuile déplacée pendant l'aperçu est retrouvée et masquée à sa nouvelle case. La propagation d'une ressource existante ne déclenche pas cet aperçu. End Turn/Skip appelle `HidePreview()` pour clore immédiatement la prévisualisation.
 
 ### Pool de Spawn (Arcade)
@@ -627,8 +627,8 @@ GridRefilled  // payload: grid_id, pair_count
 ```
 
 ### Fonctions de Spawn
-- **SpawnPairs(gridID, pairCount)** : Ajoute des paires de manière progressive. Utilise le pool étendu avec toutes les créatures et ressources exclusives.
-- **HasValidPair(gridID)** : Vérifie s'il existe au moins une paire valide dans la grille (utilisé pour la détection d'impossibilité).
+- **SpawnPairs(gridID, pairCount)** : Ajoute au hasard `pairCount` paires Niv.0 de types distincts (pas d'apparition partielle, pas de ciblage des orphelins cumulés). Utilise le pool étendu avec toutes les créatures et ressources exclusives.
+- **HasValidPair(gridID)** : Vérifie s'il existe 2 entités créature/ressource de même `MatchID` et même `CumulationLevel` (pièges exclus) ; pilote le blocage du spawn et la détection d'impossibilité.
 
 ### Pool de Spawn
 Le pool de spawn pour le mode Arcade inclut toutes les créatures et ressources exclusives de tous les biomes :
