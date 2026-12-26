@@ -960,6 +960,12 @@ func (app *Application) updateMenu() error {
 				app.StartGameWithSlot(action.Slot)
 			case renderer.ActionNew:
 				// Pour un nouveau profil, on demande d'abord la difficulté
+				app.Persistence.SetCurrentSlot(action.Slot)
+				app.SaveMenu.SetActiveSlot(action.Slot)
+				app.UserConfig.SelectedSlot = action.Slot
+				if err := app.ConfigStore.Save(app.UserConfig); err != nil {
+					fmt.Printf("[CONFIG] Échec de sauvegarde du profil actif : %v\n", err)
+				}
 				app.HUD.DiffSelection.SetVisible(true)
 				app.HUD.DiffSelection.OnSelected = func(level meta.DifficultyLevel) {
 					app.tempDifficulty = level

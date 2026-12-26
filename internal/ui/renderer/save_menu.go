@@ -277,7 +277,12 @@ func (m *SaveMenu) HandleClick(x, y int) SaveMenuAction {
 		// Lancer une partie sur cet emplacement.
 		selr := m.selectRects[i-1]
 		if selr.Contains(x, y) {
-			return SaveMenuAction{Type: ActionLoad, Slot: i}
+			for _, meta := range m.metas {
+				if meta.SlotID == i {
+					return SaveMenuAction{Type: ActionLoad, Slot: i}
+				}
+			}
+			return SaveMenuAction{Type: ActionNew, Slot: i}
 		}
 
 		// Tout le cadre active le profil, sans charger ni lancer de partie.

@@ -32,3 +32,14 @@ func TestSaveMenuWholeSlotFrameActivatesProfile(t *testing.T) {
 		t.Fatalf("clic sur tout le cadre doit activer le slot 1, eu %+v", action)
 	}
 }
+
+func TestSaveMenuLaunchEmptySlotRequestsNewGame(t *testing.T) {
+	m := NewSaveMenu()
+	m.UpdateMetas([]persistence.Metadata{})
+	m.SetVisible(true)
+
+	action := m.HandleClick(m.selectRects[1].X+10, m.selectRects[1].Y+10)
+	if action.Type != ActionNew || action.Slot != 2 {
+		t.Fatalf("lancement d'un emplacement vide doit demander sa création/difficulté, eu %+v", action)
+	}
+}
