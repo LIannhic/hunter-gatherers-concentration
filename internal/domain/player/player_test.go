@@ -17,8 +17,8 @@ func TestNewPlayer(t *testing.T) {
 		t.Errorf("Expected health 100, got %d", p.Stats.Health)
 	}
 	
-	if p.Stats.MaxMana != 50 {
-		t.Errorf("Expected max mana 50, got %d", p.Stats.MaxMana)
+	if p.Stats.Mana != 100 || p.Stats.MaxMana != 100 {
+		t.Errorf("Expected mana/max 100/100, got %d/%d", p.Stats.Mana, p.Stats.MaxMana)
 	}
 	
 	if p.Stats.Level != 1 {
@@ -34,18 +34,18 @@ func TestConsumeMana(t *testing.T) {
 		t.Error("Should be able to consume 20 mana")
 	}
 	
-	if p.Stats.Mana != 30 {
-		t.Errorf("Expected 30 mana remaining, got %d", p.Stats.Mana)
+	if p.Stats.Mana != 80 {
+		t.Errorf("Expected 80 mana remaining, got %d", p.Stats.Mana)
 	}
 	
 	// Should not be able to consume more than available
-	if p.ConsumeMana(50) {
-		t.Error("Should not be able to consume 50 mana when only 30 available")
+	if p.ConsumeMana(90) {
+		t.Error("Should not be able to consume 90 mana when only 80 available")
 	}
 	
 	// Mana should be unchanged
-	if p.Stats.Mana != 30 {
-		t.Errorf("Mana should still be 30, got %d", p.Stats.Mana)
+	if p.Stats.Mana != 80 {
+		t.Errorf("Mana should still be 80, got %d", p.Stats.Mana)
 	}
 }
 
@@ -91,13 +91,13 @@ func TestRestoreMana(t *testing.T) {
 	p.ConsumeMana(30)
 	p.RestoreMana(10)
 	
-	if p.Stats.Mana != 30 {
-		t.Errorf("Expected mana 30, got %d", p.Stats.Mana)
+	if p.Stats.Mana != 80 {
+		t.Errorf("Expected mana 80, got %d", p.Stats.Mana)
 	}
 	
 	// Should not exceed max mana
 	p.RestoreMana(100)
-	if p.Stats.Mana != 50 {
+	if p.Stats.Mana != 100 {
 		t.Errorf("Mana should not exceed max, got %d", p.Stats.Mana)
 	}
 }

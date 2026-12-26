@@ -202,6 +202,9 @@ func NewApplication() (*Application, error) {
 		ent, ok := app.World.Entities.Get(domain.ID(ids[0]))
 		return ok && ent.GetType() == entity.TypeTrap && ent.GetState()&entity.Revealed != 0
 	})
+	btnManager.SetMergeUnlockedChecker(func() bool {
+		return app.World.IsMergeUnlocked()
+	})
 	app.Renderer.ActionButtons = btnManager
 	app.Input.SetActionButtonsManager(btnManager)
 
@@ -358,6 +361,12 @@ func (app *Application) setupUserConfig() {
 		cfg = &persistence.UserConfig{}
 	}
 	app.UserConfig = cfg
+	selectedSlot := cfg.SelectedSlot
+	if selectedSlot < 1 || selectedSlot > 3 {
+		selectedSlot = 1
+		app.UserConfig.SelectedSlot = selectedSlot
+	}
+	app.Persistence.SetCurrentSlot(selectedSlot)
 
 	// Si déjà validé : opacité 1.0 et boutons cliquables dès l'ouverture
 	// (SetButtonsRevealed assigne revealFlips ET buttonsRevealed ensemble).
@@ -638,6 +647,9 @@ func (app *Application) setupCallbacks() {
 
 	app.Input.OnVictory = func() {
 		fmt.Println("[STATE] VICTOIRE - Portail de la zone de fin franchi")
+		if !app.World.IsArcade {
+			app.recordAdventureVictory()
+		}
 		app.submitScoreAndCloseSession("Victoire")
 		app.HUD.ShowVictory()
 	}
@@ -960,6 +972,15 @@ func (app *Application) updateMenu() error {
 				metas, _ := app.Persistence.GetSaveSummaries()
 				app.SaveMenu.UpdateMetas(metas)
 				app.checkSaves()
+			case renderer.ActionSelectSlot:
+				// Change le profil actif (Aventure et Arcade) sans lancer de partie.
+				app.Persistence.SetCurrentSlot(action.Slot)
+				app.SaveMenu.SetActiveSlot(action.Slot)
+				app.UserConfig.SelectedSlot = action.Slot
+				if err := app.ConfigStore.Save(app.UserConfig); err != nil {
+					fmt.Printf("[CONFIG] Échec de sauvegarde du profil actif : %v\n", err)
+				}
+				fmt.Printf("[PROFIL] Slot actif : %d (aucune partie lancée)\n", action.Slot)
 			}
 		}
 		return nil
@@ -991,6 +1012,7 @@ func (app *Application) updateMenu() error {
 		} else if app.hasSaves && app.TitleScreen.IsProfileButtonClicked(x, y) {
 			metas, _ := app.Persistence.GetSaveSummaries()
 			app.SaveMenu.UpdateMetas(metas)
+			app.SaveMenu.SetActiveSlot(app.Persistence.GetCurrentSlot())
 			app.SaveMenu.SetVisible(true)
 		} else if app.TitleScreen.IsTutorialButtonClicked(x, y) {
 			app.enterTutorialMenu()
@@ -1258,6 +1280,8 @@ func (app *Application) StartGameWithSlot(slotID int) {
 			fmt.Printf("[SAVE] Error incrementing session count: %v\n", err)
 		}
 		app.sessionStartTime = time.Now()
+		app.World.WorldsCleared = save.Meta.VictoryCount
+		app.SaveMenu.SetActiveSlot(save.Meta.SlotID)
 
 		app.World.Hub = meta.NewHub()
 		app.World.Player = player.New(save.Player.ID)
@@ -1299,6 +1323,35 @@ func (app *Application) StartGameWithSlot(slotID int) {
 	}
 }
 
+// recordAdventureVictory comptabilise une victoire Aventure pour le profil actif
+// et persiste le compteur qui pilote les déblocages (Aventure et Arcade).
+func (app *Application) recordAdventureVictory() {
+	app.World.WorldsCleared++
+	slot := app.Persistence.GetCurrentSlot()
+	if err := app.Persistence.IncrementVictoryCount(slot); err != nil {
+		fmt.Printf("[SAVE] Erreur lors de l'incrémentation des victoires (slot %d) : %v\n", slot, err)
+	}
+	fmt.Printf("[UNLOCK] Victoires Aventure du profil %d : %d\n", slot, app.World.WorldsCleared)
+}
+
+// loadActiveSlotVictories lit le nombre de victoires Aventure du profil actif
+// pour appliquer les mêmes déblocages en Aventure qu'en Arcade.
+func (app *Application) loadActiveSlotVictories() int {
+	slot := app.Persistence.GetCurrentSlot()
+	var save *domain.SaveData
+	var err error
+	if slot > 0 {
+		save, err = app.Persistence.LoadGame(slot)
+	} else {
+		save, err = app.Persistence.LoadLatestGame()
+	}
+	if err != nil || save == nil {
+		return 0
+	}
+	fmt.Printf("[PROFIL] Slot %d : %d victoires Aventure\n", slot, save.Meta.VictoryCount)
+	return save.Meta.VictoryCount
+}
+
 // saveableDifficulty retourne la difficulté à enregistrer dans le profil
 // Aventure, ou "" en Arcade (session isolée sans écriture de profil).
 func (app *Application) saveableDifficulty() string {
@@ -1327,6 +1380,9 @@ func (app *Application) StartArcadeGame() {
 	app.World.Hub = meta.NewHub()
 	app.World.Player = player.New("arcade_player")
 	app.World.Difficulty = meta.GetSettings(meta.LevelArcade)
+
+	// L'Arcade respecte les déblocages du profil actif (gagnés en Aventure).
+	app.World.WorldsCleared = app.loadActiveSlotVictories()
 
 	app.World.GenerateArcadeLayout("arcade_plane")
 	app.StartGame()
@@ -1758,7 +1814,7 @@ var allCreatureSpecies = []string{
 func (app *Application) allowedCreatureSpecies() []string {
 	out := make([]string, 0, len(allCreatureSpecies))
 	for _, s := range allCreatureSpecies {
-		if app.World.Debug.AllowedCreatures[s] {
+		if app.World.Debug.AllowedCreatures[s] && app.World.IsCreatureAllowed(s) {
 			out = append(out, s)
 		}
 	}

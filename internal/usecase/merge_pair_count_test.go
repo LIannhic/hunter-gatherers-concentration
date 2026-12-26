@@ -12,6 +12,7 @@ import (
 
 func TestMergeTileCountsAsOnePair(t *testing.T) {
 	w := domain.NewWorld()
+	w.WorldsCleared = 3 // fusion débloquée
 	w.CreateGrid("g", 4, 4, board.BiomeDefault)
 	w.CurrentGridID = "g"
 
@@ -52,6 +53,7 @@ func TestMergeTileCountsAsOnePair(t *testing.T) {
 
 func TestMergesOpenNavigation(t *testing.T) {
 	w := domain.NewWorld()
+	w.WorldsCleared = 3 // fusion débloquée
 	w.Difficulty = meta.GetSettings(meta.LevelNormal) // NavThreshold 0.6 → 7 paires pour 18 tuiles
 	w.CreateGrid("g", 6, 3, board.BiomeDefault)
 	w.CurrentGridID = "g"
@@ -119,8 +121,50 @@ func TestMergesOpenNavigation(t *testing.T) {
 	}
 }
 
+func TestMergeLockedBeforeThreeVictories(t *testing.T) {
+	for _, tc := range []struct {
+		wins   int
+		arcade bool
+		want   bool
+	}{
+		{0, false, false}, {1, false, false}, {2, false, false},
+		{3, false, true}, {4, false, true},
+		{0, true, false}, {2, true, false}, {3, true, true},
+	} {
+		w := domain.NewWorld()
+		w.WorldsCleared = tc.wins
+		w.IsArcade = tc.arcade
+		w.CreateGrid("g", 4, 4, board.BiomeDefault)
+		w.CurrentGridID = "g"
+		r1, err := w.SpawnResource("g", "dreamberry", board.Position{X: 0, Y: 0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r2, err := w.SpawnResource("g", "dreamberry", board.Position{X: 1, Y: 0})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r1.SetState(entity.Revealed)
+		r2.SetState(entity.Revealed)
+
+		cmd := &MergeTilesCommand{
+			World:     w,
+			AssocEng:  domain.NewAssocEngine(),
+			GridID:    "g",
+			Pos1:      board.Position{X: 0, Y: 0},
+			Pos2:      board.Position{X: 1, Y: 0},
+			EntityID1: string(r1.GetID()),
+			EntityID2: string(r2.GetID()),
+		}
+		if got := cmd.CanExecute(); got != tc.want {
+			t.Errorf("wins=%d arcade=%v : CanExecute=%v, attendu %v", tc.wins, tc.arcade, got, tc.want)
+		}
+	}
+}
+
 func TestMergeProcessesTileMergedBeforeOnSuccess(t *testing.T) {
 	w := domain.NewWorld()
+	w.WorldsCleared = 3 // fusion débloquée
 	w.CreateGrid("g", 4, 4, board.BiomeDefault)
 	w.CurrentGridID = "g"
 

@@ -14,6 +14,7 @@ type Metadata struct {
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
 	SessionCount  int       `json:"session_count"`  // Nombre d'expéditions lancées
+	VictoryCount  int       `json:"victory_count"`  // Nombre de victoires Aventure (déblocages)
 	DeathCount    int       `json:"death_count"`    // Nombre d'échecs
 	TotalPlaytime float64   `json:"total_playtime"` // Temps total en secondes
 	MaxScore      int       `json:"max_score"`

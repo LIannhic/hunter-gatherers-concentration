@@ -215,7 +215,9 @@ if revealCmd.CanExecute() {
   - **Stockage de Configuration Général (`ConfigStore`)** :
     - Desktop (`JsonConfigStore`) : Fichier `./config.json`.
     - Web (`WebConfigStore`) : Clé `LocalStorage` `hgc_user_config`.
-    - Persiste les préférences globales (`UserConfig`) : `TitleButtonsRevealed` (boutons de l'écran titre), `Language` et `TutorialMaxLevel` (niveau maximal débloqué, 1 à 12).
+    - Persiste les préférences globales (`UserConfig`) : `TitleButtonsRevealed` (boutons de l'écran titre), `Language`, `TutorialMaxLevel` (niveau maximal débloqué, 1 à 12) et `SelectedSlot` (`selected_slot`, emplacement de profil actif de 1 à 3).
+    - L'activation d'un profil depuis le menu met à jour `SelectedSlot` et sauvegarde immédiatement `UserConfig`; au démarrage, cette valeur est restaurée dans `PersistenceManager`.
+    - Le menu profil active un emplacement depuis tout le cadre ou depuis `ACTIVATE`, sans lancer de partie. `MERGE` est retiré du rendu et des tests tactiles tant que le mécanisme n'est pas débloqué.
     - Permet de conserver les réglages utilisateur indépendamment de la suppression des emplacements de sauvegarde de partie.
 
 

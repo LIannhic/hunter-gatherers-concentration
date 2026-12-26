@@ -17,6 +17,10 @@ type UserConfig struct {
 	// Tutoriel (orientation & bascule). Permet de reprendre là où le joueur
 	// s'est arrêté entre deux lancements du jeu.
 	TutorialMaxLevel int `json:"tutorial_max_level"`
+
+	// SelectedSlot stocke l'emplacement de profil sélectionné (1 à 3).
+	// Il est restauré au démarrage et mis à jour lors de l'activation d'un profil.
+	SelectedSlot int `json:"selected_slot"`
 }
 
 // ConfigStore définit les opérations de persistance de la configuration

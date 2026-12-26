@@ -998,7 +998,7 @@ func (h *HUD) renderVictoryWindow(screen *ebiten.Image) {
 	// Overlay plein écran via le buffer pré-alloué
 	h.fillRect(screen, 0, 0, float32(ui.ScreenWidth), float32(ui.ScreenHeight), color.RGBA{0, 0, 0, 220})
 
-	winW, winH := 600, 400
+	winW, winH := 600, 420
 	x := (ui.ScreenWidth - winW) / 2
 	y := (ui.ScreenHeight - winH) / 2
 
@@ -1046,12 +1046,16 @@ func (h *HUD) renderVictoryWindow(screen *ebiten.Image) {
 	}
 	textutil.Draw(screen, valText, x+100, statsY+100, color.RGBA{255, 255, 100, 255})
 
+	unlockHeading, unlockDetails := victoryUnlockMessage(h.world.WorldsCleared)
+	textutil.Draw(screen, unlockHeading, x+100, y+270, color.RGBA{180, 255, 180, 255})
+	textutil.Draw(screen, unlockDetails, x+100, y+290, color.White)
+
 	// Boutons
 	btnW, btnH := 160, 40
 
 	// Bouton REJOUER
 	bx1 := x + 100
-	by := y + 300
+	by := y + 330
 	h.fillRect(screen, float32(bx1), float32(by), float32(btnW), float32(btnH), color.RGBA{40, 80, 40, 255})
 	h.strokeRect(screen, float32(bx1), float32(by), float32(btnW), float32(btnH), 1, color.White)
 	textutil.Draw(screen, i18n.T("victory.replay"), bx1+50, by+25, color.White)
@@ -1062,7 +1066,45 @@ func (h *HUD) renderVictoryWindow(screen *ebiten.Image) {
 	h.strokeRect(screen, float32(bx2), float32(by), float32(btnW), float32(btnH), 1, color.White)
 	textutil.Draw(screen, i18n.T("victory.menu"), bx2+60, by+25, color.White)
 
-	textutil.Draw(screen, i18n.T("victory.esc_hint"), x+130, y+360, color.RGBA{150, 150, 150, 255})
+	textutil.Draw(screen, i18n.T("victory.esc_hint"), x+130, y+390, color.RGBA{150, 150, 150, 255})
+}
+
+func victoryUnlockMessage(victories int) (string, string) {
+	active := make([]string, 0, 4)
+	if victories >= 1 {
+		active = append(active, i18n.T("victory.unlock_specter"))
+	}
+	if victories >= 2 {
+		active = append(active, i18n.T("victory.unlock_moss_monkey"))
+	}
+	if victories >= 3 {
+		active = append(active, i18n.T("victory.unlock_merge"))
+	}
+	if victories >= 4 {
+		active = append(active, i18n.T("victory.unlock_shadowstalker"))
+	}
+
+	var newUnlock string
+	switch victories {
+	case 1:
+		newUnlock = i18n.T("victory.unlock_specter")
+	case 2:
+		newUnlock = i18n.T("victory.unlock_moss_monkey")
+	case 3:
+		newUnlock = i18n.T("victory.unlock_merge")
+	case 4:
+		newUnlock = i18n.T("victory.unlock_shadowstalker")
+	}
+
+	heading := i18n.T("victory.unlocks")
+	if newUnlock != "" {
+		heading = fmt.Sprintf(i18n.T("victory.new_unlock"), newUnlock)
+	}
+	details := i18n.T("victory.unlocks_none")
+	if len(active) > 0 {
+		details = fmt.Sprintf(i18n.T("victory.unlocks_active"), strings.Join(active, ", "))
+	}
+	return heading, details
 }
 
 func (h *HUD) HandleVictoryClick(mx, my int) string {
@@ -1070,12 +1112,12 @@ func (h *HUD) HandleVictoryClick(mx, my int) string {
 		return ""
 	}
 
-	winW, winH := 600, 400
+	winW, winH := 600, 420
 	x := (ui.ScreenWidth - winW) / 2
 	y := (ui.ScreenHeight - winH) / 2
 
 	btnW, btnH := 160, 40
-	by := y + 300
+	by := y + 330
 
 	// REJOUER
 	bx1 := x + 100

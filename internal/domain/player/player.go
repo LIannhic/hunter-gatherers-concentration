@@ -169,8 +169,8 @@ func New(id string) *Player {
 		Stats: Stats{
 			Health:    100,
 			MaxHealth: 100,
-			Mana:      50,
-			MaxMana:   50,
+			Mana:      100,
+			MaxMana:   100,
 			Sanity:    100,
 			MaxSanity: 100,
 			Level:     1,

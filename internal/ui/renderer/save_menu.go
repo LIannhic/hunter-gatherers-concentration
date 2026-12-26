@@ -26,6 +26,7 @@ const (
 	ActionDelete
 	ActionBack
 	ActionChangeDifficulty
+	ActionSelectSlot
 )
 
 // SaveMenu gère l'affichage de la sélection des sauvegardes
@@ -34,6 +35,7 @@ type SaveMenu struct {
 	visible       bool
 	metas         []persistence.Metadata
 	overlay       *ebiten.Image
+	activeSlot    int
 
 	// État interne pour la confirmation
 	confirmDeleteSlot int
@@ -42,6 +44,7 @@ type SaveMenu struct {
 	slotRects   []Rect
 	deleteRects []Rect
 	diffRects   []Rect
+	selectRects []Rect
 	backRect    Rect
 }
 
@@ -65,6 +68,11 @@ func NewSaveMenu() *SaveMenu {
 			{X: 745, Y: 325, W: 110, H: 30},
 			{X: 745, Y: 510, W: 110, H: 30},
 		},
+		selectRects: []Rect{
+			{X: 750, Y: 265, W: 115, H: 30},
+			{X: 750, Y: 450, W: 115, H: 30},
+			{X: 750, Y: 635, W: 115, H: 30},
+		},
 		backRect: Rect{X: 235, Y: 60, W: 120, H: 60},
 	}
 	return sm
@@ -81,6 +89,14 @@ func (m *SaveMenu) IsVisible() bool { return m.visible }
 
 func (m *SaveMenu) UpdateMetas(metas []persistence.Metadata) {
 	m.metas = metas
+}
+
+func (m *SaveMenu) SetActiveSlot(slot int) {
+	m.activeSlot = slot
+}
+
+func (m *SaveMenu) GetActiveSlot() int {
+	return m.activeSlot
 }
 
 func (m *SaveMenu) Render(screen *ebiten.Image) {
@@ -132,9 +148,24 @@ func (m *SaveMenu) drawSlot(screen *ebiten.Image, id int) {
 	if slotMeta != nil {
 		borderColor = color.RGBA{100, 150, 255, 255}
 	}
+	if m.activeSlot == id {
+		borderColor = color.RGBA{230, 180, 70, 255}
+	}
 
 	vector.FillRect(screen, float32(r.X), float32(r.Y), float32(r.W), float32(r.H), bgColor, true)
 	vector.StrokeRect(screen, float32(r.X), float32(r.Y), float32(r.W), float32(r.H), 2, borderColor, true)
+
+	// Sélection du profil actif sans lancer de partie (Aventure ou Arcade).
+	sr := m.selectRects[id-1]
+	selBg := color.RGBA{50, 50, 60, 255}
+	selLabel := i18n.T("profile.select_slot")
+	if m.activeSlot == id {
+		selBg = color.RGBA{110, 80, 30, 255}
+		selLabel = i18n.T("profile.active_slot")
+	}
+	vector.FillRect(screen, float32(sr.X), float32(sr.Y), float32(sr.W), float32(sr.H), selBg, true)
+	vector.StrokeRect(screen, float32(sr.X), float32(sr.Y), float32(sr.W), float32(sr.H), 1, borderColor, true)
+	textutil.Draw(screen, selLabel, sr.X+10, sr.Y+12, color.White)
 
 	if slotMeta == nil {
 		textutil.Draw(screen, fmt.Sprintf(i18n.T("profile.empty_slot"), id), r.X+20, r.Y+85, color.Gray{150})
@@ -154,10 +185,11 @@ func (m *SaveMenu) drawSlot(screen *ebiten.Image, id int) {
 		textutil.Draw(screen, i18n.T("profile.playtime")+playtimeStr, r.X+20, r.Y+105, color.RGBA{200, 200, 100, 255})
 
 		stats := fmt.Sprintf(i18n.T("profile.expeditions_deaths"), slotMeta.SessionCount, slotMeta.DeathCount)
-		textutil.Draw(screen, stats, r.X+20, r.Y+130, color.Gray{180})
+		textutil.Draw(screen, stats, r.X+20, r.Y+125, color.Gray{180})
+		textutil.Draw(screen, fmt.Sprintf(i18n.T("profile.victories"), slotMeta.VictoryCount), r.X+20, r.Y+145, color.RGBA{200, 180, 100, 255})
 
 		scoreStr := fmt.Sprintf(i18n.T("profile.score"), slotMeta.MaxScore, slotMeta.LastScore)
-		textutil.Draw(screen, scoreStr, r.X+20, r.Y+150, color.RGBA{100, 200, 100, 255})
+		textutil.Draw(screen, scoreStr, r.X+20, r.Y+165, color.RGBA{100, 200, 100, 255})
 
 		// Bouton Difficulté
 		dr := m.diffRects[id-1]
@@ -240,20 +272,16 @@ func (m *SaveMenu) HandleClick(x, y int) SaveMenuAction {
 			}
 		}
 
-		// Charger / Nouveau ?
+		// Sélectionner le profil actif sans lancer de partie ?
+		selr := m.selectRects[i-1]
+		if selr.Contains(x, y) {
+			return SaveMenuAction{Type: ActionSelectSlot, Slot: i}
+		}
+
+		// Tout le cadre active le profil, sans charger ni lancer de partie.
 		sr := m.slotRects[i-1]
 		if sr.Contains(x, y) {
-			exists := false
-			for _, meta := range m.metas {
-				if meta.SlotID == i {
-					exists = true
-					break
-				}
-			}
-			if exists {
-				return SaveMenuAction{Type: ActionLoad, Slot: i}
-			}
-			return SaveMenuAction{Type: ActionNew, Slot: i}
+			return SaveMenuAction{Type: ActionSelectSlot, Slot: i}
 		}
 	}
 

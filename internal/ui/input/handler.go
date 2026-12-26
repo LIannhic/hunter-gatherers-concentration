@@ -1523,6 +1523,11 @@ func (h *Handler) hideAllTilesInGrid() {
 
 // processMergeAttempt tente de fusionner les 2 tuiles révélées
 func (h *Handler) processMergeAttempt() {
+	if !h.world.IsMergeUnlocked() {
+		fmt.Println("[MERGE] Fusion verrouillée (3 victoires Aventure requises)")
+		h.isProcessing = false
+		return
+	}
 	if len(h.revealedEntities) != 2 {
 		h.isProcessing = false
 		return

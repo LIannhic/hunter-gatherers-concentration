@@ -805,6 +805,9 @@ func (r *BoardRenderer) renderActionButtons(screen *ebiten.Image, world *domain.
 	}
 	states := r.ActionButtons.ComputeStates()
 	for i := 0; i < 4; i++ {
+		if !states[i].Visible {
+			continue
+		}
 		r.renderSingleButton(screen, states[i], world)
 	}
 }

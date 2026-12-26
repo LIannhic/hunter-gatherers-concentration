@@ -82,10 +82,12 @@ func (w *World) FillGridRandomly(gridID string) {
 	// 2. Construire le pool commun créatures + ressources + pièges
 	var pool []gridEntity
 
-	// Créatures
+	// Créatures (filtrées par les déblocages du profil actif)
 	globalCreatures := []string{"lumifly", "shadowstalker", "fleeing_sprite", "flutterwing", "stonewarden"}
 	for _, c := range globalCreatures {
-		pool = append(pool, gridEntity{name: c, isCreature: true})
+		if w.IsCreatureAllowed(c) {
+			pool = append(pool, gridEntity{name: c, isCreature: true})
+		}
 	}
 	var exclusiveCreature string
 	switch grid.Biome {
@@ -98,7 +100,7 @@ func (w *World) FillGridRandomly(gridID string) {
 	case board.BiomeSwamp:
 		exclusiveCreature = "echo_hound"
 	}
-	if exclusiveCreature != "" {
+	if exclusiveCreature != "" && w.IsCreatureAllowed(exclusiveCreature) {
 		pool = append(pool, gridEntity{name: exclusiveCreature, isCreature: true, exclusive: true})
 	}
 
@@ -200,6 +202,19 @@ func buildArcadePool() []gridEntity {
 	return pool
 }
 
+// allowedArcadePool retourne le pool Arcade filtré par les déblocages du profil actif.
+func (w *World) allowedArcadePool() []gridEntity {
+	all := buildArcadePool()
+	allowed := make([]gridEntity, 0, len(all))
+	for _, e := range all {
+		if e.isCreature && !w.IsCreatureAllowed(e.name) {
+			continue
+		}
+		allowed = append(allowed, e)
+	}
+	return allowed
+}
+
 // SpawnPairs place au hasard des paires d'entités distinctes sur les positions
 // vides d'un grid, sans apparition partielle. Le hasard seul détermine les types
 // apparus : un survivant cumulé orphelin n'est pas favorisé.
@@ -232,7 +247,7 @@ func (w *World) SpawnPairs(gridID string, pairCount int) int {
 		positions[i], positions[j] = positions[j], positions[i]
 	})
 
-	pool := buildArcadePool()
+	pool := w.allowedArcadePool()
 	spawned := 0
 	posIdx := 0
 	spawnedTiles := make([]board.Position, 0, pairCount*2)
@@ -240,7 +255,7 @@ func (w *World) SpawnPairs(gridID string, pairCount int) int {
 	// Paires aléatoires distinctes jusqu'à pairCount.
 	for spawned < pairCount && posIdx+1 < len(positions) {
 		if len(pool) == 0 {
-			pool = buildArcadePool()
+			pool = w.allowedArcadePool()
 		}
 
 		idx := rand.Intn(len(pool))

@@ -15,6 +15,7 @@ func newSpawnTestApp(width, height int, allowed map[string]bool) *Application {
 	w := system.NewWorld()
 	w.CreateGrid("g", width, height, board.BiomeDefault)
 	w.CurrentGridID = "g"
+	w.WorldsCleared = 4 // toutes les espèces débloquées pour les tests de spawn debug
 	w.Debug.Visible = true
 	w.Debug.AllowedCreatures = allowed
 	return &Application{

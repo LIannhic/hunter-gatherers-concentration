@@ -42,6 +42,7 @@ func TestJsonConfigStore(t *testing.T) {
 			TitleButtonsRevealed: true,
 			Language:             "fr",
 			TutorialMaxLevel:     12,
+			SelectedSlot:         2,
 		}
 		if err := store.Save(want); err != nil {
 			t.Fatalf("Save a échoué : %v", err)
@@ -58,6 +59,9 @@ func TestJsonConfigStore(t *testing.T) {
 		}
 		if cfg.TutorialMaxLevel != want.TutorialMaxLevel {
 			t.Errorf("Round-trip : TutorialMaxLevel = %d, want %d", cfg.TutorialMaxLevel, want.TutorialMaxLevel)
+		}
+		if cfg.SelectedSlot != want.SelectedSlot {
+			t.Errorf("Round-trip : SelectedSlot = %d, want %d", cfg.SelectedSlot, want.SelectedSlot)
 		}
 	})
 

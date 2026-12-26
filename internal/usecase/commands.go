@@ -430,6 +430,10 @@ type MergeTilesCommand struct {
 }
 
 func (c *MergeTilesCommand) CanExecute() bool {
+	// La fusion se débloque après 3 victoires Aventure (Aventure comme Arcade).
+	if !c.World.IsMergeUnlocked() {
+		return false
+	}
 	grid, ok := c.World.GetGrid(c.GridID)
 	if !ok {
 		return false

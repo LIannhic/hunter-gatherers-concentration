@@ -38,6 +38,7 @@ type ButtonState struct {
 	ID               ButtonID // Identifiant physique du bouton (position/animation)
 	EffectiveID      ButtonID // Identifiant de l'action déclenchée (BtnTakeOff si piège isolé)
 	Label            string
+	Visible          bool
 	Active           bool
 	X, Y             float64 // Coordonnées cibles
 	CurrentX         float64 // Coordonnées réelles pour l'animation
@@ -71,6 +72,7 @@ type Manager struct {
 	isSingleRevealedTrap func() bool    // true si exactement 1 piège révélé (action RETIRER / TAKE OFF)
 	isPreviewing         func() bool    // true pendant la prévisualisation de grille
 	getPreviewProgress   func() float64 // 0.0 → 1.0, progression du timer de prévisualisation
+	isMergeUnlocked      func() bool    // true si le mécanisme de fusion est débloqué
 
 	// Base coordinates (fixed by UI spec)
 	baseCoords [btnCount]struct{ x, y float64 }
@@ -96,6 +98,12 @@ type Manager struct {
 // Sans checker, le bouton RETIRER / TAKE OFF n'est jamais activé.
 func (m *Manager) SetSingleTrapChecker(fn func() bool) {
 	m.isSingleRevealedTrap = fn
+}
+
+// SetMergeUnlockedChecker branche le déblocage progressif de la fusion.
+// Sans checker, la fusion est considérée comme débloquée.
+func (m *Manager) SetMergeUnlockedChecker(fn func() bool) {
+	m.isMergeUnlocked = fn
 }
 
 // NewManager crée un nouveau gestionnaire de boutons d'action.
@@ -170,6 +178,7 @@ func (m *Manager) ComputeStates() [btnCount]ButtonState {
 			ID:               ButtonID(i),
 			EffectiveID:      ButtonID(i),
 			Label:            label,
+			Visible:          true,
 			Active:           false,
 			X:                ui.PlaymatX + m.baseCoords[i].x,
 			Y:                ui.PlaymatY + m.baseCoords[i].y,
@@ -178,6 +187,8 @@ func (m *Manager) ComputeStates() [btnCount]ButtonState {
 			RevealedEntities: revealedEntities,
 		}
 	}
+	mergeUnlocked := m.isMergeUnlocked == nil || m.isMergeUnlocked()
+	states[BtnMerge].Visible = mergeUnlocked
 
 	// --- PRÉVISUALISATION DE GRILLE ---
 	// Tous les boutons deviennent "Cacher"/"Hide" et déclenchent l'arrêt anticipé.
@@ -201,13 +212,16 @@ func (m *Manager) ComputeStates() [btnCount]ButtonState {
 		// --- RÈGLE MÉTIER : Activation selon le nombre de tuiles révélées ---
 		if revealedCount >= 2 {
 			states[BtnSkip].Active = true
-			states[BtnMerge].Active = true
+			states[BtnMerge].Active = states[BtnMerge].Visible
 			states[BtnMatch].Active = true
 
 			// V0.3 : Changement de labels pour le portail
 			if m.isPortalMatch != nil && m.isPortalMatch() {
 				states[BtnMatch].Label = "EXTRACT"
 				states[BtnMatch].EffectiveID = BtnMatch
+				if states[BtnMerge].Visible {
+					states[BtnMerge].Active = true
+				}
 				states[BtnMerge].Label = "EXTRACT"
 				states[BtnMerge].EffectiveID = BtnMerge
 				states[BtnSkip].Label = "STAY"
@@ -227,6 +241,9 @@ func (m *Manager) ComputeStates() [btnCount]ButtonState {
 		if revealedCount == 1 && m.isSingleRevealedTrap != nil && m.isSingleRevealedTrap() {
 			takeOffLabel := i18n.T("btn.take_off")
 			for _, idx := range []ButtonID{BtnMatch, BtnMerge} {
+				if idx == BtnMerge && !states[BtnMerge].Visible {
+					continue
+				}
 				states[idx].Label = takeOffLabel
 				states[idx].Active = true
 				states[idx].EffectiveID = BtnTakeOff
@@ -239,9 +256,11 @@ func (m *Manager) ComputeStates() [btnCount]ButtonState {
 			states[BtnMatch].Active = true
 			states[BtnMatch].Label = "CAST"
 			states[BtnMatch].EffectiveID = BtnMatch
-			states[BtnMerge].Active = true
-			states[BtnMerge].Label = "CAST"
-			states[BtnMerge].EffectiveID = BtnMerge
+			if states[BtnMerge].Visible {
+				states[BtnMerge].Active = true
+				states[BtnMerge].Label = "CAST"
+				states[BtnMerge].EffectiveID = BtnMerge
+			}
 			states[BtnSkip].Active = true
 			states[BtnSkip].Label = "ABORT"
 			states[BtnEndTurn].Active = true
@@ -558,6 +577,9 @@ func (m *Manager) HitTestIncludingInactive(x, y int, states [btnCount]ButtonStat
 	fx, fy := float64(x), float64(y)
 	for i := 0; i < btnCount; i++ {
 		s := states[i]
+		if !s.Visible {
+			continue
+		}
 		if fx >= s.CurrentX && fx <= s.CurrentX+s.Width &&
 			fy >= s.CurrentY && fy <= s.CurrentY+s.Height {
 			return s.ID, true
@@ -572,7 +594,7 @@ func (m *Manager) HitTest(x, y int, states [btnCount]ButtonState) (ButtonID, boo
 	fx, fy := float64(x), float64(y)
 	for i := 0; i < btnCount; i++ {
 		s := states[i]
-		if !s.Active {
+		if !s.Visible || !s.Active {
 			continue
 		}
 		if fx >= s.CurrentX && fx <= s.CurrentX+s.Width &&

@@ -764,7 +764,9 @@ Le jeu prend en charge la persistance des données avec une séparation stricte 
 Distincte des parties jouées, la configuration générale conserve les préférences globales du joueur :
 - **Desktop** : Stockée dans le fichier `./config.json` (à côté du dossier `./saves`).
 - **Web (WASM)** : Stockée dans le `LocalStorage` (`hgc_user_config`).
-- **Paramètres conservés** : `title_buttons_revealed` (état de révélation des boutons d'action sur l'écran titre), `language` (langue choisie) et `tutorial_max_level` (niveau maximal débloqué dans le tutoriel, 1 à 12).
+- **Paramètres conservés** : `title_buttons_revealed` (état de révélation des boutons d'action sur l'écran titre), `language` (langue choisie), `tutorial_max_level` (niveau maximal débloqué dans le tutoriel, 1 à 12) et `selected_slot` (emplacement de profil actif, de 1 à 3).
+- **Sélection de profil** : cliquer sur un cadre de profil ou sur son bouton `ACTIVATE` active cet emplacement sans lancer de partie. Le choix est enregistré dans `config.json` / `LocalStorage` et restauré au démarrage.
+- **Bouton MERGE** : l'action n'est affichée que lorsque son mécanisme est débloqué par la condition de victoire configurée.
 - **Indépendance** : La suppression des sauvegardes de partie ne réinitialise pas la configuration générale, et inversement.
 
 
