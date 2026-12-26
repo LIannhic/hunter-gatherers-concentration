@@ -308,6 +308,7 @@ Les créatures avec déclencheurs `OnReveal`, `OnEcho`, `Proximity` ne réagisse
 
 Le portail portable permet au joueur de s'extraire rapidement du plan actif.
 - **Déploiement automatique** : Un simple clic sur le portail dans l'inventaire le déploie immédiatement sur la zone 3x3 **la moins coûteuse** de la grille courante (aucune entité ni obstruction si possible), sans choisir de case, et lance le timer d'extraction de 5 s. Cible toutes les grilles (zone de départ, d'arrivée, et zones intermédiaires).
+- **Déclenchement à mana zéro (Aventure)** : dès que la jauge de mana tombe à zéro (plus aucune paire réalisable) et qu'un portail portable est en inventaire, `Application.autoDeployPortablePortalOnZeroMana()` le déploie automatiquement sur la zone la moins coûteuse et lance l'extraction (Fuite), sans attendre de clic.
 - **Effet Séisme** : Lors de l'activation, toutes les entités présentes dans la zone 3x3 (9 cases) sont immédiatement supprimées pour libérer l'espace.
 - **Pénalités** : Uniquement si la zone retenue contient des entités ou obstructions : **5 dégâts** (Rêve Brisé) + **Taxe Butin 50%** (perte aléatoire de la moitié de l'inventaire). Une zone vide ne coûte ni vie ni butin.
 - **Feedback Visuel** : Un shader de type **Vortex** crée un tourbillon de distorsion centré sur le portail pendant toute la durée de l'extraction (5 secondes). Le déploiement étant automatique sur la zone la moins coûteuse, les pénalités sont évitées dès qu'une zone 3x3 vide existe.

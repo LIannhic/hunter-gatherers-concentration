@@ -751,6 +751,27 @@ func (app *Application) recordArcadePair() {
 	}
 }
 
+// autoDeployPortablePortalOnZeroMana déclenche le déploiement automatique du
+// portail portable en Aventure dès que la mana atteint zéro et qu'un portail
+// est disponible. L'item étant consommé, l'action est idempotente.
+func (app *Application) autoDeployPortablePortalOnZeroMana() {
+	if app.World == nil || app.World.IsArcade || app.World.Player.Stats.Mana > 0 ||
+		!app.World.HasPortablePortal() || (app.Input != nil && app.Input.IsVictoryTimerActive()) {
+		return
+	}
+	fmt.Println("[PORTABLE] Mana épuisée en Aventure - déploiement automatique du portail portable")
+	if app.HUD != nil {
+		app.HUD.ClearActiveLootSelection()
+	}
+	if app.Input == nil {
+		return
+	}
+	app.Input.SetPortablePortalMode(false)
+	if err := app.Input.AutoDeployPortablePortal(app.World.CurrentGridID); err != nil {
+		fmt.Printf("[ERROR] Déploiement automatique du portail portable impossible : %v\n", err)
+	}
+}
+
 // setupEventSubscriptions connecte l'EventBus aux animations graphiques du Renderer.
 func (app *Application) setupEventSubscriptions() {
 	app.World.EventBus.SubscribeFunc(event.TileMatched, func(e event.Event) {
@@ -1094,6 +1115,12 @@ func (app *Application) updatePlaying() error {
 		}
 		app.SetState(domain.StateGameOver)
 	}
+
+	// En Aventure, une jauge de mana à zéro empêche toute nouvelle paire
+	// (Match = 1 mana) : si le joueur possède un portail portable, on le
+	// déploie automatiquement sur la zone 3x3 la moins coûteuse pour lui
+	// permettre de s'extraire (Fuite) au lieu de rester bloqué.
+	app.autoDeployPortablePortalOnZeroMana()
 
 	mx, my := app.Input.GetInteractionPosition()
 	if app.Input.IsJustPressed() {

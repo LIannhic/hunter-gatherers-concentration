@@ -465,7 +465,7 @@ pos, ok := world.findBest3x3DeploymentArea(gridID)
 pos, ok := world.FindAvailable3x3DeploymentArea(gridID)
 ```
 
-En Aventure, la sélection du portail portable dans l'inventaire **déclenche automatiquement** `Handler.AutoDeployPortablePortal()` → `UsePortablePortalCommand` avec `Center = (-1,-1)` : le déploiement choisit aussitôt la zone 3×3 la moins coûteuse et lance le timer d'extraction de 5 s. Il n'y a plus de ciblage manuel de case ni d'aperçu au curseur.
+En Aventure, la sélection du portail portable dans l'inventaire **déclenche automatiquement** `Handler.AutoDeployPortablePortal()` → `UsePortablePortalCommand` avec `Center = (-1,-1)` : le déploiement choisit aussitôt la zone 3×3 la moins coûteuse et lance le timer d'extraction de 5 s. Il n'y a plus de ciblage manuel de case ni d'aperçu au curseur. `Application.autoDeployPortablePortalOnZeroMana()` (appelé chaque frame en état `playing`) déclenche le même déploiement dès que la **mana atteint zéro** et qu'un portail est disponible, pour éviter tout blocage (aucun Match possible à 0 mana) ; le garde `IsVictoryTimerActive()` empêche un second déploiement.
 
 #### Déploiement du Portail et Effet Séisme
 
