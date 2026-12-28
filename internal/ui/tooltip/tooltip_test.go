@@ -275,7 +275,7 @@ func TestProviderActionStatusIsBadge(t *testing.T) {
 
 func TestProviderMenuButtonDescriptions(t *testing.T) {
 	p := NewProvider()
-	for _, key := range []string{"start", "profile", "arcade", "tutorial", "language"} {
+	for _, key := range []string{"start", "profile", "arcade", "tutorial", "language", "menu", "fullscreen"} {
 		got := p.Build(Target{Kind: KindMenuButton, ID: key}, Context{})
 		if got.Empty || got.Title == "" || len(got.Lines) != 1 || got.Lines[0].Text == "" || !got.Lines[0].Visible {
 			t.Errorf("description du bouton %q manquante: %+v", key, got)

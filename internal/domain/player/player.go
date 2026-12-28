@@ -68,7 +68,8 @@ type Stats struct {
 	Sanity     int // Santé mentale (utilisée dans les plans oniriques)
 	MaxSanity  int // Maximum de santé mentale
 	Experience      int // Points d'expérience accumulés au niveau actuel
-	TotalExperience int // Points d'expérience totaux accumulés (Score)
+	TotalExperience int // Points d'expérience totaux accumulés entre les parties
+	RunExperience   int // Points d'expérience gagnés durant la partie en cours
 	TotalComboBonus int // Cumul des bonus de combo
 	Level           int // Niveau actuel du joueur
 }
@@ -637,7 +638,8 @@ func (p *Player) RestoreSanity(amount int) {
 // GainExperience gère l'ajout d'XP et le passage de niveau.
 func (p *Player) GainExperience(xp int) {
 	p.Stats.Experience += xp
-	p.Stats.TotalExperience += xp
+	p.Stats.TotalExperience += xp // utilisé en cours de partie pour le passage des niveaux
+	p.Stats.RunExperience += xp   // seul compteur affiché au joueur et soumis à Game Jolt
 	threshold := p.Stats.Level * 100
 	if p.Stats.Experience >= threshold {
 		p.LevelUp()

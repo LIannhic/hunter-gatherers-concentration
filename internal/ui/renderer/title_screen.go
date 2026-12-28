@@ -428,6 +428,10 @@ func (t *TitleScreen) buttonsInteractive() bool {
 // HandleClick gère le déclenchement du flip 3D du jeu lors d'un clic.
 // Gère aussi le bouton drapeau de langue et la fenêtre de sélection.
 func (t *TitleScreen) HandleClick(x, y int) bool {
+	if ui.IsFullscreenButtonAt(x, y) {
+		ui.ToggleFullscreen()
+		return true
+	}
 	if t.tile == nil {
 		return false
 	}
@@ -554,6 +558,10 @@ func (t *TitleScreen) closeButtonRect(winW, winH int) (x, y, w, h int) {
 func (t *TitleScreen) drawCloseButton(screen *ebiten.Image, winW, winH int) {
 	btnX, btnY, btnW, btnH := t.closeButtonRect(winW, winH)
 	vector.DrawFilledRect(screen, float32(btnX), float32(btnY), float32(btnW), float32(btnH), color.RGBA{150, 50, 50, 255}, true)
+	mx, my := ebiten.CursorPosition()
+	if mx >= btnX && mx <= btnX+btnW && my >= btnY && my <= btnY+btnH {
+		vector.StrokeRect(screen, float32(btnX), float32(btnY), float32(btnW), float32(btnH), 2, ui.ButtonHoverStroke, true)
+	}
 	textutil.Draw(screen, i18n.T("btn.close"), btnX+6, btnY+15, color.White)
 }
 
@@ -596,6 +604,9 @@ func (t *TitleScreen) Render(screen *ebiten.Image, hasSaves bool, renderer *Boar
 		t.drawLanguageButton(screen)
 	}
 
+	// Bouton plein écran F/W commun à tous les écrans.
+	ui.DrawFullscreenButton(screen)
+
 	// Instructions
 	hint := i18n.T("menu.hint")
 	hintX := t.width/2 - textutil.MeasureWidth(hint)/2
@@ -627,7 +638,11 @@ func (t *TitleScreen) drawLanguageButton(screen *ebiten.Image) {
 	op.GeoM.Translate(float64(t.languageButtonRect.X), float64(t.languageButtonRect.Y))
 	screen.DrawImage(flagImg, op)
 
-	// Bordure du bouton.
+	// Bordure du bouton (or au survol, comme tous les boutons du jeu).
+	langStroke := color.RGBA{200, 180, 100, 255}
+	if t.hoveredButtonKey() == "language" {
+		langStroke = ui.ButtonHoverStroke
+	}
 	vector.StrokeRect(
 		screen,
 		float32(t.languageButtonRect.X),
@@ -635,7 +650,7 @@ func (t *TitleScreen) drawLanguageButton(screen *ebiten.Image) {
 		float32(t.languageButtonRect.W),
 		float32(t.languageButtonRect.H),
 		2,
-		color.RGBA{200, 180, 100, 255},
+		langStroke,
 		true,
 	)
 }
@@ -772,6 +787,19 @@ func profileColors(fillA, strokeA uint8) (fill, stroke, text color.Color) {
 		color.NRGBA{R: 255, G: 255, B: 255, A: fillA}
 }
 
+// hoverButtonColors surcharge les couleurs d'un bouton titre survolé avec la
+// palette de survol or, en color.NRGBA (alpha direct) pour le fondu.
+func hoverButtonColors(fillA, strokeA uint8) (fill, stroke, text color.Color) {
+	return color.NRGBA{R: ui.ButtonHoverFill.R, G: ui.ButtonHoverFill.G, B: ui.ButtonHoverFill.B, A: fillA},
+		color.NRGBA{R: ui.ButtonHoverStroke.R, G: ui.ButtonHoverStroke.G, B: ui.ButtonHoverStroke.B, A: strokeA},
+		color.NRGBA{R: 255, G: 255, B: 255, A: fillA}
+}
+
+// hoveredButtonKey retourne la clé du bouton survolé sur l'écran titre.
+func (t *TitleScreen) hoveredButtonKey() string {
+	return t.ButtonAt(ebiten.CursorPosition())
+}
+
 // drawButton dessine le bouton principal
 func (t *TitleScreen) drawButton(screen *ebiten.Image) {
 	fillA := t.buttonAlphaByte()
@@ -781,6 +809,9 @@ func (t *TitleScreen) drawButton(screen *ebiten.Image) {
 	}
 
 	fill, stroke, text := adventureColors(fillA, strokeA)
+	if t.hoveredButtonKey() == "start" {
+		fill, stroke, text = hoverButtonColors(fillA, strokeA)
+	}
 
 	// Fond du bouton
 	vector.FillRect(
@@ -831,6 +862,8 @@ func (t *TitleScreen) ButtonAt(x, y int) string {
 		return "tutorial"
 	case t.IsLanguageButtonClicked(x, y):
 		return "language"
+	case ui.IsFullscreenButtonAt(x, y):
+		return "fullscreen"
 	}
 	return ""
 }
@@ -862,6 +895,9 @@ func (t *TitleScreen) drawArcadeButton(screen *ebiten.Image) {
 	}
 
 	fill, stroke, text := arcadeColors(fillA, strokeA)
+	if t.hoveredButtonKey() == "arcade" {
+		fill, stroke, text = hoverButtonColors(fillA, strokeA)
+	}
 
 	// Fond du bouton
 	vector.FillRect(
@@ -902,6 +938,9 @@ func (t *TitleScreen) drawProfileButton(screen *ebiten.Image) {
 	}
 
 	fill, stroke, text := profileColors(fillA, strokeA)
+	if t.hoveredButtonKey() == "profile" {
+		fill, stroke, text = hoverButtonColors(fillA, strokeA)
+	}
 
 	// Fond du bouton
 	vector.FillRect(
@@ -948,9 +987,12 @@ func (t *TitleScreen) drawTutorialButton(screen *ebiten.Image) {
 	}
 
 	// Teinte violette/neutre pour le Tutoriel, distincte d'Aventure/Arcade/Profils.
-	fill := color.NRGBA{R: 60, G: 40, B: 80, A: fillA}
-	stroke := color.NRGBA{R: 180, G: 140, B: 220, A: strokeA}
-	text := color.NRGBA{R: 255, G: 255, B: 255, A: fillA}
+	fill, stroke, text := color.Color(color.NRGBA{R: 60, G: 40, B: 80, A: fillA}),
+		color.Color(color.NRGBA{R: 180, G: 140, B: 220, A: strokeA}),
+		color.Color(color.NRGBA{R: 255, G: 255, B: 255, A: fillA})
+	if t.hoveredButtonKey() == "tutorial" {
+		fill, stroke, text = hoverButtonColors(fillA, strokeA)
+	}
 
 	vector.FillRect(
 		screen,

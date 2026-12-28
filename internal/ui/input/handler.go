@@ -55,6 +55,7 @@ type Handler struct {
 	selectedGridID string
 
 	portablePortalMode bool
+	modalBlocked       bool // true quand une fenêtre modale bloque le plateau
 
 	OnTurnEnd             func()
 	OnSpawnRandomCreature func(gridID string) // F9: Spawn une paire de créatures aléatoire
@@ -99,6 +100,7 @@ type Handler struct {
 	isLongPressFired           bool
 	pressStartedOnDeleteButton bool // Isolation : l'appui a démarré sur le X de suppression
 	hasPointerPosition         bool // Un appui valide a été suivi (evite les actions fantômes à (0,0))
+	suppressGesture            bool // Ignore le geste en cours (fermeture d'une modale par clic hors fenêtre)
 
 	// Détection d'une souris réellement active (vs curseur figé en émulation tactile)
 	frameCount         int
@@ -264,10 +266,45 @@ func (h *Handler) TrackPointerFrame() {
 	}
 }
 
+// HandleGlobalShortcuts traite les raccourcis valables sur tous les écrans
+// (titre, profils, tutoriel, jeu).
+func (h *Handler) HandleGlobalShortcuts() {
+	if inpututil.IsKeyJustPressed(ebiten.KeyF11) {
+		ebiten.SetFullscreen(!ebiten.IsFullscreen())
+	}
+}
+
+// SuppressNextGesture neutralise le geste pointeur en cours jusqu'à son
+// relâchement. Utilisé lorsqu'un clic hors fenêtre ferme une modale : le
+// relâchement ne doit pas déclencher d'action sur le plateau situé derrière.
+func (h *Handler) SuppressNextGesture() {
+	h.suppressGesture = true
+	h.pressStartedOnDeleteButton = false
+	h.isDragging = false
+	h.isLongPressFired = false
+	h.hasPointerPosition = false
+	h.ClearPointerStates()
+}
+
+func (h *Handler) pointerGestureSuppressed() bool {
+	if !h.suppressGesture {
+		return false
+	}
+	isDown := ebiten.IsMouseButtonPressed(ebiten.MouseButtonLeft) || len(ebiten.TouchIDs()) > 0
+	if isDown {
+		return true
+	}
+	h.suppressGesture = false
+	return true // on consomme encore cette frame de relâchement
+}
+
 // UpdatePointer traite uniquement les entrées pointeur (survol, appui long),
 // sans raccourcis clavier ni double comptage de frame : TrackPointerFrame()
 // est appelé une fois par Application.Update().
 func (h *Handler) UpdatePointer() error {
+	if h.pointerGestureSuppressed() {
+		return nil
+	}
 	h.updateButtonHover()
 	h.updateHover()
 	return h.handleMouse()
@@ -294,14 +331,16 @@ func (h *Handler) Update() error {
 		}
 	}
 
-	// Feedback de coût au survol des boutons
-	h.updateButtonHover()
+	if !h.pointerGestureSuppressed() {
+		// Feedback de coût au survol des boutons
+		h.updateButtonHover()
 
-	// Gestion du survol (Hover) pour les animations avancées
-	h.updateHover()
+		// Gestion du survol (Hover) pour les animations avancées
+		h.updateHover()
 
-	if err := h.handleMouse(); err != nil {
-		return err
+		if err := h.handleMouse(); err != nil {
+			return err
+		}
 	}
 	h.handleKeyboard()
 	return nil
@@ -419,11 +458,13 @@ func (h *Handler) updateButtonHover() {
 	x, y := ebiten.CursorPosition()
 	// SÉCURITÉ MOBILE : Pas de survol si la souris n'est pas détectée
 	if x == -1 && y == -1 {
+		h.actionButtons.SetHoveredButton(-1)
 		return
 	}
 
 	states := h.actionButtons.ComputeStates()
 	btnID, ok := h.actionButtons.HitTest(x, y, states)
+	h.actionButtons.SetHoveredButton(btnID)
 
 	if !ok {
 		h.OnHoverButton(0, 0, 0, 0, 0)
@@ -452,6 +493,20 @@ func (h *Handler) updateButtonHover() {
 		}
 	}
 	h.OnHoverButton(mana, hp, sanity, riskHealth, riskMana)
+}
+
+// ClearPointerStates efface survol, inclinaison et coûts potentiels lorsque
+// une fenêtre modale bloque les interactions avec l'écran de jeu.
+func (h *Handler) ClearPointerStates() {
+	if h.actionButtons != nil {
+		h.actionButtons.SetHoveredButton(-1)
+	}
+	if h.renderer != nil {
+		h.renderer.DecayHoverStates(make(map[string]bool))
+	}
+	if h.OnHoverButton != nil {
+		h.OnHoverButton(0, 0, 0, 0, 0)
+	}
 }
 
 func (h *Handler) updateHover() {
@@ -1710,34 +1765,6 @@ func (h *Handler) handleKeyboard() {
 		return
 	}
 
-	if inpututil.IsKeyJustPressed(ebiten.KeyI) {
-		if h.OnToggleDetails != nil {
-			h.OnToggleDetails()
-		}
-	}
-
-	if inpututil.IsKeyJustPressed(ebiten.KeyF11) {
-		ebiten.SetFullscreen(!ebiten.IsFullscreen())
-	}
-
-	if inpututil.IsKeyJustPressed(ebiten.KeyL) {
-		if h.OnToggleInvDetails != nil {
-			h.OnToggleInvDetails()
-		}
-	}
-
-	if inpututil.IsKeyJustPressed(ebiten.KeyT) {
-		if h.OnToggleAssetsDetails != nil {
-			h.OnToggleAssetsDetails()
-		}
-	}
-
-	if inpututil.IsKeyJustPressed(ebiten.KeyH) {
-		if h.OnToggleHelp != nil {
-			h.OnToggleHelp()
-		}
-	}
-
 	if inpututil.IsKeyJustPressed(ebiten.KeyB) {
 		h.world.IsCheated = true
 		if h.OnFillInventory != nil {
@@ -2104,7 +2131,19 @@ func (h *Handler) checkExitClick(px, py float64) (entity.Direction, int, bool) {
 	return 0, 0, false
 }
 
+// SetModalBlocked inhibe les liserés et aperçus du plateau sous fenêtre modale.
+func (h *Handler) SetModalBlocked(blocked bool) {
+	h.modalBlocked = blocked
+	if blocked {
+		h.ClearPointerStates()
+	}
+}
+
 func (h *Handler) renderHighlights(screen *ebiten.Image) {
+	if h.modalBlocked {
+		return
+	}
+
 	// Portail portable preview (doit s'afficher même sur cases vides)
 	if h.portablePortalMode {
 		if hovered, gridID, ok := h.getHoveredTile(); ok {

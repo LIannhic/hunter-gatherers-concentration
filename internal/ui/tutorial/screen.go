@@ -78,6 +78,10 @@ func (s *TutorialScreen) Update(mx, my int) {
 
 // HandleClick traite un clic et retourne true s'il a été consommé.
 func (s *TutorialScreen) HandleClick(mx, my int) bool {
+	if ui.IsFullscreenButtonAt(mx, my) {
+		ui.ToggleFullscreen()
+		return true
+	}
 	switch {
 	case s.exerciseBtn.Contains(mx, my):
 		if s.OnStartExercise != nil {
@@ -109,16 +113,16 @@ func (s *TutorialScreen) Render(screen *ebiten.Image) {
 
 	s.drawButton(screen, s.exerciseBtn, i18n.T("tutorial.exercise.orientation"), s.hoverButton == "exercise", color.RGBA{100, 100, 180, 255})
 	s.drawButton(screen, s.backBtn, i18n.T("tutorial.back"), s.hoverButton == "back", color.White)
+	ui.DrawFullscreenButton(screen)
 }
 
 func (s *TutorialScreen) drawButton(screen *ebiten.Image, r Rect, label string, hovered bool, baseStroke color.Color) {
-	// Style aligné sur l'écran Profils (fond bleu-gris, bordure blanche/bleue, texte blanc).
+	// Fond bleu-gris au repos ; palette or uniquement au survol.
 	fill := color.RGBA{40, 40, 60, 255}
 	stroke := baseStroke
-
 	if hovered {
-		fill = color.RGBA{60, 60, 90, 255}
-		stroke = color.RGBA{255, 220, 100, 255}
+		fill = ui.ButtonHoverFill
+		stroke = ui.ButtonHoverStroke
 	}
 
 	vector.DrawFilledRect(screen, float32(r.X), float32(r.Y), float32(r.W), float32(r.H), fill, true)

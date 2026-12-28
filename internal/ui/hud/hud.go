@@ -615,6 +615,11 @@ func (h *HUD) Render(screen *ebiten.Image) {
 	// Rendu des boutons de portrait APRÈS le combo message pour le z-index
 	h.renderPortraitButtons(screen)
 
+	// Fond sombre commun à toutes les fenêtres modales (comme la fenêtre T).
+	if h.IsModalOpen() {
+		h.drawModalOverlay(screen)
+	}
+
 	if h.showDetails {
 		h.renderDetailWindow(screen)
 	}
@@ -799,12 +804,69 @@ func hsvToRgb(h, s, v float64) color.RGBA {
 }
 
 // renderAssetsWindow dessine une fenêtre montrant tous les assets chargés
-func (h *HUD) renderAssetsWindow(screen *ebiten.Image) {
-	// Fond semi-transparent couvrant l'aire de jeu - use pre-allocated buffer
+// CloseAllModals ferme toutes les fenêtres modales du HUD et la console F12.
+func (h *HUD) CloseAllModals() {
+	h.showAssetsDetails = false
+	h.showDetails = false
+	h.showInventoryDetails = false
+	h.showHelp = false
+	if h.world != nil {
+		h.world.Debug.Visible = false
+	}
+}
+
+// ToggleModal bascule une fenêtre modale par touche (I, L, T, H, F12) :
+// ferme la fenêtre si elle était déjà ouverte, sinon ferme les autres et
+// ouvre uniquement celle demandée.
+func (h *HUD) ToggleModal(key string) {
+	wasOpen := false
+	switch key {
+	case "I":
+		wasOpen = h.showDetails
+	case "L":
+		wasOpen = h.showInventoryDetails
+	case "T":
+		wasOpen = h.showAssetsDetails
+	case "H":
+		wasOpen = h.showHelp
+	case "F12":
+		wasOpen = h.world != nil && h.world.Debug.Visible
+	default:
+		return
+	}
+	h.CloseAllModals()
+	if wasOpen {
+		return
+	}
+	switch key {
+	case "I":
+		h.showDetails = true
+	case "L":
+		h.showInventoryDetails = true
+	case "T":
+		h.showAssetsDetails = true
+	case "H":
+		h.showHelp = true
+	case "F12":
+		if h.world != nil {
+			h.world.Debug.Visible = true
+		}
+	}
+}
+
+// IsModalOpen indique si une fenêtre modale du HUD est ouverte.
+func (h *HUD) IsModalOpen() bool {
+	return h.showAssetsDetails || h.showDetails || h.showInventoryDetails || h.showHelp
+}
+
+// drawModalOverlay dessine le fond sombre plein écran commun aux fenêtres modales.
+func (h *HUD) drawModalOverlay(screen *ebiten.Image) {
 	h.overlayBuffer.Clear()
 	h.overlayBuffer.Fill(color.RGBA{0, 0, 0, 200})
 	screen.DrawImage(h.overlayBuffer, nil)
+}
 
+func (h *HUD) renderAssetsWindow(screen *ebiten.Image) {
 	// Fenêtre centrale
 	winW, winH := 800, 500
 	x := (ui.ScreenWidth - winW) / 2
@@ -982,8 +1044,14 @@ func (h *HUD) strokeRect(dst *ebiten.Image, x, y, w, ht, thickness float32, clr 
 }
 
 func (h *HUD) drawButton(screen *ebiten.Image, x, y, w, buttonH float32, label string, bg color.RGBA) {
-	h.fillRect(screen, x, y, w, buttonH, bg)
-	h.strokeRect(screen, x, y, w, buttonH, 1, color.RGBA{150, 150, 200, 255})
+	mx, my := ebiten.CursorPosition()
+	hovered := float32(mx) >= x && float32(mx) <= x+w && float32(my) >= y && float32(my) <= y+buttonH
+	fill, stroke := bg, color.RGBA{150, 150, 200, 255}
+	if hovered {
+		fill, stroke = ui.ButtonHoverFill, ui.ButtonHoverStroke
+	}
+	h.fillRect(screen, x, y, w, buttonH, fill)
+	h.strokeRect(screen, x, y, w, buttonH, 1, stroke)
 
 	// Centrage sommaire du texte
 	tw := len(label) * 7
@@ -1039,7 +1107,7 @@ func (h *HUD) renderVictoryWindow(screen *ebiten.Image) {
 	textutil.Draw(screen, fmt.Sprintf(i18n.T("victory.creatures"), creatureCount), x+100, statsY+30, color.White)
 	textutil.Draw(screen, fmt.Sprintf(i18n.T("victory.combo_bonus"), h.world.Player.Stats.TotalComboBonus), x+100, statsY+60, color.RGBA{150, 200, 255, 255})
 
-	finalScore := h.world.Player.Stats.TotalExperience + totalValue
+	finalScore := h.world.Player.Stats.RunExperience + totalValue
 	valText := fmt.Sprintf(i18n.T("victory.total_score"), finalScore)
 	if h.world.IsCheated {
 		valText += i18n.T("victory.cheat_detected")
@@ -1232,8 +1300,13 @@ func (h *HUD) renderPortrait(screen *ebiten.Image) {
 	dx := infoX + 60
 	textutil.Draw(screen, diffLabel, dx, infoY, color.RGBA{255, 200, 100, 255})
 
-	// Score (XP Totale)
-	scoreLabel := fmt.Sprintf(i18n.T("label.score"), h.world.Player.Stats.TotalExperience)
+	// Niveau du joueur sous DIFFICULTY:XXX
+	levelLabel := fmt.Sprintf(i18n.T("label.level"), h.world.Player.Stats.Level)
+	textutil.Draw(screen, levelLabel, dx, infoY+18, color.RGBA{255, 220, 100, 255})
+
+	// Ancienne annotation de score à son emplacement d'origine : XP gagnée
+	// durant la partie en cours uniquement (XP totale non affichée).
+	scoreLabel := fmt.Sprintf(i18n.T("label.score"), h.world.Player.Stats.RunExperience)
 	sx := dx - 60
 	sy := int(ui.PortraitX) + 45
 	textutil.Draw(screen, scoreLabel, sx, sy, color.RGBA{100, 255, 100, 255})
@@ -1337,22 +1410,34 @@ func (h *HUD) isGridEmptyOfPairables(gridID string) bool {
 	return true
 }
 
+// PortraitButtonAt identifie les boutons "M" (menu) et "F/W" (plein écran).
+func (h *HUD) PortraitButtonAt(x, y int) string {
+	if ui.IsFullscreenButtonAt(x, y) {
+		return "fullscreen"
+	}
+	mxIcon := ui.PortraitX + ui.MenuIconRelativeX
+	myIcon := ui.PortraitY + ui.MenuIconRelativeY
+	if x >= mxIcon && x <= mxIcon+ui.MenuIconSize && y >= myIcon && y <= myIcon+ui.MenuIconSize {
+		return "menu"
+	}
+	return ""
+}
+
 func (h *HUD) renderPortraitButtons(screen *ebiten.Image) {
-	// Menu Icon
+	modalOpen := h.IsModalOpen() || (h.world != nil && h.world.Debug.Visible)
+	cx, cy := ebiten.CursorPosition()
+
+	// Menu Icon ("M")
 	mxIcon := ui.PortraitX + ui.MenuIconRelativeX
 	myIcon := ui.PortraitY + ui.MenuIconRelativeY
 	h.fillRect(screen, float32(mxIcon), float32(myIcon), float32(ui.MenuIconSize), float32(ui.MenuIconSize), color.RGBA{150, 150, 150, 255})
+	if !modalOpen && cx >= mxIcon && cx <= mxIcon+ui.MenuIconSize && cy >= myIcon && cy <= myIcon+ui.MenuIconSize {
+		h.strokeRect(screen, float32(mxIcon), float32(myIcon), float32(ui.MenuIconSize), float32(ui.MenuIconSize), 2, ui.ButtonHoverStroke)
+	}
 	textutil.Draw(screen, "M", int(mxIcon)+15, int(myIcon)+23, color.Black)
 
-	// Fullscreen Icon (top-right corner)
-	fxIcon := float64(ui.ScreenWidth) - ui.FullscreenIconSize - float64(ui.PortraitX)
-	fyIcon := float64(ui.PortraitY) + ui.FullscreenIconRelativeY
-	h.fillRect(screen, float32(fxIcon), float32(fyIcon), float32(ui.FullscreenIconSize), float32(ui.FullscreenIconSize), color.RGBA{150, 150, 150, 255})
-	fsLabel := "F"
-	if ebiten.IsFullscreen() {
-		fsLabel = "W"
-	}
-	textutil.Draw(screen, fsLabel, int(fxIcon)+15, int(fyIcon)+23, color.Black)
+	// Bouton plein écran "F"/"W" (survol inhibé sous modale).
+	ui.DrawFullscreenButtonWithHover(screen, !modalOpen)
 }
 
 func (h *HUD) renderInventory(screen *ebiten.Image) {
@@ -1891,9 +1976,11 @@ func (h *HUD) renderInventoryWindow(screen *ebiten.Image) {
 func (h *HUD) HandleClick(x, y int) bool {
 	// NOUVEAU: Interception par les fenêtres de debug/difficulté
 	if h.debugWindow != nil && h.world != nil && h.world.Debug.Visible {
-		if h.debugWindow.HandleClick(x, y) {
-			return true
+		// Clic hors de la console F12 : ferme uniquement la console.
+		if !h.debugWindow.HandleClick(x, y) {
+			h.world.Debug.Visible = false
 		}
+		return true
 	}
 	if h.DiffSelection != nil && h.DiffSelection.visible {
 		if h.DiffSelection.HandleCloseClick(x, y) {
@@ -2089,12 +2176,9 @@ func (h *HUD) HandleClick(x, y int) bool {
 		return true
 	}
 
-	// Clic sur l'icône Fullscreen (F/W)
-	fsxIcon := float64(ui.ScreenWidth) - ui.FullscreenIconSize - float64(ui.PortraitX)
-	fsyIcon := float64(ui.PortraitY) + ui.FullscreenIconRelativeY
-	if fx >= fsxIcon && fx <= fsxIcon+ui.FullscreenIconSize &&
-		fy >= fsyIcon && fy <= fsyIcon+ui.FullscreenIconSize {
-		ebiten.SetFullscreen(!ebiten.IsFullscreen())
+	// Clic sur l'icône Fullscreen (F/W), commune à tous les écrans.
+	if ui.IsFullscreenButtonAt(x, y) {
+		ui.ToggleFullscreen()
 		return true
 	}
 

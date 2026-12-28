@@ -840,6 +840,8 @@ func (r *BoardRenderer) renderSingleButton(screen *ebiten.Image, s actionbuttons
 	} else if s.IsAtaxia {
 		// Thème Désert pour l'Ataxia (Whack-a-mole)
 		bgColor = color.RGBA{195, 145, 85, 255}
+	} else if s.Hovered {
+		bgColor = ui.ButtonHoverFill
 	} else if s.Active {
 		bgColor = color.RGBA{60, 60, 80, 255}
 	} else {
@@ -883,12 +885,18 @@ func (r *BoardRenderer) renderSingleButton(screen *ebiten.Image, s actionbuttons
 		borderColor = color.White
 	} else if s.IsAtaxia {
 		borderColor = color.RGBA{225, 185, 125, 255}
+	} else if s.Hovered {
+		borderColor = ui.ButtonHoverStroke
 	} else if s.Active {
 		borderColor = color.RGBA{200, 200, 255, 255}
 	} else {
 		borderColor = color.RGBA{80, 80, 80, 255}
 	}
-	r.drawRectStroke(screen, x, y, w, h, 1, borderColor)
+	strokeWidth := float32(1)
+	if s.Hovered {
+		strokeWidth = 2
+	}
+	r.drawRectStroke(screen, x, y, w, h, strokeWidth, borderColor)
 
 	var labelColor color.Color = color.White
 	if s.IsAgnosia {

@@ -375,6 +375,10 @@ func (e *Exercise) onValidatedError(result Direction4) {
 // sélection de niveau. Les flèches de la couronne sont informatives : le flip
 // se choisit en cliquant sur la tuile, comme sur le plateau de jeu.
 func (e *Exercise) HandleClick(mx, my int) bool {
+	if ui.IsFullscreenButtonAt(mx, my) {
+		ui.ToggleFullscreen()
+		return true
+	}
 	// Clic sur le bouton Retour (revenir à l'écran de sélection / menu).
 	if e.backBtn.Contains(mx, my) {
 		if e.manager.IsAttacking {
@@ -532,6 +536,9 @@ func (e *Exercise) Render(screen *ebiten.Image, assetsManager *assets.Manager) {
 
 	// Boutons de sélection de niveau (côté droit)
 	e.renderLevelButtons(screen)
+
+	// Bouton plein écran F/W commun à tous les écrans.
+	ui.DrawFullscreenButton(screen)
 }
 
 // resolveTrackSprite récupère un sprite de trace depuis le gestionnaire d'assets
@@ -835,7 +842,12 @@ func (e *Exercise) renderFeedback(screen *ebiten.Image) {
 // renderBackButton dessine le bouton "Retour".
 func (e *Exercise) renderBackButton(screen *ebiten.Image) {
 	label := i18n.T("tutorial.back_to_menu")
-	e.drawScreenButton(screen, e.backBtn, label, color.RGBA{80, 60, 80, 255}, color.RGBA{180, 140, 220, 255})
+	cx, cy := ebiten.CursorPosition()
+	fill, stroke := color.RGBA{80, 60, 80, 255}, color.RGBA{180, 140, 220, 255}
+	if e.backBtn.Contains(cx, cy) {
+		fill, stroke = ui.ButtonHoverFill, ui.ButtonHoverStroke
+	}
+	e.drawScreenButton(screen, e.backBtn, label, fill, stroke)
 }
 
 // renderLevelButtons dessine les boutons de sélection de niveau sur le côté droit.
@@ -861,7 +873,9 @@ func (e *Exercise) renderLevelButtons(screen *ebiten.Image) {
 		}
 		e.levelButtons = append(e.levelButtons, btn)
 
-		// Style : mis en évidence si c'est le niveau courant
+		// Style : mis en évidence si c'est le niveau courant, palette or au survol
+		cx, cy := ebiten.CursorPosition()
+		hovered := btn.Contains(cx, cy)
 		selected := level == e.manager.Level
 		fill := color.RGBA{40, 40, 60, 255}
 		stroke := color.RGBA{100, 100, 180, 255}
@@ -870,6 +884,9 @@ func (e *Exercise) renderLevelButtons(screen *ebiten.Image) {
 		if selected {
 			fill = color.RGBA{60, 120, 60, 255}
 			stroke = color.RGBA{100, 255, 100, 255}
+		}
+		if hovered {
+			fill, stroke = ui.ButtonHoverFill, ui.ButtonHoverStroke
 		}
 
 		label := fmt.Sprintf("N%d", level)

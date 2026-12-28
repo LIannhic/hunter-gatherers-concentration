@@ -40,6 +40,7 @@ type ButtonState struct {
 	Label            string
 	Visible          bool
 	Active           bool
+	Hovered          bool // Vrai si le curseur survole ce bouton
 	X, Y             float64 // Coordonnées cibles
 	CurrentX         float64 // Coordonnées réelles pour l'animation
 	CurrentY         float64 //
@@ -73,6 +74,7 @@ type Manager struct {
 	isPreviewing         func() bool    // true pendant la prévisualisation de grille
 	getPreviewProgress   func() float64 // 0.0 → 1.0, progression du timer de prévisualisation
 	isMergeUnlocked      func() bool    // true si le mécanisme de fusion est débloqué
+	hoveredButton        ButtonID       // bouton physiquement survolé (-1 si aucun)
 
 	// Base coordinates (fixed by UI spec)
 	baseCoords [btnCount]struct{ x, y float64 }
@@ -104,6 +106,11 @@ func (m *Manager) SetSingleTrapChecker(fn func() bool) {
 // Sans checker, la fusion est considérée comme débloquée.
 func (m *Manager) SetMergeUnlockedChecker(fn func() bool) {
 	m.isMergeUnlocked = fn
+}
+
+// SetHoveredButton enregistre le bouton survolé par le curseur (-1 si aucun).
+func (m *Manager) SetHoveredButton(id ButtonID) {
+	m.hoveredButton = id
 }
 
 // NewManager crée un nouveau gestionnaire de boutons d'action.
@@ -335,6 +342,12 @@ func (m *Manager) ComputeStates() [btnCount]ButtonState {
 		if p != nil && p.AphasiaTurns > 0 {
 			states[i].TextScale = 1.0 + 0.15*math.Sin(elapsed*7.0+float64(i)*1.5)
 		}
+	}
+
+	// Le survol ne s'applique qu'aux boutons visibles ET actifs : un bouton
+	// désactivé ne doit jamais paraître cliquable.
+	for i := 0; i < btnCount; i++ {
+		states[i].Hovered = m.hoveredButton == ButtonID(i) && states[i].Visible && states[i].Active
 	}
 
 	return states

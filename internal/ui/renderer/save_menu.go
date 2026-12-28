@@ -5,6 +5,7 @@ import (
 	"image/color"
 
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/persistence"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/i18n"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/textutil"
 	"github.com/hajimehoshi/ebiten/v2"
@@ -69,9 +70,9 @@ func NewSaveMenu() *SaveMenu {
 			{X: 745, Y: 510, W: 110, H: 30},
 		},
 		selectRects: []Rect{
-			{X: 750, Y: 265, W: 115, H: 30},
-			{X: 750, Y: 450, W: 115, H: 30},
-			{X: 750, Y: 635, W: 115, H: 30},
+			{X: 745, Y: 265, W: 110, H: 30},
+			{X: 745, Y: 450, W: 110, H: 30},
+			{X: 745, Y: 635, W: 110, H: 30},
 		},
 		backRect: Rect{X: 235, Y: 60, W: 120, H: 60},
 	}
@@ -109,6 +110,9 @@ func (m *SaveMenu) Render(screen *ebiten.Image) {
 	m.overlay.Fill(color.RGBA{0, 0, 0, 220})
 	screen.DrawImage(m.overlay, nil)
 
+	// Bouton plein écran F/W commun à tous les écrans.
+	ui.DrawFullscreenButton(screen)
+
 	// Titre
 	textutil.Draw(screen, i18n.T("profile.title"), 640-textutil.MeasureWidth(i18n.T("profile.title"))/2, 125, color.RGBA{200, 180, 100, 255})
 
@@ -126,9 +130,18 @@ func (m *SaveMenu) Render(screen *ebiten.Image) {
 	}
 }
 
+func (m *SaveMenu) isHovered(r Rect) bool {
+	x, y := ebiten.CursorPosition()
+	return r.Contains(x, y)
+}
+
 func (m *SaveMenu) drawBackButton(screen *ebiten.Image) {
-	vector.FillRect(screen, float32(m.backRect.X), float32(m.backRect.Y), float32(m.backRect.W), float32(m.backRect.H), color.RGBA{40, 40, 60, 255}, true)
-	vector.StrokeRect(screen, float32(m.backRect.X), float32(m.backRect.Y), float32(m.backRect.W), float32(m.backRect.H), 2, color.White, true)
+	var fill, stroke color.Color = color.RGBA{40, 40, 60, 255}, color.White
+	if m.isHovered(m.backRect) {
+		fill, stroke = ui.ButtonHoverFill, ui.ButtonHoverStroke
+	}
+	vector.FillRect(screen, float32(m.backRect.X), float32(m.backRect.Y), float32(m.backRect.W), float32(m.backRect.H), fill, true)
+	vector.StrokeRect(screen, float32(m.backRect.X), float32(m.backRect.Y), float32(m.backRect.W), float32(m.backRect.H), 2, stroke, true)
 	textutil.Draw(screen, i18n.T("profile.back"), m.backRect.X+15, m.backRect.Y+35, color.White)
 }
 
@@ -158,13 +171,17 @@ func (m *SaveMenu) drawSlot(screen *ebiten.Image, id int) {
 	// Bouton de lancement de l'emplacement. La sélection seule reste assurée
 	// par le clic sur le cadre; ce bouton lance explicitement une partie.
 	sr := m.selectRects[id-1]
-	selBg := color.RGBA{50, 50, 60, 255}
-	selLabel := i18n.T("profile.launch")
+	selFill := color.RGBA{50, 50, 60, 255}
 	if m.activeSlot == id {
-		selBg = color.RGBA{110, 80, 30, 255}
+		selFill = color.RGBA{110, 80, 30, 255}
 	}
-	vector.FillRect(screen, float32(sr.X), float32(sr.Y), float32(sr.W), float32(sr.H), selBg, true)
-	vector.StrokeRect(screen, float32(sr.X), float32(sr.Y), float32(sr.W), float32(sr.H), 1, borderColor, true)
+	selStroke := borderColor
+	if m.isHovered(sr) {
+		selFill, selStroke = ui.ButtonHoverFill, ui.ButtonHoverStroke
+	}
+	selLabel := i18n.T("profile.launch")
+	vector.FillRect(screen, float32(sr.X), float32(sr.Y), float32(sr.W), float32(sr.H), selFill, true)
+	vector.StrokeRect(screen, float32(sr.X), float32(sr.Y), float32(sr.W), float32(sr.H), 1, selStroke, true)
 	labelX := sr.X + (sr.W-textutil.MeasureWidth(selLabel))/2
 	labelY := sr.Y + (sr.H+10)/2
 	textutil.Draw(screen, selLabel, labelX, labelY, color.White)
@@ -178,30 +195,42 @@ func (m *SaveMenu) drawSlot(screen *ebiten.Image, id int) {
 		textutil.Draw(screen, fmt.Sprintf("SLOT %d - %s", id, slotMeta.Difficulty), r.X+20, r.Y+30, titleColor)
 
 		createdStr := slotMeta.CreatedAt.Format("02/01/2006")
-		textutil.Draw(screen, i18n.T("profile.created")+createdStr, r.X+20, r.Y+55, color.Gray{150})
+		textutil.Draw(screen, i18n.T("profile.created")+createdStr, r.X+20, r.Y+51, color.Gray{150})
 
 		dateStr := slotMeta.UpdatedAt.Format("02/01/2006 15:04")
-		textutil.Draw(screen, i18n.T("profile.last_played")+dateStr, r.X+20, r.Y+80, color.White)
+		textutil.Draw(screen, i18n.T("profile.last_played")+dateStr, r.X+20, r.Y+72, color.White)
 
 		playtimeStr := formatDuration(slotMeta.TotalPlaytime)
-		textutil.Draw(screen, i18n.T("profile.playtime")+playtimeStr, r.X+20, r.Y+105, color.RGBA{200, 200, 100, 255})
+		textutil.Draw(screen, i18n.T("profile.playtime")+playtimeStr, r.X+20, r.Y+93, color.RGBA{200, 200, 100, 255})
 
 		stats := fmt.Sprintf(i18n.T("profile.expeditions_deaths"), slotMeta.SessionCount, slotMeta.DeathCount)
-		textutil.Draw(screen, stats, r.X+20, r.Y+125, color.Gray{180})
-		textutil.Draw(screen, fmt.Sprintf(i18n.T("profile.victories"), slotMeta.VictoryCount), r.X+20, r.Y+145, color.RGBA{200, 180, 100, 255})
+		textutil.Draw(screen, stats, r.X+20, r.Y+114, color.Gray{180})
+		textutil.Draw(screen, fmt.Sprintf(i18n.T("profile.victories"), slotMeta.VictoryCount), r.X+20, r.Y+135, color.RGBA{200, 180, 100, 255})
 
+		// Aligné sur le texte du bouton LAUNCH (sr.Y + (sr.H+10)/2 = r.Y+155).
 		scoreStr := fmt.Sprintf(i18n.T("profile.score"), slotMeta.MaxScore, slotMeta.LastScore)
-		textutil.Draw(screen, scoreStr, r.X+20, r.Y+165, color.RGBA{100, 200, 100, 255})
+		textutil.Draw(screen, scoreStr, r.X+20, r.Y+155, color.RGBA{100, 200, 100, 255})
 
-		// Bouton Difficulté
+		// Bouton Difficulté (texte à r.Y+30, aligné sur "SLOT X - ...").
 		dr := m.diffRects[id-1]
-		vector.FillRect(screen, float32(dr.X), float32(dr.Y), float32(dr.W), float32(dr.H), color.RGBA{60, 60, 100, 255}, true)
-		vector.StrokeRect(screen, float32(dr.X), float32(dr.Y), float32(dr.W), float32(dr.H), 1, color.RGBA{200, 200, 255, 255}, true)
+		diffFill, diffStroke := color.RGBA{60, 60, 100, 255}, color.RGBA{200, 200, 255, 255}
+		if m.isHovered(dr) {
+			diffFill, diffStroke = ui.ButtonHoverFill, ui.ButtonHoverStroke
+		}
+		vector.FillRect(screen, float32(dr.X), float32(dr.Y), float32(dr.W), float32(dr.H), diffFill, true)
+		vector.StrokeRect(screen, float32(dr.X), float32(dr.Y), float32(dr.W), float32(dr.H), 1, diffStroke, true)
 		textutil.Draw(screen, i18n.T("profile.difficulty"), dr.X+15, dr.Y+20, color.White)
 
 		// Bouton Supprimer (X)
 		dlr := m.deleteRects[id-1]
+		delStroke := color.RGBA{0, 0, 0, 0}
+		if m.isHovered(dlr) {
+			delStroke = ui.ButtonHoverStroke
+		}
 		vector.FillRect(screen, float32(dlr.X), float32(dlr.Y), float32(dlr.W), float32(dlr.H), color.RGBA{80, 30, 30, 255}, true)
+		if delStroke.A > 0 {
+			vector.StrokeRect(screen, float32(dlr.X), float32(dlr.Y), float32(dlr.W), float32(dlr.H), 2, delStroke, true)
+		}
 		textutil.Draw(screen, i18n.T("btn.close"), dlr.X+15, dlr.Y+85, color.White)
 	}
 }
@@ -229,6 +258,10 @@ func (m *SaveMenu) drawConfirmation(screen *ebiten.Image) {
 // HandleClick traite le clic et retourne l'action
 func (m *SaveMenu) HandleClick(x, y int) SaveMenuAction {
 	if !m.visible {
+		return SaveMenuAction{Type: ActionNone}
+	}
+	if ui.IsFullscreenButtonAt(x, y) {
+		ui.ToggleFullscreen()
 		return SaveMenuAction{Type: ActionNone}
 	}
 

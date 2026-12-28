@@ -9,6 +9,7 @@ import (
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/knowledge"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/meta"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/i18n"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/textutil"
 	"github.com/hajimehoshi/ebiten/v2"
@@ -81,7 +82,10 @@ func (dw *DebugWindow) Render(screen *ebiten.Image) {
 		return
 	}
 
-	// Fond
+	// Fond sombre couvrant l'aire de jeu (comme la fenêtre T).
+	vector.DrawFilledRect(screen, 0, 0, 1280, 720, color.RGBA{0, 0, 0, 200}, true)
+
+	// Fond de la console
 	vector.DrawFilledRect(screen, dw.x, dw.y, dw.w, dw.h, color.RGBA{20, 20, 25, 240}, true)
 	vector.StrokeRect(screen, dw.x, dw.y, dw.w, dw.h, 2, color.RGBA{200, 200, 255, 255}, true)
 
@@ -91,6 +95,10 @@ func (dw *DebugWindow) Render(screen *ebiten.Image) {
 	// Bouton Fermer
 	closeX, closeY := dw.x+dw.w-30, dw.y+10
 	vector.DrawFilledRect(screen, closeX, closeY, 20, 20, color.RGBA{200, 50, 50, 255}, true)
+	mx, my := ebiten.CursorPosition()
+	if mx >= int(closeX) && mx <= int(closeX)+20 && my >= int(closeY) && my <= int(closeY)+20 {
+		vector.StrokeRect(screen, closeX, closeY, 20, 20, 2, ui.ButtonHoverStroke, true)
+	}
 	textutil.Draw(screen, "X", int(closeX)+6, int(closeY)+15, color.White)
 
 	// Bouton Réinitialiser
@@ -313,8 +321,14 @@ func (dw *DebugWindow) renderImpairments(screen *ebiten.Image) {
 func (dw *DebugWindow) drawButton(screen *ebiten.Image, x, y float32, label, id string) {
 	w := float32(len(label)*8 + 10)
 	h := float32(20)
-	vector.DrawFilledRect(screen, x, y, w, h, color.RGBA{60, 60, 80, 255}, true)
-	vector.StrokeRect(screen, x, y, w, h, 1, color.RGBA{150, 150, 200, 255}, true)
+	mx, my := ebiten.CursorPosition()
+	hovered := float32(mx) >= x && float32(mx) <= x+w && float32(my) >= y && float32(my) <= y+h
+	fill, stroke := color.RGBA{60, 60, 80, 255}, color.RGBA{150, 150, 200, 255}
+	if hovered {
+		fill, stroke = ui.ButtonHoverFill, ui.ButtonHoverStroke
+	}
+	vector.DrawFilledRect(screen, x, y, w, h, fill, true)
+	vector.StrokeRect(screen, x, y, w, h, 1, stroke, true)
 	textutil.Draw(screen, label, int(x)+5, int(y)+15, color.White)
 }
 

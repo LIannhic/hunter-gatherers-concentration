@@ -83,6 +83,19 @@ func (m *PersistenceManager) IncrementVictoryCount(slotID int) error {
 	return m.repo.Save(slotID, save)
 }
 
+// PreservePlayerProgress conserve la progression du joueur dans le profil actif.
+func (m *PersistenceManager) PreservePlayerProgress(p *player.Player) error {
+	if m.currentSlot <= 0 {
+		return fmt.Errorf("aucun slot actif")
+	}
+	save, err := m.repo.Load(m.currentSlot)
+	if err != nil {
+		return err
+	}
+	save.Player = p
+	return m.repo.Save(m.currentSlot, save)
+}
+
 // SaveCurrentGame met à jour les métadonnées de session sans persister l'état de l'expédition en cours.
 func (m *PersistenceManager) SaveCurrentGame(hub *meta.Hub, p *player.Player, memory *knowledge.Memory, difficulty string, sessionDuration float64) error {
 	if m.currentSlot == 0 {
@@ -94,8 +107,8 @@ func (m *PersistenceManager) SaveCurrentGame(hub *meta.Hub, p *player.Player, me
 		return err
 	}
 
-	// On ne conserve pas l'état du monde ni du joueur : chaque expédition est nouvelle.
-	// La mémoire des butins, elle, est persistante entre les expéditions.
+	// La mémoire des butins est persistante ; le joueur n'est pas enregistré
+	// ici (abandon : aucun XP ni niveau gagné pendant la partie).
 	save.Knowledge = memory
 	save.Meta.Difficulty = difficulty
 	save.Meta.TotalPlaytime += sessionDuration
