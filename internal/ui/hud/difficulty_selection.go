@@ -4,6 +4,7 @@ import (
 	"image/color"
 
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/meta"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/i18n"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/textutil"
 	"github.com/hajimehoshi/ebiten/v2"
@@ -63,15 +64,15 @@ func (d *DifficultySelection) Render(screen *ebiten.Image) {
 		isHovered := mx >= rect.X && mx <= rect.X+rect.W && my >= rect.Y && my <= rect.Y+rect.H
 
 		bgColor := color.RGBA{40, 40, 60, 255}
-		textColor := color.RGBA{200, 200, 255, 255}
+		var textColor color.Color = color.RGBA{200, 200, 255, 255}
 		if isHovered {
-			bgColor = color.RGBA{80, 80, 120, 255}
-			textColor = color.RGBA{255, 255, 255, 255}
+			bgColor = ui.ButtonHoverFill
+			textColor = color.White
 		}
 
 		vector.DrawFilledRect(screen, float32(rect.X), float32(rect.Y), float32(rect.W), float32(rect.H), bgColor, true)
 		if isHovered {
-			vector.StrokeRect(screen, float32(rect.X), float32(rect.Y), float32(rect.W), float32(rect.H), 1, color.White, true)
+			vector.StrokeRect(screen, float32(rect.X), float32(rect.Y), float32(rect.W), float32(rect.H), 2, ui.ButtonHoverStroke, true)
 		}
 
 		// Nom de la difficulté traduit via i18n.
@@ -164,6 +165,10 @@ func (d *DifficultySelection) drawCloseButton(screen *ebiten.Image, winW, winH i
 	btnY := int(d.y) + 10
 	btnW, btnH := 20, 20
 	vector.DrawFilledRect(screen, float32(btnX), float32(btnY), float32(btnW), float32(btnH), color.RGBA{150, 50, 50, 255}, true)
+	mx, my := ebiten.CursorPosition()
+	if mx >= btnX && mx <= btnX+btnW && my >= btnY && my <= btnY+btnH {
+		vector.StrokeRect(screen, float32(btnX), float32(btnY), float32(btnW), float32(btnH), 2, ui.ButtonHoverStroke, true)
+	}
 	textutil.Draw(screen, i18n.T("btn.close"), btnX+6, btnY+15, color.White)
 }
 

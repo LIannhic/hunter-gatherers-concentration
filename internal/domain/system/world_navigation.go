@@ -38,7 +38,33 @@ func (w *World) CreateGrid(id string, width, height int, biome board.BiomeType) 
 	return grid
 }
 
+// countRemainingPairable compte les entités créature/ressource encore à résoudre sur
+// la grille. Les entités cumulées (survivantes d'une fusion) et celles déjà marquées
+// Matched ne comptent plus : une fusion comme un appairage consomme 2 tuiles de ce
+// pool et incrémente MatchedTargetsCount d'une seule paire.
+func (w *World) countRemainingPairable(gridID string) int {
+	remaining := 0
+	for _, ent := range w.Entities.GetAllActive() {
+		if ent.GetGridID() != gridID {
+			continue
+		}
+		if ent.GetType() != entity.TypeCreature && ent.GetType() != entity.TypeResource {
+			continue
+		}
+		if ent.IsCumulated() || ent.GetState()&entity.Matched != 0 {
+			continue
+		}
+		remaining++
+	}
+	return remaining
+}
+
 func (w *World) IsNavigationOpen(gridID string) bool {
+	// Le mode Arcade est une grille unique sans plateau de navigation.
+	if w.IsArcade {
+		return false
+	}
+
 	grid, ok := w.GetGrid(gridID)
 	if !ok {
 		return false
@@ -49,18 +75,15 @@ func (w *World) IsNavigationOpen(gridID string) bool {
 		isOpen = true
 	} else if w.DreamPlane != nil && (gridID == w.DreamPlane.StartZoneID || gridID == w.DreamPlane.EndZoneID) {
 		isOpen = true
+	} else if grid.ObjectivePairTarget >= 0 {
+		// Objectif figé à l'entrée de la zone : appairages et fusions comptent
+		// également (MatchedTargetsCount est leur somme), sans être perturbés par
+		// la propagation ni par les fusions de tuiles déjà cumulées.
+		isOpen = grid.MatchedTargetsCount >= grid.ObjectivePairTarget
 	} else {
-		activeEntities := w.Entities.GetAllActive()
-
-		remaining := 0
-		for _, ent := range activeEntities {
-			if ent.GetGridID() != gridID {
-				continue
-			}
-			if ent.GetType() == entity.TypeCreature || ent.GetType() == entity.TypeResource {
-				remaining++
-			}
-		}
+		// Repli pour les grilles sans objectif figé : ratio sur les entités
+		// encore à résoudre et le seuil de difficulté courant.
+		remaining := w.countRemainingPairable(gridID)
 
 		total := remaining + grid.MatchedTargetsCount
 		if total == 0 {
@@ -79,11 +102,16 @@ func (w *World) IsNavigationOpen(gridID string) bool {
 	// NOUVEAU : Détection de transition d'état pour les animations de scellage
 	if grid.LastNavigationOpen != isOpen {
 		grid.LastNavigationOpen = isOpen
+		target, done := w.RequiredPairsForNavigation(gridID)
+		progress := ""
+		if target > 0 {
+			progress = fmt.Sprintf(" (%d/%d paires)", done, target)
+		}
 		if isOpen {
-			fmt.Printf("[NAVIGATION] La zone %s est désormais libre d'accès !\n", gridID)
+			fmt.Printf("[NAVIGATION] La zone %s est désormais libre d'accès !%s\n", gridID, progress)
 			w.EventBus.PublishImmediate(event.NewNavigationOpenedEvent(gridID))
 		} else {
-			fmt.Printf("[NAVIGATION] La zone %s est de nouveau scellée !\n", gridID)
+			fmt.Printf("[NAVIGATION] La zone %s est de nouveau scellée !%s\n", gridID, progress)
 			w.EventBus.PublishImmediate(event.NewNavigationClosedEvent(gridID))
 		}
 	}
@@ -100,24 +128,25 @@ func (w *World) InitObjectivePairTarget(gridID string) {
 	if !ok {
 		return
 	}
-	// Seules les créatures et ressources comptent dans l'objectif de paires ;
-	// les pièges en sont exclus (y compris en Arcade).
-	remaining := 0
-	for _, ent := range w.Entities.GetAllActive() {
-		if ent.GetGridID() != gridID {
-			continue
-		}
-		if ent.GetType() == entity.TypeCreature || ent.GetType() == entity.TypeResource {
-			remaining++
-		}
-	}
-
 	if w.IsArcade {
+		// En Arcade, toutes les créatures et ressources encore présentes (y compris
+		// cumulées, toujours rejouables) forment les paires disponibles ; les pièges
+		// sont exclus.
+		remaining := 0
+		for _, ent := range w.Entities.GetAllActive() {
+			if ent.GetGridID() != gridID {
+				continue
+			}
+			if ent.GetType() == entity.TypeCreature || ent.GetType() == entity.TypeResource {
+				remaining++
+			}
+		}
 		grid.ObjectivePairTarget = remaining / 2
 		return
 	}
 
 	done := grid.MatchedTargetsCount
+	remaining := w.countRemainingPairable(gridID)
 	if grid.NavigationForcedOpen ||
 		(w.DreamPlane != nil && (gridID == w.DreamPlane.StartZoneID || gridID == w.DreamPlane.EndZoneID)) {
 		grid.ObjectivePairTarget = -1
@@ -135,7 +164,9 @@ func (w *World) InitObjectivePairTarget(gridID string) {
 		return
 	}
 	// Condition de IsNavigationOpen : k / (N - k) >= NavThreshold
-	// → plus petit entier k = ceil(NavThreshold * N / (1 + NavThreshold)).
+	// → plus petit entier k = ceil(NavThreshold * N / (1 + NavThreshold)),
+	// figé à l'entrée de la zone ; IsNavigationOpen compare ensuite
+	// MatchedTargetsCount (matchs + fusions) à ce seuil.
 	grid.ObjectivePairTarget = int(math.Ceil(threshold * float64(pairableTotal) / (1 + threshold)))
 }
 

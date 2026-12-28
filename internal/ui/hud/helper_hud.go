@@ -41,6 +41,10 @@ func closeButtonRect(winW, winH int) rectInt {
 func (h *HUD) drawCloseButton(screen *ebiten.Image, winW, winH int) {
 	btn := closeButtonRect(winW, winH)
 	vector.DrawFilledRect(screen, float32(btn.x), float32(btn.y), float32(btn.w), float32(btn.h), color.RGBA{150, 50, 50, 255}, true)
+	mx, my := ebiten.CursorPosition()
+	if mx >= btn.x && mx <= btn.x+btn.w && my >= btn.y && my <= btn.y+btn.h {
+		vector.StrokeRect(screen, float32(btn.x), float32(btn.y), float32(btn.w), float32(btn.h), 2, ui.ButtonHoverStroke, true)
+	}
 	textutil.Draw(screen, i18n.T("btn.close"), btn.x+6, btn.y+15, color.White)
 }
 

@@ -89,6 +89,9 @@ type Application struct {
 	// Session tracking
 	sessionStartTime time.Time
 	lastPingTime     time.Time
+	runStart                 runStartStats // instantané XP/niveau au début de la partie
+	modalWasOpen             bool
+	timerRunningBeforeModal  bool
 	hasSaves         bool
 	randSource       *rand.Rand
 	tempDifficulty   meta.DifficultyLevel // Utilisé pour transmettre le choix de difficulté
@@ -201,6 +204,9 @@ func NewApplication() (*Application, error) {
 		}
 		ent, ok := app.World.Entities.Get(domain.ID(ids[0]))
 		return ok && ent.GetType() == entity.TypeTrap && ent.GetState()&entity.Revealed != 0
+	})
+	btnManager.SetMergeUnlockedChecker(func() bool {
+		return app.World.IsMergeUnlocked()
 	})
 	app.Renderer.ActionButtons = btnManager
 	app.Input.SetActionButtonsManager(btnManager)
@@ -358,6 +364,12 @@ func (app *Application) setupUserConfig() {
 		cfg = &persistence.UserConfig{}
 	}
 	app.UserConfig = cfg
+	selectedSlot := cfg.SelectedSlot
+	if selectedSlot < 1 || selectedSlot > 3 {
+		selectedSlot = 1
+		app.UserConfig.SelectedSlot = selectedSlot
+	}
+	app.Persistence.SetCurrentSlot(selectedSlot)
 
 	// Si déjà validé : opacité 1.0 et boutons cliquables dès l'ouverture
 	// (SetButtonsRevealed assigne revealFlips ET buttonsRevealed ensemble).
@@ -485,6 +497,9 @@ func (app *Application) resolveTooltip(x, y int) (tooltip.Target, tooltip.Conten
 	}
 
 	// Une modale bloque les infobulles de l'écran situé derrière elle.
+	if app.HUD.IsModalOpen() || app.World.Debug.Visible {
+		return tooltip.Target{}, tooltip.Content{Empty: true}
+	}
 	if app.HUD.DiffSelection.IsVisible() {
 		if level := app.HUD.DiffSelection.OptionAt(x, y); level != "" {
 			ctx.SelectedDifficulty = level
@@ -525,6 +540,11 @@ func (app *Application) resolveTooltip(x, y int) (tooltip.Target, tooltip.Conten
 			t := tooltip.Target{Kind: tooltip.KindActionButton, ID: effectiveID.Key()}
 			return t, app.TooltipProvider.Build(t, ctx)
 		}
+	}
+
+	if key := app.HUD.PortraitButtonAt(x, y); key != "" {
+		t := tooltip.Target{Kind: tooltip.KindMenuButton, ID: key}
+		return t, app.TooltipProvider.Build(t, ctx)
 	}
 
 	if name := app.HUD.GaugeAt(x, y); name != "" {
@@ -631,13 +651,16 @@ func (app *Application) setupCallbacks() {
 	}
 
 	app.Input.OnGameOver = func() {
-		fmt.Println("[STATE] GAME OVER - Arcade (No pairs left)")
+		fmt.Println("[STATE] GAME OVER - Arcade")
 		app.submitScoreAndCloseSession("Défaite")
 		app.SetState(domain.StateGameOver)
 	}
 
 	app.Input.OnVictory = func() {
 		fmt.Println("[STATE] VICTOIRE - Portail de la zone de fin franchi")
+		if !app.World.IsArcade {
+			app.recordAdventureVictory()
+		}
 		app.submitScoreAndCloseSession("Victoire")
 		app.HUD.ShowVictory()
 	}
@@ -733,40 +756,126 @@ func (app *Application) setupDebugCallbacks() {
 	}
 }
 
+// recordArcadePair comptabilise une paire réussie (match ou fusion, pièges
+// exclus) dans la progression Arcade. Les nouvelles tuiles n'apparaissent pas
+// sur ce compteur mais uniquement lorsqu'il ne reste plus de paire faisable.
+func (app *Application) recordArcadePair() {
+	if !app.World.IsArcade {
+		return
+	}
+	app.World.MatchesSinceLastLevel++
+	fmt.Printf("[ARCADE] Paire ! %d/%d pour niveau %d\n",
+		app.World.MatchesSinceLastLevel, app.World.SpawnLevel, app.World.SpawnLevel+1)
+
+	if app.World.SpawnLevel < 18 && app.World.MatchesSinceLastLevel >= app.World.SpawnLevel {
+		app.World.SpawnLevel++
+		app.World.MatchesSinceLastLevel = 0
+		fmt.Printf("[ARCADE] OBJECTIF ATTEINT -> SpawnLevel passe à %d. Compteur remis à 0.\n", app.World.SpawnLevel)
+	}
+}
+
+// autoDeployPortablePortalOnZeroMana déclenche le déploiement automatique du
+// portail portable en Aventure dès que la mana atteint zéro et qu'un portail
+// est disponible. L'item étant consommé, l'action est idempotente.
+func (app *Application) autoDeployPortablePortalOnZeroMana() {
+	if app.World == nil || app.World.IsArcade || app.World.Player.Stats.Mana > 0 ||
+		!app.World.HasPortablePortal() || (app.Input != nil && app.Input.IsVictoryTimerActive()) {
+		return
+	}
+	fmt.Println("[PORTABLE] Mana épuisée en Aventure - déploiement automatique du portail portable")
+	if app.HUD != nil {
+		app.HUD.ClearActiveLootSelection()
+	}
+	if app.Input == nil {
+		return
+	}
+	app.Input.SetPortablePortalMode(false)
+	if err := app.Input.AutoDeployPortablePortal(app.World.CurrentGridID); err != nil {
+		fmt.Printf("[ERROR] Déploiement automatique du portail portable impossible : %v\n", err)
+	}
+}
+
+// runStartStats mémorise la progression persistée avant le début d'une partie,
+// afin d'annuler tout gain d'XP en cas d'abandon ou de défaite.
+type runStartStats struct {
+	level, experience, totalExperience, maxHealth, maxMana int
+}
+
+// syncModalPause suspend le timer de tour tant qu'une fenêtre modale est
+// ouverte et le reprend à son état initial à la fermeture.
+func (app *Application) syncModalPause(modalOpen bool) {
+	if modalOpen == app.modalWasOpen {
+		return
+	}
+	app.modalWasOpen = modalOpen
+	if modalOpen {
+		app.timerRunningBeforeModal = app.World.TurnTimer != nil && app.World.TurnTimer.Running
+		if app.World.TurnTimer != nil {
+			app.World.TurnTimer.Stop()
+		}
+		return
+	}
+	if app.timerRunningBeforeModal && app.World.TurnTimer != nil {
+		app.World.TurnTimer.Start()
+	}
+	if app.Input != nil {
+		app.Input.SuppressNextGesture()
+	}
+}
+
+// captureRunStart initialise les compteurs de la partie en cours et mémorise
+// l'instantané de progression du profil avant tout gain d'XP.
+func (app *Application) captureRunStart() {
+	p := &app.World.Player.Stats
+	p.Experience = 0
+	p.RunExperience = 0
+	p.TotalComboBonus = 0
+	app.runStart = runStartStats{
+		level:           p.Level,
+		experience:      0,
+		totalExperience: p.TotalExperience,
+		maxHealth:       p.MaxHealth,
+		maxMana:         p.MaxMana,
+	}
+}
+
+// discardRunExperience annule l'XP et les niveaux gagnés durant la partie
+// (abandon ou défaite) tout en conservant l'expérience totale accumulée.
+func (app *Application) discardRunExperience() {
+	if app.World == nil || app.World.IsArcade {
+		return
+	}
+	p := &app.World.Player.Stats
+	p.Level = app.runStart.level
+	p.Experience = app.runStart.experience
+	p.TotalExperience = app.runStart.totalExperience
+	p.MaxHealth = app.runStart.maxHealth
+	p.MaxMana = app.runStart.maxMana
+	p.RunExperience = 0
+	p.TotalComboBonus = 0
+}
+
 // setupEventSubscriptions connecte l'EventBus aux animations graphiques du Renderer.
 func (app *Application) setupEventSubscriptions() {
 	app.World.EventBus.SubscribeFunc(event.TileMatched, func(e event.Event) {
-		// Une paire de pièges ne progresse pas dans l'Arcade et ne déclenche
-		// pas l'apparition de nouvelles paires.
+		// Une paire de pièges ne progresse pas dans l'Arcade.
 		if domain.IsTrapMatchEvent(e) {
 			return
 		}
 		app.World.Player.GainExperience(10)
-
-		if app.World.IsArcade {
-			gridID, _ := e.Payload["grid_id"].(string)
-			if gridID != "" {
-				app.World.MatchesSinceLastLevel++
-				fmt.Printf("[ARCADE] Match ! %d/%d pour niveau %d\n", app.World.MatchesSinceLastLevel, app.World.SpawnLevel, app.World.SpawnLevel+1)
-
-				if app.World.SpawnLevel < 18 && app.World.MatchesSinceLastLevel >= app.World.SpawnLevel {
-					app.World.SpawnLevel++
-					app.World.MatchesSinceLastLevel = 0
-					fmt.Printf("[ARCADE] OBJECTIF ATTEINT -> SpawnLevel passe à %d. Compteur remis à 0.\n", app.World.SpawnLevel)
-				}
-			}
-		}
+		app.recordArcadePair()
 	})
 
 	app.World.EventBus.SubscribeFunc(event.TileMerged, func(e event.Event) {
-		if app.World.IsArcade {
-			gridID, _ := e.Payload["grid_id"].(string)
-			if gridID != "" {
-				// Pour les fusions, on ne compte pas cela comme un "match" final pour le level up
-				// afin d'éviter les doubles incréments ou la confusion.
-				// On vérifie juste si le jeu peut continuer.
-			}
+		// Une fusion compte comme une paire au même titre qu'un appairage.
+		gridID, _ := e.Payload["grid_id"].(string)
+		if gridID == "" {
+			return
 		}
+		if entType, ok := e.Payload["entity_type"].(entity.Type); ok && entType == entity.TypeTrap {
+			return
+		}
+		app.recordArcadePair()
 	})
 
 	// Déploiement du portail portable = fuite (pour la légende du score Game Jolt).
@@ -860,6 +969,7 @@ func (app *Application) Update() error {
 	// config.json ni sauvegarde (nécessaire aux infobulles de difficulté).
 	if app.Input != nil {
 		app.Input.TrackPointerFrame()
+		app.Input.HandleGlobalShortcuts()
 	}
 
 	switch app.State {
@@ -913,9 +1023,21 @@ func (app *Application) updateMenu() error {
 			case renderer.ActionBack:
 				app.SaveMenu.SetVisible(false)
 			case renderer.ActionLoad:
+				app.Persistence.SetCurrentSlot(action.Slot)
+				app.SaveMenu.SetActiveSlot(action.Slot)
+				app.UserConfig.SelectedSlot = action.Slot
+				if err := app.ConfigStore.Save(app.UserConfig); err != nil {
+					fmt.Printf("[CONFIG] Échec de sauvegarde du profil actif : %v\n", err)
+				}
 				app.StartGameWithSlot(action.Slot)
 			case renderer.ActionNew:
 				// Pour un nouveau profil, on demande d'abord la difficulté
+				app.Persistence.SetCurrentSlot(action.Slot)
+				app.SaveMenu.SetActiveSlot(action.Slot)
+				app.UserConfig.SelectedSlot = action.Slot
+				if err := app.ConfigStore.Save(app.UserConfig); err != nil {
+					fmt.Printf("[CONFIG] Échec de sauvegarde du profil actif : %v\n", err)
+				}
 				app.HUD.DiffSelection.SetVisible(true)
 				app.HUD.DiffSelection.OnSelected = func(level meta.DifficultyLevel) {
 					app.tempDifficulty = level
@@ -934,6 +1056,15 @@ func (app *Application) updateMenu() error {
 				metas, _ := app.Persistence.GetSaveSummaries()
 				app.SaveMenu.UpdateMetas(metas)
 				app.checkSaves()
+			case renderer.ActionSelectSlot:
+				// Change le profil actif (Aventure et Arcade) sans lancer de partie.
+				app.Persistence.SetCurrentSlot(action.Slot)
+				app.SaveMenu.SetActiveSlot(action.Slot)
+				app.UserConfig.SelectedSlot = action.Slot
+				if err := app.ConfigStore.Save(app.UserConfig); err != nil {
+					fmt.Printf("[CONFIG] Échec de sauvegarde du profil actif : %v\n", err)
+				}
+				fmt.Printf("[PROFIL] Slot actif : %d (aucune partie lancée)\n", action.Slot)
 			}
 		}
 		return nil
@@ -948,16 +1079,26 @@ func (app *Application) updateMenu() error {
 			return nil
 		}
 		if app.TitleScreen.IsStartButtonClicked(x, y) {
-			if app.hasSaves {
-				// Charge le dernier slot joué
-				app.StartGameWithSlot(0)
-			} else {
-				// Premier lancement : on demande la difficulté pour le slot 1
-				app.HUD.DiffSelection.SetVisible(true)
-				app.HUD.DiffSelection.OnSelected = func(level meta.DifficultyLevel) {
-					app.tempDifficulty = level
-					app.StartGameWithSlot(1)
+			selectedSlot := app.Persistence.GetCurrentSlot()
+			if selectedSlot < 1 {
+				selectedSlot = 1
+			}
+			selectedExists := false
+			metas, _ := app.Persistence.GetSaveSummaries()
+			for _, meta := range metas {
+				if meta.SlotID == selectedSlot {
+					selectedExists = true
+					break
 				}
+			}
+			if selectedExists {
+				app.StartGameWithSlot(selectedSlot)
+				return nil
+			}
+			app.HUD.DiffSelection.SetVisible(true)
+			app.HUD.DiffSelection.OnSelected = func(level meta.DifficultyLevel) {
+				app.tempDifficulty = level
+				app.StartGameWithSlot(selectedSlot)
 			}
 		} else if app.TitleScreen.IsArcadeButtonClicked(x, y) {
 			app.tempDifficulty = "" // Ne pas reporter un choix menu sur l'Aventure
@@ -965,6 +1106,7 @@ func (app *Application) updateMenu() error {
 		} else if app.hasSaves && app.TitleScreen.IsProfileButtonClicked(x, y) {
 			metas, _ := app.Persistence.GetSaveSummaries()
 			app.SaveMenu.UpdateMetas(metas)
+			app.SaveMenu.SetActiveSlot(app.Persistence.GetCurrentSlot())
 			app.SaveMenu.SetVisible(true)
 		} else if app.TitleScreen.IsTutorialButtonClicked(x, y) {
 			app.enterTutorialMenu()
@@ -1003,7 +1145,7 @@ func (app *Application) updatePlaying() error {
 				if app.World.IsArcade {
 					app.StartArcadeGame()
 				} else {
-					app.StartGameWithSlot(0)
+					app.StartGameWithSlot(app.Persistence.GetCurrentSlot())
 				}
 			case "menu":
 				app.HUD.HideVictory()
@@ -1015,9 +1157,21 @@ func (app *Application) updatePlaying() error {
 
 	oldLevel := app.World.Player.Stats.Level
 
-	// Toggle Debug Window
-	if inpututil.IsKeyJustPressed(ebiten.KeyF12) {
-		app.World.Debug.Visible = !app.World.Debug.Visible
+	// Raccourcis modaux centralisés : chaque touche ouvre sa fenêtre, ferme les
+	// autres, ou ferme la sienne si elle est déjà ouverte.
+	for _, k := range []struct {
+		key  string
+		code ebiten.Key
+	}{
+		{"I", ebiten.KeyI},
+		{"L", ebiten.KeyL},
+		{"T", ebiten.KeyT},
+		{"H", ebiten.KeyH},
+		{"F12", ebiten.KeyF12},
+	} {
+		if inpututil.IsKeyJustPressed(k.code) {
+			app.HUD.ToggleModal(k.key)
+		}
 	}
 
 	debugVisible := app.World.Debug.Visible
@@ -1025,17 +1179,27 @@ func (app *Application) updatePlaying() error {
 		if app.Input.IsJustPressed() {
 			mx, my := app.Input.GetInteractionPosition()
 			if app.DebugWindow.HandleClick(mx, my) {
+				app.Input.SuppressNextGesture()
 				return nil
 			}
 		}
-		// La console F12 est modale : aucun input de jeu ne doit passer derrière elle.
-		// Les effets temps réel sont laissés actifs (Engine.UpdateFrame ci-dessous),
-		// mais les actions joueur sont consommées ici.
+	}
+	modalOpen := app.HUD.IsModalOpen() || debugVisible
+	app.syncModalPause(modalOpen)
+	if modalOpen {
+		// Aucune interaction avec l'écran de jeu derrière une fenêtre modale :
+		// ni survol, ni inclinaison, ni liseré, ni clic, ni infobulle.
+		app.Input.SetModalBlocked(true)
 		app.HUD.SetPotentialCosts(0, 0, 0, 0, 0)
+	} else {
+		app.Input.SetModalBlocked(false)
 	}
 
-	// Calcul du delta-temps (dt)
+	// Calcul du delta-temps (dt) : le temps en jeu est suspendu sous modale.
 	dt := 1.0 / 60.0
+	if modalOpen {
+		dt = 0
+	}
 
 	isPortalZone := app.World.DreamPlane != nil && (app.World.CurrentGridID == app.World.DreamPlane.StartZoneID || app.World.CurrentGridID == app.World.DreamPlane.EndZoneID)
 	if isPortalZone {
@@ -1074,9 +1238,12 @@ func (app *Application) updatePlaying() error {
 	// Met à jour les messages HUD après le ProcessQueue pour traiter les événements fraîchement dispatchés
 	app.HUD.UpdateMessageAreas()
 
-	if !app.World.Player.IsAlive() || app.World.Player.Stats.Sanity <= 0 || app.World.Player.Stats.Mana < 0 {
+	if !app.World.Player.IsAlive() || app.World.Player.Stats.Sanity <= 0 || app.World.Player.Stats.Mana < 0 ||
+		(app.World.IsArcade && app.World.Player.Stats.Mana <= 0) {
 		fmt.Println("[STATE] GAME OVER - Statistiques épuisées")
 
+		// Défaite : aucune XP de la partie n'est conservée.
+		app.discardRunExperience()
 		app.submitScoreAndCloseSession("Défaite")
 
 		// Une session Arcade n'altère jamais le profil Aventure (difficulty, décès...).
@@ -1089,13 +1256,31 @@ func (app *Application) updatePlaying() error {
 		app.SetState(domain.StateGameOver)
 	}
 
+	// En Aventure, une jauge de mana à zéro empêche toute nouvelle paire
+	// (Match = 1 mana) : si le joueur possède un portail portable, on le
+	// déploie automatiquement sur la zone 3x3 la moins coûteuse pour lui
+	// permettre de s'extraire (Fuite) au lieu de rester bloqué.
+	app.autoDeployPortablePortalOnZeroMana()
+
 	mx, my := app.Input.GetInteractionPosition()
 	if app.Input.IsJustPressed() {
 		prevSelectedIdx := app.HUD.GetSelectedLootIndex()
 
 		if app.HUD.HandleClick(mx, my) {
+			if modalOpen {
+				// Fermeture de modale (clic hors fenêtre ou X) : le relâchement
+				// ne doit pas se propager au plateau ni aux boutons du jeu.
+				app.Input.SuppressNextGesture()
+				_ = app.Input.Update()
+				return nil
+			}
 			newSelectedIdx := app.HUD.GetSelectedLootIndex()
-			app.Input.SetPortablePortalMode(app.HUD.IsPortablePortalSelected())
+
+			// Avec du mana, le portail portable se sélectionne comme les autres
+			// butins ; un second clic l'active (déploiement automatique optimal).
+			// À mana zéro, autoDeployPortablePortalOnZeroMana() le déploie sans clic.
+			// Pas de ciblage manuel : le déploiement reste automatique (zone 3x3 optimale).
+			app.Input.SetPortablePortalMode(false)
 			if newSelectedIdx >= 0 {
 				if selectedItem := app.HUD.GetSelectedLootItem(); selectedItem != nil {
 					app.DebugWindow.SetKnowledgeSource(selectedItem.SourceID, selectedItem.GetCumulationLevel())
@@ -1105,10 +1290,13 @@ func (app *Application) updatePlaying() error {
 			if prevSelectedIdx == newSelectedIdx && newSelectedIdx != -1 {
 				selectedItem := app.HUD.GetSelectedLootItem()
 
-				// Recliquer sur un portail portable désactive le mode déploiement
 				if selectedItem != nil && selectedItem.SourceID == player.PortablePortalItemSourceID {
-					app.HUD.ClearActiveLootSelection()
 					app.Input.SetPortablePortalMode(false)
+					if err := app.Input.AutoDeployPortablePortal(app.World.CurrentGridID); err != nil {
+						fmt.Printf("[ERROR] Impossible de déployer le portail portable : %v\n", err)
+					} else {
+						app.HUD.ClearActiveLootSelection()
+					}
 					_ = app.Input.Update() // Enregistre le début de geste (isolation du X)
 					return nil
 				}
@@ -1161,7 +1349,7 @@ func (app *Application) updatePlaying() error {
 		}
 	}
 
-	if !debugVisible {
+	if !modalOpen {
 		app.HUD.HandleScroll(mx, my)
 
 		err := app.Input.Update()
@@ -1222,9 +1410,30 @@ func (app *Application) StartGameWithSlot(slotID int) {
 			fmt.Printf("[SAVE] Error incrementing session count: %v\n", err)
 		}
 		app.sessionStartTime = time.Now()
+		app.World.WorldsCleared = save.Meta.VictoryCount
+		app.SaveMenu.SetActiveSlot(save.Meta.SlotID)
 
 		app.World.Hub = meta.NewHub()
-		app.World.Player = player.New(save.Player.ID)
+		playerID := "player_default"
+		if save.Player != nil && save.Player.ID != "" {
+			playerID = save.Player.ID
+		}
+		app.World.Player = player.New(playerID)
+		if save.Player != nil {
+			level := save.Player.Stats.Level
+			if level < 1 {
+				level = 1
+			}
+			app.World.Player.Stats.Level = level
+			app.World.Player.Stats.MaxHealth = 100 + 10*(level-1)
+			app.World.Player.Stats.MaxMana = 100 + 5*(level-1)
+			app.World.Player.Stats.Health = app.World.Player.Stats.MaxHealth
+			app.World.Player.Stats.Mana = app.World.Player.Stats.MaxMana
+			app.World.Player.Stats.Sanity = app.World.Player.Stats.MaxSanity
+			// L'XP totale cumulée est restaurée ; l'XP de niveau et de partie
+			// repart de 0 à chaque expédition (captureRunStart).
+			app.World.Player.Stats.TotalExperience = save.Player.Stats.TotalExperience
+		}
 		// La mémoire des butins est restaurée depuis le slot (persistance).
 		if save.Knowledge != nil {
 			app.World.Knowledge = save.Knowledge
@@ -1263,6 +1472,38 @@ func (app *Application) StartGameWithSlot(slotID int) {
 	}
 }
 
+// recordAdventureVictory comptabilise une victoire Aventure pour le profil actif
+// et persiste le compteur qui pilote les déblocages (Aventure et Arcade).
+func (app *Application) recordAdventureVictory() {
+	app.World.WorldsCleared++
+	slot := app.Persistence.GetCurrentSlot()
+	if err := app.Persistence.IncrementVictoryCount(slot); err != nil {
+		fmt.Printf("[SAVE] Erreur lors de l'incrémentation des victoires (slot %d) : %v\n", slot, err)
+	}
+	if err := app.Persistence.PreservePlayerProgress(app.World.Player); err != nil {
+		fmt.Printf("[SAVE] Erreur lors de la conservation du joueur (slot %d) : %v\n", slot, err)
+	}
+	fmt.Printf("[UNLOCK] Victoires Aventure du profil %d : %d\n", slot, app.World.WorldsCleared)
+}
+
+// loadActiveSlotVictories lit le nombre de victoires Aventure du profil actif
+// pour appliquer les mêmes déblocages en Aventure qu'en Arcade.
+func (app *Application) loadActiveSlotVictories() int {
+	slot := app.Persistence.GetCurrentSlot()
+	var save *domain.SaveData
+	var err error
+	if slot > 0 {
+		save, err = app.Persistence.LoadGame(slot)
+	} else {
+		save, err = app.Persistence.LoadLatestGame()
+	}
+	if err != nil || save == nil {
+		return 0
+	}
+	fmt.Printf("[PROFIL] Slot %d : %d victoires Aventure\n", slot, save.Meta.VictoryCount)
+	return save.Meta.VictoryCount
+}
+
 // saveableDifficulty retourne la difficulté à enregistrer dans le profil
 // Aventure, ou "" en Arcade (session isolée sans écriture de profil).
 func (app *Application) saveableDifficulty() string {
@@ -1292,6 +1533,9 @@ func (app *Application) StartArcadeGame() {
 	app.World.Player = player.New("arcade_player")
 	app.World.Difficulty = meta.GetSettings(meta.LevelArcade)
 
+	// L'Arcade respecte les déblocages du profil actif (gagnés en Aventure).
+	app.World.WorldsCleared = app.loadActiveSlotVictories()
+
 	app.World.GenerateArcadeLayout("arcade_plane")
 	app.StartGame()
 }
@@ -1318,7 +1562,7 @@ func (app *Application) StartGame() {
 
 	app.World.Turn = 0
 	app.World.MaxTurns = app.World.Player.Stats.MaxSanity
-	app.World.Player.Stats.Experience = 0
+	app.captureRunStart()
 
 	// Initialisation propre de l'inventaire via le World
 	app.World.Player.Inventory.Items = make([]*player.LootItem, 0, app.World.Player.Inventory.MaxSize)
@@ -1357,6 +1601,12 @@ func (app *Application) StartGame() {
 func (app *Application) ReturnToMenu() {
 	app.HUD.HideVictory()
 
+	// Abandon : l'XP gagnée pendant la partie est annulée, l'XP totale
+	// accumulée précédemment est conservée.
+	if app.State == domain.StatePlaying {
+		app.discardRunExperience()
+	}
+
 	// Soumission systématique (y compris abandon) ; idempotente si une victoire
 	// ou une défaite avait déjà soumis. Attente bornée pour laisser ScoreAdd
 	// se terminer avant la transition vers le menu.
@@ -1387,7 +1637,15 @@ func (app *Application) ReturnToMenu() {
 	// profil Aventure pour que le menu reflète l'Aventure et non Arcade.
 	if app.World.IsArcade {
 		app.tempDifficulty = ""
-		if save, err := app.Persistence.LoadLatestGame(); err == nil && save != nil {
+		slot := app.Persistence.GetCurrentSlot()
+		var save *domain.SaveData
+		var err error
+		if slot > 0 {
+			save, err = app.Persistence.LoadGame(slot)
+		} else {
+			save, err = app.Persistence.LoadLatestGame()
+		}
+		if err == nil && save != nil {
 			if level := meta.DifficultyLevel(save.Meta.Difficulty); level != "" && level != meta.LevelArcade {
 				app.World.Difficulty = meta.GetSettings(level)
 			}
@@ -1426,7 +1684,8 @@ func (app *Application) calculateLootValue(item *player.LootItem) int {
 }
 
 func (app *Application) calculateFinalScore() int {
-	score := app.World.Player.Stats.TotalExperience
+	// Game Jolt ne reçoit que l'XP gagnée durant cette partie.
+	score := app.World.Player.Stats.RunExperience
 
 	// Calcul du butin : Ressources et Créatures = selon formule (cumul inclus)
 	for _, item := range app.World.Player.Inventory.Items {
@@ -1722,7 +1981,7 @@ var allCreatureSpecies = []string{
 func (app *Application) allowedCreatureSpecies() []string {
 	out := make([]string, 0, len(allCreatureSpecies))
 	for _, s := range allCreatureSpecies {
-		if app.World.Debug.AllowedCreatures[s] {
+		if app.World.Debug.AllowedCreatures[s] && app.World.IsCreatureAllowed(s) {
 			out = append(out, s)
 		}
 	}

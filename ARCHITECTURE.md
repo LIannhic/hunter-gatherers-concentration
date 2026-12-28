@@ -97,7 +97,7 @@ Le domaine utilise une architecture **Entity-Component-System (ECS)** amélioré
   - **Transformation D4 Unifiée** : Les UVs des tuiles (face et dos) sont transformés par la D4 de l'entité, y compris pour les créatures et ressources. Les croix et silhouettes suivent la rotation/miroir. Le dos utilise un miroir horizontal supplémentaire (`1.0 - u`).
   - **Cumul (Merge)** : Les entités peuvent être fusionnées pour augmenter leur `CumulationLevel` (0 à 2+). Cela influence les règles de match et le rendu (échelle x1.15 par niveau + liseré « octogone + pointes » coloré si révélé, dessiné via `cumul_border.go` sur la géométrie transformée de la face, commun au plateau et à l'inventaire). Le fond `Bg` de la palette de l'entité remplit l'intérieur du liseré (`drawCumulFill`, silhouette transparente par-dessus) et les cadres d'icônes des boutons d'action reprennent la même forme selon le niveau (`drawCumulButtonFrame`), la couleur restant celle du bouton. Pour le WASM, les liserés, cadres et pastilles sont **pré-rendus une seule fois au démarrage** (`assets.GenerateCumulBorderSprite` / `GenerateCumulButtonFrameSprite` / `GenerateBehaviorDotSprite` / `GenerateStageBadgeSprite`, mis en cache via `GetCumulBorderSprite` / `GetCumulFrameSprite` / `GetBehaviorDotSprite` / `GetStageBadgeSprite`) : 1 `DrawTriangles` ou `DrawImage` par élément au lieu de dizaines de `vector.StrokeLine` par frame. Les rectangles du HUD utilisent un pixel blanc 1×1 pré-alloué (`HUD.fillRect` / `strokeRect`) et les effets d'action utilisent un `xorshift64*` local (`actionbuttons/xorshift.go`) plutôt que `math/rand`.
   - **Anti-Cheat** : Le `World` possède un flag `IsCheated` activé par l'usage de commandes de debug/navigation rapide, invalidant les scores Game Jolt (soumission de 0 XP).
-  - **Soumission Game Jolt** : `Application.submitScoreAndCloseSession(outcome)` est appelée sur toutes les fins (Victoire, Défaite, Fuite, Abandon via `ReturnToMenu`), avec `scoreMu` / `scoreSubmitted` / `escapeUsed` / `scoreDone` pour garantir une soumission unique et sans course. `formatGameJoltScore()` produit `"<XP> XP | <Difficulté> | <Issue>"` (≤ 50 caractères), avec `Victoire` pour le portail de la zone de fin (`OnVictory`) et `Fuite` pour l'extraction via le butin portail portable (`OnEscape`, timer 5 s ou `END GAME`) ; `sort` reste le score numérique ; `ScoreAdd` puis `SessionClose()` s'enchaînent dans une goroutine, avec attente bornée à 2 s au retour au menu. `client.go` reste inchangé.
+  - **Soumission Game Jolt** : `Application.submitScoreAndCloseSession(outcome)` est appelée sur toutes les fins (Victoire, Défaite, Fuite, Abandon via `ReturnToMenu`), avec `scoreMu` / `scoreSubmitted` / `escapeUsed` / `scoreDone` pour garantir une soumission unique et sans course. `calculateFinalScore()` base le score sur `Player.Stats.RunExperience` (XP de la partie) + valeur du butin ; `formatGameJoltScore()` produit `"<XP> XP | <Difficulté> | <Issue>"` (≤ 50 caractères), avec `Victoire` pour le portail de la zone de fin (`OnVictory`) et `Fuite` pour l'extraction via le butin portail portable (`OnEscape`, timer 5 s ou `END GAME`) ; `sort` reste le score numérique ; `ScoreAdd` puis `SessionClose()` s'enchaînent dans une goroutine, avec attente bornée à 2 s au retour au menu. `client.go` reste inchangé.
 
 - **Systems** : Mettent à jour l'état du monde via l'**Engine** (`engine.go`).
   - **Engine** : Chef d'orchestre du domaine. Il sépare la logique en trois cycles :
@@ -142,7 +142,8 @@ Le domaine utilise une architecture **Entity-Component-System (ECS)** amélioré
 - **World.ActiveAnimationCount** : Compteur d'animations actives (flip, slide, attack). Incrémenté par `AnimationStarted`, décrémenté par `AnimationEnded` (handlers dans `BoardRenderer.SubscribeToEvents`).
 
 - **Suivi de Progression et Score** :
-  - `TotalExperience` : Cumul de toute l'expérience acquise durant une session (Matchs + Combos). Utilisé comme base pour le calcul du Score final avec la valeur du butin.
+  - `TotalExperience` : Cumul de l'expérience acquise entre les parties (utilisée en cours de jeu pour le passage des niveaux) ; non affichée au joueur.
+  - `RunExperience` : XP gagnée durant la partie en cours ; seule XP affichée dans le portrait et transmise à Game Jolt (avec la valeur du butin). Cumulée dans `TotalExperience` sur Victoire/Fuite, annulée sur Abandon/Défaite via `Application.discardRunExperience()` (instantané `runStartStats`).
   - `TotalComboBonus` : Somme spécifique des points gagnés via le système de combo.
   - `Experience` : XP relative au niveau actuel, utilisée pour le système de Level-up.
 
@@ -215,7 +216,13 @@ if revealCmd.CanExecute() {
   - **Stockage de Configuration Général (`ConfigStore`)** :
     - Desktop (`JsonConfigStore`) : Fichier `./config.json`.
     - Web (`WebConfigStore`) : Clé `LocalStorage` `hgc_user_config`.
-    - Persiste les préférences globales (`UserConfig`) : `TitleButtonsRevealed` (boutons de l'écran titre), `Language` et `TutorialMaxLevel` (niveau maximal débloqué, 1 à 12).
+    - Persiste les préférences globales (`UserConfig`) : `TitleButtonsRevealed` (boutons de l'écran titre), `Language`, `TutorialMaxLevel` (niveau maximal débloqué, 1 à 12) et `SelectedSlot` (`selected_slot`, emplacement de profil actif de 1 à 3).
+    - L'activation d'un profil depuis le menu met à jour `SelectedSlot` et sauvegarde immédiatement `UserConfig`; au démarrage, cette valeur est restaurée dans `PersistenceManager`.
+    - Le menu profil active un emplacement depuis tout le cadre sans lancer de partie; le bouton `LANCER`, centré horizontalement et verticalement dans sa zone, lance une partie sur cet emplacement et le persiste comme sélection active.
+    - Sur un emplacement sans sauvegarde, `LANCER` retourne l'action de création et ouvre la sélection de difficulté avant le démarrage. Une partie Arcade ne crée pas de sauvegarde Aventure et ne persiste pas une difficulté dans l'emplacement sélectionné.
+    - Le bouton principal Aventure de l'écran titre charge l'emplacement persistamment sélectionné plutôt que le dernier emplacement modifié.
+    - Une victoire Aventure conserve la progression du joueur dans le slot actif. Au chargement d'une partie Aventure, le niveau est restauré et les jauges vie/mana/sanité sont remises à leur maximum.
+    - `MERGE` est retiré du rendu et des tests tactiles tant que le mécanisme n'est pas débloqué.
     - Permet de conserver les réglages utilisateur indépendamment de la suppression des emplacements de sauvegarde de partie.
 
 
@@ -390,8 +397,8 @@ Le mode Arcade est un mode de test rapide qui utilise une grille unique de type 
 #### Fonctionnalités
 - **Pool étendu** : Toutes les créatures et ressources exclusives de tous les biomes (Forest, Cave, Swamp, Desert) sont incluses, soit **17 types** au total (9 créatures + 8 ressources, pièges exclus).
 - **Isolation de la difficulté** : `Application.saveableDifficulty()` renvoie `""` en Arcade (aucun `SaveCurrentGame` / `HandleDeath`), `StartArcadeGame()` et le bouton Arcade effacent `tempDifficulty`, F1–F4 (`Handler.setDifficulty`) et la section difficulté F12 sont ignorés quand `IsArcade`, et `ReturnToMenu()` restaure sans écriture la difficulté du profil Aventure.
-- **Progressive Spawn** : Le mode commence avec **1 paire** initiale. Chaque match ou merge ajoute **+2 paires** supplémentaires.
-- **Détection d'impossibilité** : Si aucune paire valide n'existe dans la grille, le jeu se termine immédiatement (Game Over).
+- **Progressive Spawn** : Le mode commence avec **1 paire** initiale. Ensuite, aucune nouvelle tuile n'apparaît **tant qu'une paire légale (match ou fusion) existe** (pièges exclus) ; dès qu'il n'y en a plus, `finishArcadeTurn` déclenche `SpawnPairs(gridID, SpawnLevel)` avec un tirage aléatoire de paires distinctes (17 types, sans favoriser le type d'un survivant cumulé), puis revérifie la faisabilité. Les matchs **et** les fusions comptent comme des paires dans `MatchesSinceLastLevel` / montée de `SpawnLevel` (`TileMerged` est traité par `EventBus.ProcessQueue()` avant `OnSuccess`, comme `TileMatched`).
+- **Détection d'impossibilité** : `HasValidPair` regroupe les entités créature/ressource par **`(MatchID, CumulationLevel)`** (appairage ou fusion légal, pièges exclus). Si aucune paire n'est possible après le spawn de sécurité (grille pleine) ou si le **mana tombe à zéro** (le joueur ne peut plus former de paire), la partie se termine immédiatement (Game Over). `IsNavigationOpen` retourne `false` en Arcade (aucun plateau de navigation, aucun log `[NAVIGATION]`).
 - **Prévisualisation des nouvelles tuiles** : `SpawnPairs()` enregistre les positions dans `World.LastSpawnedTiles` et appelle `Engine.PreviewSpawnedTiles()`. Le lot est révélé puis masqué après la durée effective de prévisualisation (3 s en Arcade pour `fair`, 0,8 s pour `brave`, avec override F12). Si un lot est déjà actif, les positions sont fusionnées et le timer redémarre. Les tuiles nées de la propagation (`PropagationSystem`) ne sont pas concernées. Les boutons affichent `Cacher`/`Hide` avec la jauge cyan→ambre, et un End Turn/Skip clôt l'aperçu via `HidePreview()`. `SpawnPairs()` appelle `World.ClearPlayerPosition()` avant le spawn : `RevealAttackSystem.onAnimationEnded` peut toujours signaler une créature excédée, mais `triggerRevealAttack` ne trouve pas de cible et n'applique aucun dégât.
 
 #### Pool de Spawn (Arcade)
@@ -424,8 +431,8 @@ GridRefilled  // payload: grid_id, pair_count
 ```
 
 #### Fonctions de Spawn
-- **SpawnPairs(gridID, pairCount)** : Ajoute des paires de manière progressive. Utilise le pool étendu avec toutes les créatures et ressources exclusives.
-- **HasValidPair(gridID)** : Vérifie s'il existe au moins une paire valide dans la grille (utilisé pour la détection d'impossibilité).
+- **SpawnPairs(gridID, pairCount)** : Ajoute au hasard `pairCount` paires Niv.0 de types distincts (sans apparition partielle ni ciblage d'un survivant cumulé). Utilise le pool étendu avec toutes les créatures et ressources exclusives.
+- **HasValidPair(gridID)** : Vérifie s'il existe au moins une paire légale (2 entités créature/ressource de même `MatchID` et même `CumulationLevel`, pièges exclus) ; utilisé pour bloquer le spawn tant qu'une paire est jouable et pour la détection d'impossibilité.
 
 #### Pool de Spawn
 Le pool de spawn pour le mode Arcade inclut toutes les créatures et ressources exclusives de tous les biomes :
@@ -457,12 +464,15 @@ Le portail portable permet au joueur d'extraire rapidement du plan actif. Ce sys
 #### Recherche de Zone de Dégagement (3x3)
 
 ```go
-// Cherche une zone 3x3 libre n'importe où sur la grille
-pos, ok := world.FindAvailable3x3DeploymentArea(gridID)
-
-// Trouve la meilleure zone 3x3 (minimise les obstructions)
+// Trouve la zone 3x3 sans structure générant le moins de dégâts
+// (aucune entité ni obstruction si possible) — utilisée en priorité
 pos, ok := world.findBest3x3DeploymentArea(gridID)
+
+// Cherche une zone 3x3 sans structure/obstruction (repli)
+pos, ok := world.FindAvailable3x3DeploymentArea(gridID)
 ```
+
+En Aventure, le déploiement reste **automatique sur la zone 3×3 la moins coûteuse** (`Handler.AutoDeployPortablePortal()` → `UsePortablePortalCommand` avec `Center = (-1,-1)`, timer d'extraction de 5 s), sans ciblage manuel de case ni aperçu au curseur. Avec du mana, le joueur **sélectionne puis active** le butin portail portable comme les autres butins (1ᵉʳ clic = sélection, 2ᵉ clic = activation) ; à **mana zéro**, `Application.autoDeployPortablePortalOnZeroMana()` (appelé chaque frame en état `playing`) déclenche le même déploiement sans clic pour éviter tout blocage (aucun Match possible à 0 mana). Le garde `IsVictoryTimerActive()` empêche un second déploiement.
 
 #### Déploiement du Portail et Effet Séisme
 
@@ -474,7 +484,7 @@ Si la zone 3x3 contient **des entités** (ressources, créatures, structures) :
 - **5 dégâts** au joueur (`applyDreamBreachPenalty` - Rêve Brisé)
 - **Taxe Butin 50%** : suppression aléatoire de la moitié de l'inventaire (`applyPortablePortalLootTax`)
 
-La détection utilise `hasEntitiesIn3x3Area()` qui compte **toutes** les entités (pas seulement les structures). Le mode `forced` est activé automatiquement.
+La détection utilise `hasEntitiesIn3x3Area()` et `is3x3DeploymentAreaClear()` (entités et obstructions). Le mode `forced` est calculé sur la zone réellement choisie, y compris en déploiement automatique ; la **taxe butin n'est appliquée que si `forced` est vrai** (une zone vide ne coûte ni vie ni butin).
 
 #### Feedback Graphique (Vortex)
 
@@ -482,9 +492,7 @@ Un shader spécial `vortex.kage` est déclenché par l'application (`app.go`) lo
 
 #### Aperçu au Curseur (Prévisualisation)
 
-En mode portail portable, un cadre 3x3 suit le curseur :
-- **Vert** (zone 3x3 vide) : Déploiement sans pénalité
-- **Jaune** (entités dans la zone 3x3) : Avertissement pénalité + destruction entités + taxe butin
+Le rendu `RenderPortalPlacementPreview` reste disponible pour le débogage, mais le déploiement en jeu est automatique et choisit la zone 3x3 sans entité ni obstruction dès qu'elle existe (0 dégât, 0 taxe).
 
 #### Activation via Commande
 
@@ -619,7 +627,7 @@ Variantes de couleur générées pour l'animation : `tile_exit_green_*`, `tile_e
 
 Le jeu utilise une résolution logique fixe de **1280x720**. L'interface est divisée en plusieurs zones gérées par le `HUD` :
 - **`ui/layout.go`** : Constantes de disposition et types UI partagés (ex: `TileActionState` pour les cadres d'action).
-- **Portrait** (270x270) : Affiche les statistiques du personnage, les contrôles (CLIC / H / F12, sans les rappels WASD et SPACE) et le contenu dynamique de la zone. En bas du cadre (baseline `PortraitH - 12`), `HUD.objectiveText()` affiche `objective.change_zone` en zone de commencement ou zone vide, `objective.leave_plane` en zone de fin, et sinon `objective.pairs` (seuil de paires + progression `d/X`), calculés par `World.RequiredPairsForNavigation()` ; `World.InitObjectivePairTarget()` fige `Grid.ObjectivePairTarget` à l'entrée de la zone (`SetCurrentGridFrom`) avec `ceil(NavThreshold * N / (1 + NavThreshold))` (`N = remaining + 2 * MatchedTargetsCount`), si bien que propagation et changement de difficulté n'altèrent pas l'objectif en cours de zone Aventure. En **Arcade** uniquement (grille unique sans changement de zone, `NavigationForcedOpen = false` et plateaux `Hidden|Blocked`), `InitObjectivePairTarget()` fixe le seuil aux paires disponibles (`(créatures + ressources) / 2`, pièges exclus) et `SpawnPairs()` remet `MatchedTargetsCount` à 0 puis réévalue le seuil à chaque ajout de paires ; ni un appariement de 2 pièges ni un retrait individuel (`DiscardTrapCommand`) ne font monter `MatchedTargetsCount` (paire initiale, +2 après match/merge, refill) ; la propagation seule ne modifie ni l'un ni l'autre entre deux spawns. Le seuil n'est pas plafonné à `done`, ce qui permet d'afficher `4/3`, `5/3`. `MatchedTargetsCount` vaut +1 par match ou fusion de 2 tuiles. L'infobulle de la minicarte (`Provider.minimap()`) compte les plateaux de navigation révélés **et connectés** dans `DreamPlane.Connections` (1 par direction, pas 1 par tuile).
+- **Portrait** (270x270) : Affiche les statistiques du personnage, les contrôles (CLIC / H / F12, sans les rappels WASD et SPACE) et le contenu dynamique de la zone. En bas du cadre (baseline `PortraitH - 12`), `HUD.objectiveText()` affiche `objective.change_zone` en zone de commencement ou zone vide, `objective.leave_plane` en zone de fin, et sinon `objective.pairs` (seuil de paires + progression `d/X`), calculés par `World.RequiredPairsForNavigation()` ; `World.InitObjectivePairTarget()` fige `Grid.ObjectivePairTarget` à l'entrée de la zone (`SetCurrentGridFrom`) avec `ceil(NavThreshold * N / (1 + NavThreshold))` (`N = remaining + 2 * MatchedTargetsCount`), si bien que propagation et changement de difficulté n'altèrent pas l'objectif en cours de zone Aventure. En **Arcade** uniquement (grille unique sans changement de zone, `NavigationForcedOpen = false` et plateaux `Hidden|Blocked`), `InitObjectivePairTarget()` fixe le seuil aux paires disponibles (`(créatures + ressources) / 2`, pièges exclus) et `SpawnPairs()` remet `MatchedTargetsCount` à 0 puis réévalue le seuil à chaque ajout de paires ; ni un appariement de 2 pièges ni un retrait individuel (`DiscardTrapCommand`) ne font monter `MatchedTargetsCount` (paire initiale, +2 après match/merge, refill) ; la propagation seule ne modifie ni l'un ni l'autre entre deux spawns. Le seuil n'est pas plafonné à `done`, ce qui permet d'afficher `4/3`, `5/3`. `MatchedTargetsCount` vaut +1 par match ou fusion de 2 tuiles (pièges exclus) : c'est la somme des paires faites par appairage **et** par fusion. Dès que `ObjectivePairTarget >= 0`, `World.IsNavigationOpen` ouvre la zone exactement quand `MatchedTargetsCount >= ObjectivePairTarget` (`5/5 paires`, sans paire supplémentaire même si le joueur ne fait que des fusions de cumulés ou que des ressources se propagent) ; le repli sur le ratio dynamique (`countRemainingPairable`, qui exclut les entités cumulées et `Matched`) ne s'applique qu'aux grilles sans objectif figé. La transition publie `NavigationOpened` / `NavigationClosed` via `PublishImmediate` avec un log console `[NAVIGATION] La zone ... est désormais libre d'accès ! (d/X paires)` et `[NAVIGATION] Ouverture des plateaux sur ... : [directions]`. L'infobulle de la minicarte (`Provider.minimap()`) compte les plateaux de navigation révélés **et connectés** dans `DreamPlane.Connections` (1 par direction, pas 1 par tuile).
 - **Inventaire** (270x420) : Grille 3x4 pour les objets récoltés.
 - **Playmat** (700x700) : Zone centrale contenant le plateau de jeu (525x525), les boutons d'action et les indicateurs de sortie.
 - **Gauges** (270x420) : Barres verticales de Santé, Mana et Santé Mentale.
@@ -637,6 +645,9 @@ Séparation des responsabilités :
     - **Plateau (Board)** : 525x525. Contient les tuiles et les traces.
     - **Tapis de Jeu (Playmat)** : 700x700. Contient le plateau, les boutons et les **Effets Plein Écran** (ex: Scanner de l'Echo Hound).
   - **Barre d'Agressivité** : Sur les créatures révélées (`Aggression > 0`), dessine une barre horizontale (40x4px) en bas de la tuile reflétant la pression issue des révélations de cette entité. Couleur dégradée : Orange (faible) → Rouge (100%). Fond semi-transparent noir.
+  - **Harmonisation du survol des boutons** : `internal/ui/palette.go` définit uniquement la palette de **survol** (fond `{60,60,90}` / bordure or `{255,220,100}`, identique au menu Tutoriel) ; les couleurs au repos de chaque écran sont conservées et **aucun bouton inactif** ne change de couleur au survol. S'applique à tous les boutons actifs : écran titre, boutons d'action, profils, difficulté, tutoriel (orientation/retour/niveaux), HUD (dont `M` et `F/W`), boutons de fermeture des fenêtres et console F12.
+  - **Bouton plein écran `F/W`** : `internal/ui/fullscreen_button.go` fournit le bouton commun **en haut à droite** (`FullscreenButtonBounds`, position d'origine du HUD) sur tous les écrans (titre, profils, tutoriel, HUD) avec infobulle `tooltip.menu.fullscreen.*` ; la touche **F11** (`Handler.HandleGlobalShortcuts`, appelée dans `Application.Update`) bascule le plein écran sur tous les écrans, le bouton `M` dispose de l'infobulle `tooltip.menu.menu.*`.
+  - **Fenêtres modales (`I`, `L`, `H`, `T`, `F12`)** : les 5 touches sont centralisées dans `HUD.ToggleModal` (une seule fenêtre à la fois, la même touche ferme, une autre touche bascule directement d'une fenêtre à l'autre ; clic à l'extérieur ferme uniquement la fenêtre). `HUD.drawModalOverlay()` (et `DebugWindow.Render` pour F12) applique le fond sombre `{0,0,0,200}` identique à la fenêtre `T`. Sous modale : `Application.syncModalPause()` suspend le `TurnTimer` et met `dt = 0` ; `HUD.IsModalOpen()` / `debugVisible` bloquent `Input.Update()`, `HandleScroll`, les infobulles, le survol des boutons `M`/`F/W` (`DrawFullscreenButtonWithHover`), et `Handler.SetModalBlocked(true)` supprime les liserés/aperçus du plateau (`renderHighlights`) et efface survol/inclinaison (`ClearPointerStates()`). `Handler.SuppressNextGesture()` (déclenché à la fermeture de modale par clic extérieur ou `X`, et sur la transition de fermeture) neutralise le geste pointeur jusqu'à son relâchement pour qu'aucun clic ne traverse la fenêtre fermée et ne bascule une tuile située derrière.
   - **Cadres d'Action** : Rendu des cadres colorés (`StrokeRect` 3px) via `RenderTileActionFrame()` et `RenderExitTileActionFrame()`. Couleurs : Vert (interactive), Rouge (impossible), Orange (indisponible). Cadre permanent sur la 1ère tuile révélée, au survol pour les autres. Les tuiles de sortie (navigation) utilisent la même logique colorée avec `computeExitTileActionState()` : rouge si navigation scellée, orange si tuile révélée en attente de paire, verte si retournable ou navigable.
 - **Input**: Capture les événements (clavier, souris, tactile), gère la navigation entre les zones et les raccourcis clavier. 
   - **Unification Cross-Platform** : `GetInteractionPosition()` (tactile prioritaire) à l'appui, `GetReleasePosition()` au relâchement, avec `IsJustPressed()` / `IsJustReleased()` pour une réactivité identique entre Desktop et WASM/Mobile. Aucun clic droit.
