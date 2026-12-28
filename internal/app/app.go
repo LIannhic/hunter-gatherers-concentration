@@ -439,6 +439,11 @@ func (app *Application) setupGrids() {
 // SetState change d'écran et ferme toute infobulle appartenant à l'écran précédent.
 func (app *Application) SetState(state domain.GameState) {
 	app.State = state
+	// En menu, l'écran titre gère seul son inclinaison 3D : le survol piloté
+	// par le World ne doit pas en décroître l'état à chaque frame.
+	if app.Input != nil {
+		app.Input.SetBoardHoverEnabled(state != domain.StateMenu)
+	}
 	if app.TooltipRenderer != nil {
 		app.TooltipRenderer.Clear()
 	}
@@ -1818,7 +1823,7 @@ func (app *Application) drawMenu(screen *ebiten.Image) {
 		// prémultiplié par Ebitengine et l'alpha n'aurait aucun effet visuel.
 		a := uint8(app.TitleScreen.ButtonAlpha()*255 + 0.5)
 		if a > 0 {
-			textutil.Draw(screen, i18n.T("menu.change_profile"), 640-textutil.MeasureWidth(i18n.T("menu.change_profile"))/2, 405, color.NRGBA{R: 150, G: 150, B: 255, A: a})
+			textutil.Draw(screen, i18n.T("menu.change_profile"), 640-textutil.MeasureWidth(i18n.T("menu.change_profile"))/2, 425, color.NRGBA{R: 150, G: 150, B: 255, A: a})
 		}
 	}
 

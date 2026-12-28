@@ -3,6 +3,7 @@ package renderer
 
 import (
 	"image/color"
+	"math"
 	"math/rand"
 	"time"
 
@@ -28,6 +29,12 @@ type TitleScreenTile struct {
 	// Transformation D4 persistante entre les flips (identique à entity.GetTransformation
 	// sur le plateau : chaque clic compose sa dessus via FlipDirection.ToTransformation).
 	Transform entity.Transformation
+
+	// --- Tremblement intermittent au repos (curseur hors de la tuile) ---
+	shakeWait   float64 // Secondes restantes avant la prochaine rafale
+	shakeActive bool
+	shakeTime   float64 // Secondes écoulées dans la rafale en cours
+	shakeDir    entity.FlipDirection
 }
 
 // TitleScreen gère l'affichage de l'écran titre
@@ -93,6 +100,18 @@ const titleRevealMidGain = 0.10
 // rapide jusqu'à base+titleRevealMidGain, puis plus douce jusqu'au base suivant.
 const titleRevealMidAt = 0.75
 
+// Paramètres du tremblement intermittent de la tuile au repos (curseur ailleurs).
+// L'inclinaison réutilise le levier 3D du survol (amplitude 8 px * 0.35 ≈ 2.8 px)
+// et la translation reste ≤ 1 px : déplacement total discret de 2 à 3 px.
+const (
+	titleShakeIntervalMin  = 3.0
+	titleShakeIntervalMax  = 5.0
+	titleShakeDuration     = 0.45
+	titleShakeTiltAmount   = 0.35
+	titleShakeOffsetMax    = 1.0
+	titleShakeOscillations = 3.0
+)
+
 // Rect représente un rectangle
 type Rect struct {
 	X, Y, W, H int
@@ -110,26 +129,26 @@ func NewTitleScreen() *TitleScreen {
 		height: 720,
 		buttonRect: Rect{
 			X: 540,
-			Y: 300,
+			Y: 320,
 			W: 200,
 			H: 50,
 		},
 		profileButtonRect: Rect{
 			X: 540,
-			Y: 360,
+			Y: 380,
 			W: 200,
 			H: 50,
 		},
 		arcadeButtonRect: Rect{
 			X: 540,
-			Y: 420,
+			Y: 440,
 			W: 200,
 			H: 50,
 		},
 		// Bouton Tutoriel : positionné directement sous ARCADE.
 		tutorialButtonRect: Rect{
 			X: 540,
-			Y: 480,
+			Y: 500,
 			W: 200,
 			H: 50,
 		},
@@ -153,6 +172,7 @@ func NewTitleScreen() *TitleScreen {
 			H: tileSize,
 		},
 	}
+	ts.tile.shakeWait = ts.nextShakeWait()
 
 	return ts
 }
@@ -226,6 +246,7 @@ func (t *TitleScreen) SelectRandomTile(assetsManager *assets.Manager) {
 	t.tile.IsRevealed = false
 	t.tile.Anim = nil
 	t.tile.Transform = entity.TransIdentity // Reset de l'orientation à la sélection d'une nouvelle tuile
+	t.stopShake()
 
 	// Texture unique partagée par le recto et le verso : icône non miroirée
 	// (asset tel que livré, référentiel TEX), reflet ancré en haut-gauche TEX.
@@ -300,14 +321,74 @@ func (t *TitleScreen) getIconForEntity(assetsManager *assets.Manager, entityType
 	return nil
 }
 
-// Update met à jour le survol (3D tilt lever) et l'animation de flip
+// nextShakeWait tire le délai avant la prochaine rafale de tremblement.
+func (t *TitleScreen) nextShakeWait() float64 {
+	return titleShakeIntervalMin + t.randSource.Float64()*(titleShakeIntervalMax-titleShakeIntervalMin)
+}
+
+// pickShakeDir tire la direction d'inclinaison d'une rafale de tremblement.
+func (t *TitleScreen) pickShakeDir() entity.FlipDirection {
+	dirs := [...]entity.FlipDirection{
+		entity.FlipLeft, entity.FlipRight, entity.FlipTop, entity.FlipBottom,
+		entity.FlipTopLeft, entity.FlipTopRight, entity.FlipBottomLeft, entity.FlipBottomRight,
+	}
+	return dirs[t.randSource.Intn(len(dirs))]
+}
+
+// stopShake interrompt immédiatement toute rafale et réinitialise le délai.
+func (t *TitleScreen) stopShake() {
+	if t.tile == nil {
+		return
+	}
+	t.tile.shakeActive = false
+	t.tile.shakeTime = 0
+	t.tile.shakeWait = t.nextShakeWait()
+}
+
+// ShakeMotion retourne la translation et l'inclinaison 3D du tremblement en cours.
+// Le mouvement est nul hors rafale ; l'inclinaison est signée pour balancer la
+// tuile de part et d'autre en déformant ses coins (identique au levier du survol).
+func (t *TitleScreen) ShakeMotion() TileMotion {
+	if t.tile == nil || !t.tile.shakeActive {
+		return TileMotion{}
+	}
+	p := t.tile.shakeTime / titleShakeDuration
+	if p < 0 {
+		p = 0
+	}
+	if p > 1 {
+		p = 1
+	}
+	wobble := math.Sin(2*math.Pi*titleShakeOscillations*p) * (1.0 - p)
+
+	var ox, oy float32
+	switch t.tile.shakeDir {
+	case entity.FlipLeft, entity.FlipRight:
+		ox = float32(wobble * titleShakeOffsetMax)
+	case entity.FlipTop, entity.FlipBottom:
+		oy = float32(wobble * titleShakeOffsetMax)
+	default:
+		diag := float32(wobble * titleShakeOffsetMax * 0.707)
+		ox, oy = diag, diag
+	}
+	return TileMotion{
+		OffsetX:    ox,
+		OffsetY:    oy,
+		TiltDir:    t.tile.shakeDir,
+		TiltAmount: float32(wobble * titleShakeTiltAmount),
+	}
+}
+
+// Update met à jour le survol (3D tilt lever), le tremblement intermittent
+// hors survol et l'animation de flip.
 func (t *TitleScreen) Update(mouseX, mouseY int, renderer *BoardRenderer) {
 	if t.tile == nil {
 		return
 	}
 
+	mouseOnTile := t.tile.rect.Contains(mouseX, mouseY)
 	activeMap := make(map[string]bool)
-	if t.tile.rect.Contains(mouseX, mouseY) {
+	if mouseOnTile {
 		activeMap["title_screen_tile"] = true
 		localX := mouseX - t.tile.rect.X
 		localY := mouseY - t.tile.rect.Y
@@ -319,6 +400,24 @@ func (t *TitleScreen) Update(mouseX, mouseY int, renderer *BoardRenderer) {
 
 	if renderer != nil {
 		renderer.DecayHoverStates(activeMap)
+	}
+
+	// Tremblement intermittent : uniquement hors survol, au repos et hors fenêtre de langue.
+	flipping := t.tile.Anim != nil && t.tile.Anim.IsActive()
+	if mouseOnTile || flipping || t.languageWindowOpen {
+		t.stopShake()
+	} else if t.tile.shakeActive {
+		t.tile.shakeTime += 1.0 / 60.0
+		if t.tile.shakeTime >= titleShakeDuration {
+			t.stopShake()
+		}
+	} else {
+		t.tile.shakeWait -= 1.0 / 60.0
+		if t.tile.shakeWait <= 0 {
+			t.tile.shakeActive = true
+			t.tile.shakeTime = 0
+			t.tile.shakeDir = t.pickShakeDir()
+		}
 	}
 
 	if t.tile.Anim != nil && t.tile.Anim.IsActive() {
@@ -582,7 +681,7 @@ func (t *TitleScreen) Render(screen *ebiten.Image, hasSaves bool, renderer *Boar
 
 	// Rendu de la tuile via le moteur 3D du plateau de jeu
 	if renderer != nil && t.tile != nil {
-		renderer.RenderTitleScreenTile(screen, float64(t.tile.rect.X), float64(t.tile.rect.Y), "title_screen_tile", t.tile.IsRevealed, t.tile.Transform, t.tile.FrontImage, t.tile.BackImage, t.tile.Anim)
+		renderer.RenderTitleScreenTile(screen, float64(t.tile.rect.X), float64(t.tile.rect.Y), "title_screen_tile", t.tile.IsRevealed, t.tile.Transform, t.tile.FrontImage, t.tile.BackImage, t.tile.Anim, t.ShakeMotion())
 	}
 
 	// Bouton principal

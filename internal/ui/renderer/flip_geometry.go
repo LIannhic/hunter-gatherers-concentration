@@ -136,6 +136,11 @@ func (r *BoardRenderer) renderFlippingTile(screen *ebiten.Image, x, y float64, a
 
 		g.V[i].DstX = cx + (vx-cx)*elevation
 		g.V[i].DstY = cy + (vy-cy)*elevation
+
+		// Modulation asymétrique : bord de clic agrandi, bord opposé réduit au pic.
+		s := flipSideScale(anim.FlipDirection, i, float64(tp))
+		g.V[i].DstX = cx + (g.V[i].DstX-cx)*s
+		g.V[i].DstY = cy + (g.V[i].DstY-cy)*s
 	}
 
 	// Une seule orientation fixe tout le long du flip
@@ -479,7 +484,106 @@ func (r *BoardRenderer) extrude(v []ebiten.Vertex, dir entity.FlipDirection, isI
 	}
 }
 
-func (r *BoardRenderer) generateIdleGeometry(tx, ty float32, id string, thicknessColor color.Color) thickGeometry {
+// TileTilt décrit une inclinaison 3D de levier appliquée à une tuile au repos
+// indépendamment du survol (ex. tremblement intermittent de l'écran titre).
+// Amount est signé : un signe négatif inverse le sens de la déformation.
+type TileTilt struct {
+	Dir    entity.FlipDirection
+	Amount float32
+}
+
+// TileMotion décrit le mouvement au repos d'une tuile : translation écran et
+// inclinaison 3D (déformation) appliqués ensemble à la géométrie.
+type TileMotion struct {
+	OffsetX, OffsetY float32
+	TiltDir          entity.FlipDirection
+	TiltAmount       float32
+}
+
+// applyLeverTilt déforme les 4 coins de la face selon une inclinaison de levier
+// (même géométrie pour le survol du plateau, du tutoriel et de l'écran titre).
+// applyLeverTilt déforme les 4 coins de la face selon une inclinaison de levier :
+// le côté/angle proche du curseur s'écarte sur X et Y (grand côté, effet de soulèvement),
+// tandis que le côté/angle opposé se resserre et sert d'ancrage fixe (petit côté).
+func applyLeverTilt(g *thickGeometry, tx, ty float32, dir entity.FlipDirection, amount float32) {
+	const s = float32(ui.FaceSize)
+	h := amount * 8.0 // Amplitude de l'inclinaison
+
+	// Ratios déduits de la référence [0, 100] (ex. écart de 10 px pour h = 8 => 1.25*h)
+	const (
+		pull = 1.2 // Retrait vers le centre sur l'axe du côté/angle survolé
+		push = 1.2 // Sortie mono-axe sur le bord ou l'angle adjacent
+	)
+
+	switch dir {
+	case entity.FlipTop: // AB (haut)
+		g.V[0].DstX, g.V[0].DstY = tx-h*push, ty+h*pull
+		g.V[1].DstX, g.V[1].DstY = tx+s+h*push, ty+h*pull
+		g.V[2].DstX, g.V[2].DstY = tx+s, ty+s
+		g.V[3].DstX, g.V[3].DstY = tx, ty+s
+
+	case entity.FlipRight: // BC (droite)
+		g.V[0].DstX, g.V[0].DstY = tx, ty
+		g.V[1].DstX, g.V[1].DstY = tx+s-h*pull, ty-h*push
+		g.V[2].DstX, g.V[2].DstY = tx+s-h*pull, ty+s+h*push
+		g.V[3].DstX, g.V[3].DstY = tx, ty+s
+
+	case entity.FlipBottom: // CD (bas)
+		g.V[0].DstX, g.V[0].DstY = tx, ty
+		g.V[1].DstX, g.V[1].DstY = tx+s, ty
+		g.V[2].DstX, g.V[2].DstY = tx+s+h*push, ty+s-h*pull
+		g.V[3].DstX, g.V[3].DstY = tx-h*push, ty+s-h*pull
+
+	case entity.FlipLeft: // DA (gauche, symétrique à BC)
+		g.V[0].DstX, g.V[0].DstY = tx+h*pull, ty-h*push
+		g.V[1].DstX, g.V[1].DstY = tx+s, ty
+		g.V[2].DstX, g.V[2].DstY = tx+s, ty+s
+		g.V[3].DstX, g.V[3].DstY = tx+h*pull, ty+s+h*push
+
+	case entity.FlipTopLeft: // A (HG)
+		g.V[0].DstX, g.V[0].DstY = tx+h*pull, ty+h*pull
+		g.V[1].DstX, g.V[1].DstY = tx+s+h*push, ty
+		g.V[2].DstX, g.V[2].DstY = tx+s, ty+s
+		g.V[3].DstX, g.V[3].DstY = tx, ty+s+h*push
+
+	case entity.FlipTopRight: // B (HD)
+		g.V[0].DstX, g.V[0].DstY = tx-h*push, ty
+		g.V[1].DstX, g.V[1].DstY = tx+s-h*pull, ty+h*pull
+		g.V[2].DstX, g.V[2].DstY = tx+s, ty+s+h*push
+		g.V[3].DstX, g.V[3].DstY = tx, ty+s
+
+	case entity.FlipBottomRight: // C (BD)
+		g.V[0].DstX, g.V[0].DstY = tx, ty
+		g.V[1].DstX, g.V[1].DstY = tx+s, ty-h*push
+		g.V[2].DstX, g.V[2].DstY = tx+s-h*pull, ty+s-h*pull
+		g.V[3].DstX, g.V[3].DstY = tx-h*push, ty+s
+
+	case entity.FlipBottomLeft: // D (BG)
+		g.V[0].DstX, g.V[0].DstY = tx, ty-h*push
+		g.V[1].DstX, g.V[1].DstY = tx+s, ty
+		g.V[2].DstX, g.V[2].DstY = tx+s+h*push, ty+s
+		g.V[3].DstX, g.V[3].DstY = tx+h*pull, ty+s-h*pull
+	}
+}
+
+// effectiveIdleTilt retourne l'inclinaison dominante au repos : survol réel en
+// priorité, sinon inclinaison additionnelle (tremblement), sinon rebond.
+func (r *BoardRenderer) effectiveIdleTilt(id string, extra ...TileTilt) (entity.FlipDirection, float32) {
+	if hover, ok := r.hoverStates[id]; ok && hover.Progress > 0 {
+		return hover.Dir, hover.Progress
+	}
+	for _, t := range extra {
+		if t.Amount != 0 {
+			return t.Dir, t.Amount
+		}
+	}
+	if bounce, ok := r.bounceStates[id]; ok && bounce.ImpactT < 1.0 {
+		return bounce.Dir, 0
+	}
+	return entity.FlipTop, 0
+}
+
+func (r *BoardRenderer) generateIdleGeometry(tx, ty float32, id string, thicknessColor color.Color, extra ...TileTilt) thickGeometry {
 	g := r.createGeometry()
 	r.initVerts(g.V)
 	r.setFaceUV(g.V, ui.FaceSize)
@@ -488,54 +592,12 @@ func (r *BoardRenderer) generateIdleGeometry(tx, ty float32, id string, thicknes
 	cx, cy := tx+ui.FaceSize/2, ty+ui.FaceSize/2
 
 	// 1. Récupération des états d'animation
-	hover, hasHover := r.hoverStates[id]
 	bounce, hasBounce := r.bounceStates[id]
+	tiltDir, tiltAmount := r.effectiveIdleTilt(id, extra...)
 
-	// 2. Application du HOVER (inclinaison levier)
-	if hasHover && hover.Progress > 0 {
-		h := hover.Progress * 8.0 // Amplitude de l'inclinaison
-		switch hover.Dir {
-		case entity.FlipLeft:
-			g.V[0].DstX, g.V[0].DstY = tx, ty+h*0.25
-			g.V[1].DstX, g.V[1].DstY = tx+ui.FaceSize-h*0.25, ty-h*0.75
-			g.V[2].DstX, g.V[2].DstY = tx+ui.FaceSize-h*0.25, ty+ui.FaceSize+h*0.75
-			g.V[3].DstX, g.V[3].DstY = tx, ty+ui.FaceSize-h*0.25
-		case entity.FlipRight:
-			g.V[0].DstX, g.V[0].DstY = tx+h*0.25, ty-h*0.75
-			g.V[1].DstX, g.V[1].DstY = tx+ui.FaceSize, ty+h*0.25
-			g.V[2].DstX, g.V[2].DstY = tx+ui.FaceSize, ty+ui.FaceSize-h*0.25
-			g.V[3].DstX, g.V[3].DstY = tx+h*0.25, ty+ui.FaceSize+h*0.75
-		case entity.FlipTop:
-			g.V[0].DstX, g.V[0].DstY = tx+h*0.25, ty
-			g.V[1].DstX, g.V[1].DstY = tx+ui.FaceSize-h*0.25, ty
-			g.V[2].DstX, g.V[2].DstY = tx+ui.FaceSize+h*0.75, ty+ui.FaceSize-h*0.25
-			g.V[3].DstX, g.V[3].DstY = tx-h*0.75, ty+ui.FaceSize-h*0.25
-		case entity.FlipBottom:
-			g.V[0].DstX, g.V[0].DstY = tx-h*0.75, ty+h*0.25
-			g.V[1].DstX, g.V[1].DstY = tx+ui.FaceSize+h*0.75, ty+h*0.25
-			g.V[2].DstX, g.V[2].DstY = tx+ui.FaceSize, ty+ui.FaceSize
-			g.V[3].DstX, g.V[3].DstY = tx, ty+ui.FaceSize
-		case entity.FlipTopLeft:
-			g.V[0].DstX, g.V[0].DstY = tx+h*0.25, ty+h*0.25
-			g.V[1].DstX, g.V[1].DstY = tx+ui.FaceSize-h*0.5, ty-h*0.75
-			g.V[2].DstX, g.V[2].DstY = tx+ui.FaceSize-h*0.75, ty+ui.FaceSize-h*0.75
-			g.V[3].DstX, g.V[3].DstY = tx-h*0.75, ty+ui.FaceSize-h*0.5
-		case entity.FlipTopRight:
-			g.V[0].DstX, g.V[0].DstY = tx+h*0.5, ty-h*0.75
-			g.V[1].DstX, g.V[1].DstY = tx+ui.FaceSize-h*0.25, ty-h*0.25
-			g.V[2].DstX, g.V[2].DstY = tx+ui.FaceSize+h*0.75, ty+ui.FaceSize-h*0.5
-			g.V[3].DstX, g.V[3].DstY = tx+h*0.75, ty+ui.FaceSize-h*0.75
-		case entity.FlipBottomRight:
-			g.V[0].DstX, g.V[0].DstY = tx+h*0.75, ty+h*0.75
-			g.V[1].DstX, g.V[1].DstY = tx+ui.FaceSize+h*0.75, ty-h*0.5
-			g.V[2].DstX, g.V[2].DstY = tx+ui.FaceSize-h*0.25, ty+ui.FaceSize-h*0.25
-			g.V[3].DstX, g.V[3].DstY = tx+h*0.5, ty+ui.FaceSize+h*0.75
-		case entity.FlipBottomLeft:
-			g.V[0].DstX, g.V[0].DstY = tx-h*0.75, ty-h*0.5
-			g.V[1].DstX, g.V[1].DstY = tx+ui.FaceSize-h*0.75, ty+h*0.75
-			g.V[2].DstX, g.V[2].DstY = tx+ui.FaceSize-h*0.5, ty+ui.FaceSize+h*0.75
-			g.V[3].DstX, g.V[3].DstY = tx+h*0.25, ty+ui.FaceSize-h*0.25
-		}
+	// 2. Application de l'inclinaison (hover levier ou tremblement)
+	if tiltAmount != 0 {
+		applyLeverTilt(&g, tx, ty, tiltDir, tiltAmount)
 	} else {
 		// Position standard au repos
 		g.V[0].DstX, g.V[0].DstY = tx, ty
@@ -570,16 +632,12 @@ func (r *BoardRenderer) generateIdleGeometry(tx, ty float32, id string, thicknes
 		}
 	}
 
-	// 4. Extrude avec prise en compte du survol pour la perspective
-	hProgress := float32(0)
-	hDir := entity.FlipTop
-	if hasHover {
-		hProgress = hover.Progress
-		hDir = hover.Dir
-	} else if hasBounce {
+	// 4. Extrude avec prise en compte de l'inclinaison pour la perspective
+	hDir := tiltDir
+	if tiltAmount == 0 && hasBounce {
 		hDir = bounce.Dir
 	}
-	r.extrude(g.V, hDir, true, hProgress, 0, thicknessColor)
+	r.extrude(g.V, hDir, true, float32(math.Abs(float64(tiltAmount))), 0, thicknessColor)
 
 	return g
 }
@@ -614,6 +672,83 @@ func (r *BoardRenderer) setFaceUV(v []ebiten.Vertex, size float32) {
 func smoothProgress(t float64) float64 {
 	t -= 0.5
 	return 4*t*t*t + 0.5
+}
+
+// Enveloppe de taille asymétrique pendant la bascule : le bord d'où part le clic
+// est déjà agrandi au départ, monte à son pic avec sin(t*π) puis revient à la
+// normale ; le bord opposé part de la normale, se réduit au pic puis revient.
+const (
+	flipNearPreOffset = 0.10
+	flipNearGain      = 0.10
+	flipFarShrink     = 0.34
+)
+
+// flipNearWeight retourne le poids d'un sommet sur le bord/angle d'où part le
+// clic : 1 sur le côté proche, 0 sur le côté opposé, 0,5 sur les sommets
+// adjacents des diagonales.
+func flipNearWeight(dir entity.FlipDirection, vertex int) float32 {
+	switch dir {
+	case entity.FlipLeft:
+		if vertex == 0 || vertex == 3 {
+			return 1
+		}
+	case entity.FlipRight:
+		if vertex == 1 || vertex == 2 {
+			return 1
+		}
+	case entity.FlipTop:
+		if vertex == 0 || vertex == 1 {
+			return 1
+		}
+	case entity.FlipBottom:
+		if vertex == 2 || vertex == 3 {
+			return 1
+		}
+	case entity.FlipTopLeft:
+		switch vertex {
+		case 0:
+			return 1
+		case 1, 3:
+			return 0.5
+		}
+	case entity.FlipTopRight:
+		switch vertex {
+		case 1:
+			return 1
+		case 0, 2:
+			return 0.5
+		}
+	case entity.FlipBottomRight:
+		switch vertex {
+		case 2:
+			return 1
+		case 1, 3:
+			return 0.5
+		}
+	case entity.FlipBottomLeft:
+		switch vertex {
+		case 3:
+			return 1
+		case 0, 2:
+			return 0.5
+		}
+	}
+	return 0
+}
+
+// flipSideScale calcule le facteur d'échelle radial d'un sommet autour du
+// centre de la tuile, selon la direction de bascule et la phase t (0 → 1).
+func flipSideScale(dir entity.FlipDirection, vertex int, t float64) float32 {
+	if t < 0 {
+		t = 0
+	}
+	if t > 1 {
+		t = 1
+	}
+	env := float32(math.Sin(t * math.Pi))
+	w := flipNearWeight(dir, vertex)
+	far := 1 - flipFarShrink*env
+	return far + w*(flipNearPreOffset*float32(1-t)+(flipNearGain+flipFarShrink)*env)
 }
 
 func (r *BoardRenderer) drawGeometryPart(screen *ebiten.Image, v []ebiten.Vertex, indices []uint16, img *ebiten.Image) {
@@ -728,6 +863,11 @@ func (r *BoardRenderer) renderEarthquakeTile360(screen *ebiten.Image, x, y float
 
 		g.V[i].DstX = cx + (vx-cx)*elevation
 		g.V[i].DstY = cy + (vy-cy)*elevation
+
+		// Modulation asymétrique : bord de clic agrandi, bord opposé réduit au pic.
+		s := flipSideScale(flipDir, i, float64(tp))
+		g.V[i].DstX = cx + (g.V[i].DstX-cx)*s
+		g.V[i].DstY = cy + (g.V[i].DstY-cy)*s
 	}
 
 	// 3. Mapping des UV : On part de la transformation par défaut (TransIdentity)

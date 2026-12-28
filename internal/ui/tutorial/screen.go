@@ -16,7 +16,7 @@ type TutorialScreen struct {
 
 	// Rectangle du bouton d'exercice unique (Orientation & Bascule).
 	exerciseBtn Rect
-	// Rectangle du bouton Retour (placé en haut à gauche, style écran Profils).
+	// Rectangle du bouton Retour (haut-gauche, même position que le menu Profils).
 	backBtn Rect
 
 	// Callbacks

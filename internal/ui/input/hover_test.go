@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/board"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/meta"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/infrastructure/assets"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/renderer"
@@ -111,5 +112,44 @@ func TestHandleReleaseSchedulesTooltipCloseAfterLongPress(t *testing.T) {
 	}
 	if ended != 1 {
 		t.Errorf("aucune fermeture attendue sur un tap normal, eu %d", ended)
+	}
+}
+
+// hoverDecaySpy isole l'appel à DecayHoverStates déclenché par updateHover().
+type hoverDecaySpy struct {
+	Renderer
+	decays int
+}
+
+func (s *hoverDecaySpy) ScreenToGrid(int, int, *domain.World) (board.Position, string, bool) {
+	return board.Position{}, "", false
+}
+
+func (s *hoverDecaySpy) DecayHoverStates(map[string]bool) {
+	s.decays++
+}
+
+func TestBoardHoverEnabledSuspendsDecay(t *testing.T) {
+	w := domain.NewWorld()
+	h := NewHandler(w, domain.NewAssocEngine())
+	spy := &hoverDecaySpy{}
+	h.SetRenderer(spy)
+
+	// En menu : UpdatePointer ne doit pas décroître l'inclinaison de la tuile titre.
+	h.SetBoardHoverEnabled(false)
+	if err := h.UpdatePointer(); err != nil {
+		t.Fatal(err)
+	}
+	if spy.decays != 0 {
+		t.Errorf("decay plateau attendu 0 en menu, eu %d", spy.decays)
+	}
+
+	// En jeu : le decay du plateau reprend normalement.
+	h.SetBoardHoverEnabled(true)
+	if err := h.UpdatePointer(); err != nil {
+		t.Fatal(err)
+	}
+	if spy.decays != 1 {
+		t.Errorf("decay plateau attendu 1 en jeu, eu %d", spy.decays)
 	}
 }

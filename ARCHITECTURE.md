@@ -703,11 +703,13 @@ La couche `App` gère également le choix du dépôt de persistance en fonction 
 
 La couche `App` gère également le flux de navigation pré-jeu, notamment la **sélection de difficulté** qui est déclenchée lors du clic sur le bouton principal **ADVENTURE** (pour les nouveaux joueurs) ou via le menu de profil. Le second bouton **ARCADE** permet de lancer directement le mode incursion rapide. Le troisième bouton **TUTORIEL** ouvre l'état `domain.StateTutorial`.
 
+- **Disposition des boutons** : la pile centrale de `TitleScreen` (`buttonRect`, `profileButtonRect`, `arcadeButtonRect`, `tutorialButtonRect`) est décalée de +20 px vers le bas (`X = 540..740`, `200 × 50`, `Y = 320 / 380 / 440 / 500`) ; le libellé `menu.change_profile` dessiné par `Application.drawMenu` est aligné à `Y = 425`. Le bouton `Retour` du menu Profils (`SaveMenu.backRect`) occupe exactement la même zone que `TutorialScreen.backBtn` (`X = 30, Y = 30, 120 × 56`). `TitleScreen.ButtonAt`, `SaveMenu.HandleClick` et `TutorialScreen.HandleClick` utilisent ces rectangles pour le clic et le survol.
+
 ### Module Tutoriel (`internal/ui/tutorial/`)
 
 - `TutorialManager` : état des exercices, consignes aléatoires non répétées, progression (1 à 12), feedback succès/erreur, ancrage du joueur et effets négatifs. Les niveaux pairs 4 à 12 déclenchent une attaque directionnelle (`HasActiveAttackLevel()`). À partir du niveau 3, la couronne est masquée au lancement et n'est réaffichée que par `RegisterError()` (y compris sur les niveaux avec attaque).
 - `Exercise` : tuile centrale unique, animation de flip 3D, zone de menace/impact, lunge d'attaque, couronne d'indications et boutons de sélection de niveau. `attackThreatDirections()` retire le rayon blanc de la direction touchée (remplacé par l'impact rouge), comme le jeu principal. Une seule transition de tour, centralisée dans `Exercise.Update()` (fin de feedback ou fin d'attaque à 25 ticks).
-- `TutorialScreen` : écran de sélection de l'exercice avec retour au menu.
+- `TutorialScreen` : écran de sélection de l'exercice avec retour au menu (bouton `BACK` en haut à gauche, même zone que le bouton `Retour` du menu Profils).
 - `indicators.go` : calcul des 8 côtés de la couronne (`CrownLayout`), correspondance `ZoneResult` / `ZoneFlip` / `FlipToSide`. Les flèches sont informatives : le flip est choisi en cliquant sur la tuile.
 - `UserConfig.TutorialMaxLevel` : niveau débloqué persisté (callback `OnMaxUnlockedLevelChanged`) et restauré au démarrage. 3 succès consécutifs débloquent le niveau suivant **sans arrêter les exercices**.
 
