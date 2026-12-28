@@ -43,3 +43,20 @@ func TestSaveMenuLaunchEmptySlotRequestsNewGame(t *testing.T) {
 		t.Fatalf("lancement d'un emplacement vide doit demander sa création/difficulté, eu %+v", action)
 	}
 }
+
+func TestSaveMenuBackButtonMatchesTutorialPosition(t *testing.T) {
+	m := NewSaveMenu()
+	m.SetVisible(true)
+
+	want := Rect{X: 30, Y: 30, W: 120, H: 56}
+	if m.backRect != want {
+		t.Fatalf("backRect = %+v, attendu %+v", m.backRect, want)
+	}
+	cx, cy := m.backRect.X+m.backRect.W/2, m.backRect.Y+m.backRect.H/2
+	if action := m.HandleClick(cx, cy); action.Type != ActionBack {
+		t.Errorf("clic au centre du bouton Retour doit renvoyer ActionBack, eu %+v", action)
+	}
+	if action := m.HandleClick(295, 90); action.Type == ActionBack {
+		t.Error("l'ancienne position du bouton Retour ne doit plus déclencher ActionBack")
+	}
+}

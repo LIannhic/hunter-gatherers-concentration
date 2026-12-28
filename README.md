@@ -85,6 +85,11 @@ L'écran titre intègre au centre une tuile de démonstration interactive :
 - **Illusion de Transparence (Dos Miroir)** : La face arrière affiche l'icône de l'entité inversée horizontalement (`Scale X = -1`), créant une illusion parfaite de transparence à travers une dalle en cristal/verre.
 - **Déverrouillage Progressif des Boutons** : Au tout premier lancement, les boutons du menu principal sont totalement **invisibles** (0% d'opacité) et **non-cliquables**. Manipuler la tuile 4 fois (4 flips complets) révèle progressivement les boutons (+25% d'opacité par flip). Au terme du 4e flip, les boutons deviennent pleinement cliquables et cet état est conservé définitivement dans la configuration générale (`config.json` / LocalStorage).
 
+#### Disposition des boutons
+La pile centrale de l'écran titre (`ADVENTURE/Continuer`, `PROFIL`, `ARCADE`, `TUTORIEL`) est décalée vers le bas : `X = 540..740` (200 × 50 px), avec `Y = 320`, `380`, `440` et `500`. Le libellé « Changer de profil » accompagne le bouton `PROFIL` à `Y = 425` ; le sélecteur de langue reste excentré en bas à droite (`X = 1100, Y = 620`).
+
+Le bouton **Retour** du menu **PROFIL** (`profile.back`) occupe exactement la même zone en haut à gauche que le bouton **BACK** du **TUTORIEL** (`tutorial.back`) : `X = 30, Y = 30, 120 × 56 px`. Les zones de clic et de survol (`TitleScreen.ButtonAt`, `SaveMenu.HandleClick`, `TutorialScreen.HandleClick`) suivent ces coordonnées.
+
 ### Mode Tutoriel
 
 Le bouton **TUTORIEL** ouvre un entraînement dédié sur une tuile centrale unique. Une consigne aléatoire demande d'obtenir une orientation donnée (« Regarder en haut/bas/à gauche/à droite »). Le joueur clique sur la tuile, dans le secteur correspondant au sens de bascule souhaité ; les huit flèches autour de la tuile indiquent le résultat attendu pour chaque côté et restent informatives (le clic se fait toujours sur la tuile, comme sur le plateau de jeu).

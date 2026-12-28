@@ -3,6 +3,7 @@ package renderer
 import (
 	"image/color"
 	"math"
+	"math/rand"
 	"testing"
 
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/entity"
@@ -484,13 +485,13 @@ func TestTitleScreenButtonsRevealCurve(t *testing.T) {
 	if a := ts.ButtonAlpha(); a != titleRevealStart {
 		t.Errorf("Avant tout flip : alpha attendu %v (1%%), obtenu %v", titleRevealStart, a)
 	}
-	if ts.IsStartButtonClicked(640, 325) {
+	if ts.IsStartButtonClicked(640, 345) {
 		t.Error("Avant tout flip : le bouton ADVENTURE ne doit pas être cliquable")
 	}
-	if ts.IsArcadeButtonClicked(640, 445) {
+	if ts.IsArcadeButtonClicked(640, 465) {
 		t.Error("Avant tout flip : le bouton ARCADE ne doit pas être cliquable")
 	}
-	if ts.IsProfileButtonClicked(640, 385) {
+	if ts.IsProfileButtonClicked(640, 405) {
 		t.Error("Avant tout flip : le bouton PROFILES ne doit pas être cliquable")
 	}
 
@@ -597,7 +598,7 @@ func TestTitleScreenButtonsFourthFlipEnd(t *testing.T) {
 		if a := ts.ButtonAlpha(); a > maxSeen {
 			maxSeen = a
 		}
-		if ts.IsStartButtonClicked(640, 325) {
+		if ts.IsStartButtonClicked(640, 345) {
 			t.Fatalf("Pendant le 4e flip (frame %d) : le bouton ne doit pas être cliquable", frames)
 		}
 	}
@@ -615,14 +616,41 @@ func TestTitleScreenButtonsFourthFlipEnd(t *testing.T) {
 	if a := ts.ButtonAlpha(); a != 1.0 {
 		t.Errorf("Après le 4e flip : alpha attendu 1.0, obtenu %v", a)
 	}
-	if !ts.IsStartButtonClicked(640, 325) {
+	if !ts.IsStartButtonClicked(640, 345) {
 		t.Error("Après le 4e flip : le bouton ADVENTURE doit être cliquable")
 	}
-	if !ts.IsArcadeButtonClicked(640, 445) {
+	if !ts.IsArcadeButtonClicked(640, 465) {
 		t.Error("Après le 4e flip : le bouton ARCADE doit être cliquable")
 	}
-	if !ts.IsProfileButtonClicked(640, 385) {
+	if !ts.IsProfileButtonClicked(640, 405) {
 		t.Error("Après le 4e flip : le bouton PROFILES doit être cliquable")
+	}
+}
+
+// TestTitleScreenButtonsLayout vérifie le décalage vers le bas des boutons de
+// l'écran titre et la cohérence des zones de clic/survol avec ButtonAt.
+func TestTitleScreenButtonsLayout(t *testing.T) {
+	ts := NewTitleScreen()
+	ts.SetButtonsRevealed(true)
+
+	cases := []struct {
+		key   string
+		rect  Rect
+		wantY int
+	}{
+		{"start", ts.buttonRect, 320},
+		{"profile", ts.profileButtonRect, 380},
+		{"arcade", ts.arcadeButtonRect, 440},
+		{"tutorial", ts.tutorialButtonRect, 500},
+	}
+	for _, tc := range cases {
+		if tc.rect.Y != tc.wantY {
+			t.Errorf("%s : Y=%d, attendu %d", tc.key, tc.rect.Y, tc.wantY)
+		}
+		cx, cy := tc.rect.X+tc.rect.W/2, tc.rect.Y+tc.rect.H/2
+		if got := ts.ButtonAt(cx, cy); got != tc.key {
+			t.Errorf("ButtonAt(%d,%d) = %q, attendu %q", cx, cy, got, tc.key)
+		}
 	}
 }
 
@@ -635,7 +663,7 @@ func TestTitleScreenTutorialButton(t *testing.T) {
 	r := NewBoardRenderer(am)
 	ts.SelectRandomTile(am)
 
-	const x, y = 640, 505 // centre de tutorialButtonRect (540,480,200,50)
+	const x, y = 640, 525 // centre de tutorialButtonRect (540,500,200,50)
 	if ts.IsTutorialButtonClicked(x, y) {
 		t.Error("Avant les 4 flips : le bouton TUTORIEL ne doit pas être cliquable")
 	}
@@ -716,7 +744,7 @@ func TestTitleScreenButtonsSecondLaunch(t *testing.T) {
 	if a := ts.ButtonAlpha(); a != titleRevealStart {
 		t.Errorf("SetButtonsRevealed(false) : alpha attendu %v (1%%), obtenu %v", titleRevealStart, a)
 	}
-	if ts.IsStartButtonClicked(640, 325) {
+	if ts.IsStartButtonClicked(640, 345) {
 		t.Error("SetButtonsRevealed(false) : le bouton ne doit pas être cliquable")
 	}
 
@@ -725,13 +753,13 @@ func TestTitleScreenButtonsSecondLaunch(t *testing.T) {
 	if a := ts.ButtonAlpha(); a != 1.0 {
 		t.Errorf("SetButtonsRevealed(true) : alpha attendu 1.0, obtenu %v", a)
 	}
-	if !ts.IsStartButtonClicked(640, 325) {
+	if !ts.IsStartButtonClicked(640, 345) {
 		t.Error("SetButtonsRevealed(true) : le bouton ADVENTURE doit être cliquable dès l'ouverture")
 	}
-	if !ts.IsArcadeButtonClicked(640, 445) {
+	if !ts.IsArcadeButtonClicked(640, 465) {
 		t.Error("SetButtonsRevealed(true) : le bouton ARCADE doit être cliquable dès l'ouverture")
 	}
-	if !ts.IsProfileButtonClicked(640, 385) {
+	if !ts.IsProfileButtonClicked(640, 405) {
 		t.Error("SetButtonsRevealed(true) : le bouton PROFILES doit être cliquable dès l'ouverture")
 	}
 
@@ -862,5 +890,186 @@ func TestTitleScreenStrokeAlpha(t *testing.T) {
 	ts2.SetButtonsRevealed(true)
 	if a := ts2.strokeAlpha(); a != 1.0 {
 		t.Errorf("2e lancement : strokeAlpha attendu 1.0, obtenu %v", a)
+	}
+}
+
+// TestTitleScreenTileLeverTiltDeformsVertices vérifie que l'inclinaison 3D
+// déforme réellement les coins de la tuile et que le tremblement réutilise
+// exactement cette même géométrie de levier (comme en jeu et en tutoriel).
+func TestTitleScreenTileLeverTiltDeformsVertices(t *testing.T) {
+	r := NewBoardRenderer(assets.NewManager())
+	const tx, ty float32 = 600, 215
+	const id = "tilt_geometry_test"
+	clr := color.RGBA{100, 180, 255, 180}
+
+	flat := r.generateIdleGeometry(tx, ty, id, clr)
+
+	// Le survol (levier 3D) déforme les 4 coins de la face.
+	r.NotifyHover(id, entity.FlipTopLeft)
+	r.hoverStates[id].Progress = 1.0
+	hovered := r.generateIdleGeometry(tx, ty, id, clr)
+	maxHover := 0.0
+	for i := 0; i < 4; i++ {
+		d := math.Hypot(float64(hovered.V[i].DstX-flat.V[i].DstX), float64(hovered.V[i].DstY-flat.V[i].DstY))
+		if d > maxHover {
+			maxHover = d
+		}
+	}
+	if maxHover < 4.0 {
+		t.Fatalf("Le survol doit déformer la tuile d'au moins 4 px, max obtenu %.2f px", maxHover)
+	}
+
+	delete(r.hoverStates, id)
+	tilted := r.generateIdleGeometry(tx, ty, id, clr, TileTilt{Dir: entity.FlipTopLeft, Amount: titleShakeTiltAmount})
+	negative := r.generateIdleGeometry(tx, ty, id, clr, TileTilt{Dir: entity.FlipTopLeft, Amount: -titleShakeTiltAmount})
+
+	maxTilt := 0.0
+	for i := 0; i < 4; i++ {
+		// Déformation proportionnelle au levier du survol
+		wantX := flat.V[i].DstX + (hovered.V[i].DstX-flat.V[i].DstX)*titleShakeTiltAmount
+		wantY := flat.V[i].DstY + (hovered.V[i].DstY-flat.V[i].DstY)*titleShakeTiltAmount
+		if math.Abs(float64(tilted.V[i].DstX-wantX)) > 1e-4 || math.Abs(float64(tilted.V[i].DstY-wantY)) > 1e-4 {
+			t.Errorf("Coin %d : déformation inclinée (%v,%v) attendue (%v,%v)", i, tilted.V[i].DstX, tilted.V[i].DstY, wantX, wantY)
+		}
+		// Inclinaison signée : balancement symétrique autour de la position au repos
+		if math.Abs(float64(tilted.V[i].DstX+negative.V[i].DstX-2*flat.V[i].DstX)) > 1e-4 ||
+			math.Abs(float64(tilted.V[i].DstY+negative.V[i].DstY-2*flat.V[i].DstY)) > 1e-4 {
+			t.Errorf("Coin %d : l'inclinaison négative ne balance pas symétriquement", i)
+		}
+		d := math.Hypot(float64(tilted.V[i].DstX-flat.V[i].DstX), float64(tilted.V[i].DstY-flat.V[i].DstY))
+		if d > maxTilt {
+			maxTilt = d
+		}
+	}
+	if maxTilt < 1.0 || maxTilt > 5.0 {
+		t.Errorf("Amplitude du tremblement attendue (1 à 5 px), obtenue %.2f px", maxTilt)
+	}
+
+	// Le survol réel reste prioritaire sur l'inclinaison additionnelle.
+	r.NotifyHover(id, entity.FlipBottomRight)
+	r.hoverStates[id].Progress = 1.0
+	both := r.generateIdleGeometry(tx, ty, id, clr, TileTilt{Dir: entity.FlipTopLeft, Amount: -1.0})
+	hoverOnly := r.generateIdleGeometry(tx, ty, id, clr)
+	for i := 0; i < 4; i++ {
+		if both.V[i].DstX != hoverOnly.V[i].DstX || both.V[i].DstY != hoverOnly.V[i].DstY {
+			t.Errorf("Coin %d : le survol doit primer sur le tremblement", i)
+		}
+	}
+}
+
+// TestTitleScreenIdleShake vérifie le tremblement intermittent de la tuile de
+// l'écran titre : discret, déformant, uniquement quand le curseur est ailleurs,
+// au repos et hors fenêtre de langue, avec arrêt immédiat au survol.
+func TestTitleScreenIdleShake(t *testing.T) {
+	am := assets.NewManager()
+	r := NewBoardRenderer(am)
+	ts := NewTitleScreen()
+	ts.randSource = rand.New(rand.NewSource(42))
+	ts.SelectRandomTile(am)
+
+	rect := ts.GetTileRect()
+	const outsideX, outsideY = 5, 5
+	screen := ebiten.NewImage(1280, 720)
+
+	// 1. Au repos, aucun tremblement avant le délai (3 à 5 s).
+	if ts.ShakeMotion() != (TileMotion{}) {
+		t.Error("Aucun tremblement ne doit être actif à l'ouverture")
+	}
+	if w := ts.tile.shakeWait; w < titleShakeIntervalMin || w > titleShakeIntervalMax {
+		t.Errorf("Délai initial attendu entre %v et %v s, obtenu %v", titleShakeIntervalMin, titleShakeIntervalMax, w)
+	}
+	for i := 0; i < 60; i++ {
+		ts.Update(outsideX, outsideY, r)
+	}
+	if ts.tile.shakeActive || ts.ShakeMotion() != (TileMotion{}) {
+		t.Error("Aucun tremblement avant la fin du délai")
+	}
+
+	// 2. Curseur sur la tuile : aucun tremblement, même au terme du délai.
+	ts.tile.shakeWait = 1.0 / 60.0
+	for i := 0; i < 10; i++ {
+		ts.Update(rect.X+10, rect.Y+10, r)
+	}
+	if ts.tile.shakeActive || ts.ShakeMotion() != (TileMotion{}) {
+		t.Error("Le curseur sur la tuile doit empêcher le tremblement")
+	}
+	if w := ts.tile.shakeWait; w < titleShakeIntervalMin || w > titleShakeIntervalMax {
+		t.Errorf("Le survol doit réinitialiser le délai entre %v et %v s, obtenu %v", titleShakeIntervalMin, titleShakeIntervalMax, w)
+	}
+
+	// 3. Curseur ailleurs : rafale oscillante, amortie, bornée et déformante.
+	ts.tile.shakeWait = 1.0 / 60.0
+	ts.Update(outsideX, outsideY, r)
+	if !ts.tile.shakeActive {
+		t.Fatal("Le tremblement doit se déclencher après le délai")
+	}
+	var sawPositive, sawNegative bool
+	maxAmp := 0.0
+	frames := 0
+	for ts.tile.shakeActive {
+		m := ts.ShakeMotion()
+		if m.TiltAmount > 0 {
+			sawPositive = true
+		}
+		if m.TiltAmount < 0 {
+			sawNegative = true
+		}
+		if amp := math.Abs(float64(m.TiltAmount)) * 8.0; amp > maxAmp {
+			maxAmp = amp
+		}
+		if math.Abs(float64(m.OffsetX)) > titleShakeOffsetMax+1e-6 || math.Abs(float64(m.OffsetY)) > titleShakeOffsetMax+1e-6 {
+			t.Errorf("Translation hors limite : (%v, %v)", m.OffsetX, m.OffsetY)
+		}
+		ts.Render(screen, false, r)
+		frames++
+		if frames > 100 {
+			t.Fatal("La rafale de tremblement ne se termine pas")
+		}
+		ts.Update(outsideX, outsideY, r)
+	}
+	if !sawPositive || !sawNegative {
+		t.Error("L'inclinaison doit balancer dans les deux sens")
+	}
+	if maxAmp > 3.0 {
+		t.Errorf("Déformation maximale attendue ≤ 3 px, obtenue %.2f px", maxAmp)
+	}
+	if ts.ShakeMotion() != (TileMotion{}) {
+		t.Error("Le tremblement doit s'arrêter au terme de la rafale")
+	}
+	if w := ts.tile.shakeWait; w < titleShakeIntervalMin || w > titleShakeIntervalMax {
+		t.Errorf("Nouveau délai attendu entre %v et %v s, obtenu %v", titleShakeIntervalMin, titleShakeIntervalMax, w)
+	}
+
+	// 4. Arrêt immédiat dès que le curseur revient sur la tuile.
+	ts.tile.shakeWait = 1.0 / 60.0
+	ts.Update(outsideX, outsideY, r)
+	if !ts.tile.shakeActive {
+		t.Fatal("Rafale attendue avant le test d'interruption")
+	}
+	ts.Update(rect.X+10, rect.Y+10, r)
+	if ts.tile.shakeActive || ts.ShakeMotion() != (TileMotion{}) {
+		t.Error("Le survol doit interrompre immédiatement le tremblement")
+	}
+	if w := ts.tile.shakeWait; w < titleShakeIntervalMin || w > titleShakeIntervalMax {
+		t.Errorf("L'interruption doit réinitialiser le délai, obtenu %v", w)
+	}
+
+	// 5. Aucun tremblement pendant un flip, ni fenêtre de langue ouverte.
+	startFlip(t, ts)
+	ts.tile.shakeWait = 0
+	for i := 0; i < 10 && ts.tile.Anim != nil; i++ {
+		ts.Update(outsideX, outsideY, r)
+		if ts.tile.shakeActive {
+			t.Error("Aucun tremblement ne doit démarrer pendant un flip")
+		}
+	}
+	ts.languageWindowOpen = true
+	runFlip(ts, r)
+	ts.tile.shakeWait = 0
+	for i := 0; i < 10; i++ {
+		ts.Update(outsideX, outsideY, r)
+	}
+	if ts.tile.shakeActive {
+		t.Error("Aucun tremblement ne doit démarrer quand la fenêtre de langue est ouverte")
 	}
 }

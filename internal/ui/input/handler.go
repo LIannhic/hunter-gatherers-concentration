@@ -56,6 +56,10 @@ type Handler struct {
 
 	portablePortalMode bool
 	modalBlocked       bool // true quand une fenêtre modale bloque le plateau
+	// Désactive le survol/decay du plateau en mode menu : l'écran titre gère
+	// seul son inclinaison 3D (comme la tuile du tutoriel), sans être décimé
+	// par DecayHoverStates à chaque frame via UpdatePointer().
+	boardHoverEnabled bool
 
 	OnTurnEnd             func()
 	OnSpawnRandomCreature func(gridID string) // F9: Spawn une paire de créatures aléatoire
@@ -134,6 +138,7 @@ func NewHandler(world *domain.World, assocEng *domain.AssocEngine) *Handler {
 	h := &Handler{
 		world:              world,
 		assocEngine:        assocEng,
+		boardHoverEnabled:  true,
 		entranceDir:        -1,    // Aucune entrée par défaut
 		lastTouchFrame:     -1000, // Aucun touch au démarrage
 		lastMouseMoveFrame: -1000, // Aucun mouvement de souris au démarrage
@@ -246,6 +251,13 @@ func NewHandler(world *domain.World, assocEng *domain.AssocEngine) *Handler {
 
 func (h *Handler) SetRenderer(r Renderer) {
 	h.renderer = r
+}
+
+// SetBoardHoverEnabled active ou suspend le survol/decay du plateau piloté par
+// le World. Désactivé en mode menu pour laisser l'écran titre gérer seul son
+// inclinaison 3D (identique au tutoriel).
+func (h *Handler) SetBoardHoverEnabled(enabled bool) {
+	h.boardHoverEnabled = enabled
 }
 
 func (h *Handler) SetActionButtonsManager(m *actionbuttons.Manager) {
@@ -510,7 +522,7 @@ func (h *Handler) ClearPointerStates() {
 }
 
 func (h *Handler) updateHover() {
-	if h.renderer == nil || h.world == nil {
+	if !h.boardHoverEnabled || h.renderer == nil || h.world == nil {
 		return
 	}
 

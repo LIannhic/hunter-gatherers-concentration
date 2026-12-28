@@ -74,7 +74,8 @@ func NewSaveMenu() *SaveMenu {
 			{X: 745, Y: 450, W: 110, H: 30},
 			{X: 745, Y: 635, W: 110, H: 30},
 		},
-		backRect: Rect{X: 235, Y: 60, W: 120, H: 60},
+		// Même position et taille que le bouton BACK de l'écran Tutoriel.
+		backRect: Rect{X: 30, Y: 30, W: 120, H: 56},
 	}
 	return sm
 }
@@ -142,7 +143,10 @@ func (m *SaveMenu) drawBackButton(screen *ebiten.Image) {
 	}
 	vector.FillRect(screen, float32(m.backRect.X), float32(m.backRect.Y), float32(m.backRect.W), float32(m.backRect.H), fill, true)
 	vector.StrokeRect(screen, float32(m.backRect.X), float32(m.backRect.Y), float32(m.backRect.W), float32(m.backRect.H), 2, stroke, true)
-	textutil.Draw(screen, i18n.T("profile.back"), m.backRect.X+15, m.backRect.Y+35, color.White)
+	backLabel := i18n.T("profile.back")
+	textutil.Draw(screen, backLabel,
+		m.backRect.X+(m.backRect.W-textutil.MeasureWidth(backLabel))/2,
+		m.backRect.Y+m.backRect.H/2+6, color.White)
 }
 
 func (m *SaveMenu) drawSlot(screen *ebiten.Image, id int) {

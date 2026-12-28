@@ -347,6 +347,15 @@ func (r *BoardRenderer) NotifyHover(entityID string, dir entity.FlipDirection) {
 	}
 }
 
+// GetHoverProgress retourne la progression de l'inclinaison au survol pour une
+// entité (0 si aucun état actif). Utile pour vérifier le chaînage Update des écrans.
+func (r *BoardRenderer) GetHoverProgress(entityID string) float32 {
+	if state, ok := r.hoverStates[entityID]; ok {
+		return state.Progress
+	}
+	return 0
+}
+
 // DecayHoverStates réduit le hover des entités non notifiées
 func (r *BoardRenderer) DecayHoverStates(activeThisFrame map[string]bool) {
 	for id, state := range r.hoverStates {
@@ -2585,12 +2594,18 @@ func (r *BoardRenderer) applyTitleTileUVs(v []ebiten.Vertex, trans entity.Transf
 // trans est la transformation D4 persistante de la tuile (cf. TitleScreenTile.Transform) :
 // elle est appliquée à la face comme en jeu (renderSingleTileIDAt), ce qui conserve
 // l'orientation d'une animation de flip à l'autre.
-func (r *BoardRenderer) RenderTitleScreenTile(screen *ebiten.Image, x, y float64, entityID string, isRevealed bool, trans entity.Transformation, frontImg, backImg *ebiten.Image, anim *FlipAnimation) {
+// motion (optionnel) ajoute une translation et une inclinaison 3D au repos, en
+// réutilisant exactement la même déformation que le survol (tremblement intermittent).
+func (r *BoardRenderer) RenderTitleScreenTile(screen *ebiten.Image, x, y float64, entityID string, isRevealed bool, trans entity.Transformation, frontImg, backImg *ebiten.Image, anim *FlipAnimation, motion ...TileMotion) {
 	if frontImg == nil || backImg == nil {
 		return
 	}
 
-	tx, ty := float32(x), float32(y)
+	var m TileMotion
+	if len(motion) > 0 {
+		m = motion[0]
+	}
+	tx, ty := float32(x)+m.OffsetX, float32(y)+m.OffsetY
 	cx, cy := tx+ui.FaceSize/2, ty+ui.FaceSize/2
 	thicknessColor := color.RGBA{100, 180, 255, 180}
 
@@ -2647,6 +2662,11 @@ func (r *BoardRenderer) RenderTitleScreenTile(screen *ebiten.Image, x, y float64
 
 			g.V[i].DstX = cx + (vx-cx)*elevation
 			g.V[i].DstY = cy + (vy-cy)*elevation
+
+			// Modulation asymétrique : bord de clic agrandi, bord opposé réduit au pic.
+			s := flipSideScale(anim.FlipDirection, i, float64(tp))
+			g.V[i].DstX = cx + (g.V[i].DstX-cx)*s
+			g.V[i].DstY = cy + (g.V[i].DstY-cy)*s
 		}
 
 		var currentFace, currentBack *ebiten.Image
@@ -2681,8 +2701,12 @@ func (r *BoardRenderer) RenderTitleScreenTile(screen *ebiten.Image, x, y float64
 		return
 	}
 
-	// 2. Mode repos avec inclinaison 3D au survol (Hover Tilt Lever)
-	geo := r.generateIdleGeometry(tx, ty, entityID, thicknessColor)
+	// 2. Mode repos avec inclinaison 3D au survol (Hover Tilt Lever) ou tremblement
+	var extraTilt []TileTilt
+	if m.TiltAmount != 0 {
+		extraTilt = []TileTilt{{Dir: m.TiltDir, Amount: m.TiltAmount}}
+	}
+	geo := r.generateIdleGeometry(tx, ty, entityID, thicknessColor, extraTilt...)
 
 	var faceTileImg, backTileImg *ebiten.Image
 	if isRevealed {
@@ -2699,13 +2723,11 @@ func (r *BoardRenderer) RenderTitleScreenTile(screen *ebiten.Image, x, y float64
 	r.drawGeometryPart(screen, geo.V, geo.I[6:12], backTileImg)
 	r.drawGeometryPart(screen, geo.V, geo.I[:6], faceTileImg)
 
-	hover, hasHover := r.hoverStates[entityID]
+	tiltDir, tiltAmount := r.effectiveIdleTilt(entityID, extraTilt...)
 	bounce, hasBounce := r.bounceStates[entityID]
-	if (hasHover && hover.Progress > 0) || (hasBounce && bounce.ImpactT < 1.0) {
-		hDir := entity.FlipTop
-		if hasHover {
-			hDir = hover.Dir
-		} else if hasBounce {
+	if tiltAmount != 0 || (hasBounce && bounce.ImpactT < 1.0) {
+		hDir := tiltDir
+		if tiltAmount == 0 && hasBounce {
 			hDir = bounce.Dir
 		}
 		r.drawSlices(screen, geo, hDir, r.assets.GetImage("white"))

@@ -27,16 +27,16 @@ func TestMenuTooltipHiddenUntilTitleButtonsRevealed(t *testing.T) {
 	}
 
 	// Premier lancement : boutons à 0% d'opacité, aucune infobulle.
-	if key := ts.ButtonAt(640, 325); key != "" {
+	if key := ts.ButtonAt(640, 345); key != "" {
 		t.Fatalf("bouton titre actif avant révélation : %q", key)
 	}
-	if _, content := app.resolveTooltip(640, 325); !content.Empty {
+	if _, content := app.resolveTooltip(640, 345); !content.Empty {
 		t.Errorf("infobulle de bouton titre interdite avant 100%% de visibilité : %+v", content)
 	}
 
 	// Après les 4 flips (config révélée), l'infobulle du bouton ADVENTURE apparaît.
 	ts.SetButtonsRevealed(true)
-	if _, content := app.resolveTooltip(640, 325); content.Empty ||
+	if _, content := app.resolveTooltip(640, 345); content.Empty ||
 		content.Title != i18n.T("tooltip.menu.start.title") {
 		t.Errorf("infobulle du bouton start attendue après révélation : %+v", content)
 	}
