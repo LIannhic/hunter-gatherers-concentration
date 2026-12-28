@@ -307,7 +307,7 @@ Les créatures avec déclencheurs `OnReveal`, `OnEcho`, `Proximity` ne réagisse
 ### Système de Portail Portable
 
 Le portail portable permet au joueur de s'extraire rapidement du plan actif.
-- **Déploiement automatique** : Un simple clic sur le portail dans l'inventaire le déploie immédiatement sur la zone 3x3 **la moins coûteuse** de la grille courante (aucune entité ni obstruction si possible), sans choisir de case, et lance le timer d'extraction de 5 s. Cible toutes les grilles (zone de départ, d'arrivée, et zones intermédiaires).
+- **Déploiement automatique** : Le portail se déploie sur la zone 3x3 **la moins coûteuse** de la grille courante (aucune entité ni obstruction si possible), sans choisir de case, et lance le timer d'extraction de 5 s. Avec du mana, il faut **sélectionner puis activer** le butin dans l'inventaire (comme les autres butins) ; à **mana zéro**, le déploiement se déclenche automatiquement sans clic. Cible toutes les grilles (zone de départ, d'arrivée, et zones intermédiaires).
 - **Déclenchement à mana zéro (Aventure)** : dès que la jauge de mana tombe à zéro (plus aucune paire réalisable) et qu'un portail portable est en inventaire, `Application.autoDeployPortablePortalOnZeroMana()` le déploie automatiquement sur la zone la moins coûteuse et lance l'extraction (Fuite), sans attendre de clic.
 - **Effet Séisme** : Lors de l'activation, toutes les entités présentes dans la zone 3x3 (9 cases) sont immédiatement supprimées pour libérer l'espace.
 - **Pénalités** : Uniquement si la zone retenue contient des entités ou obstructions : **5 dégâts** (Rêve Brisé) + **Taxe Butin 50%** (perte aléatoire de la moitié de l'inventaire). Une zone vide ne coûte ni vie ni butin.
@@ -316,14 +316,14 @@ Le portail portable permet au joueur de s'extraire rapidement du plan actif.
 
 ### Boutons d'action réactifs du Playmat
 
-Quatre boutons fixes occupent les coins du Playmat. Leur accessibilité est purement réactive :
+Trois à quatre boutons fixes occupent les coins du Playmat (`MERGE` n'est pas affiché tant que son déblocage par victoires n'est pas atteint). Leur accessibilité est purement réactive ; tous les **boutons actifs** du jeu (y compris `M`, `F/W` et les boutons de fermeture) conservent leurs couleurs au repos et prennent la même palette au survol (fond `{60,60,90}`, bordure or `{255,220,100}`) ; un bouton inactif ne change jamais de couleur. Le bouton `F/W`, replacé **en haut à droite**, et la touche **F11** sont disponibles sur tous les écrans (titre, profils, tutoriel, jeu), avec infobulles pour `M` et `F/W`. Les touches `H`, `I`, `L`, `T` et `F12` ouvrent/ferment leur fenêtre et permettent de passer d'une fenêtre à l'autre ; ces fenêtres ont le même fond sombre que `T`, mettent le temps en pause et bloquent toute interaction avec le plateau (pas de survol ni de liseré sur les tuiles, pas de survol sur `M`/`F/W`, pas de sélection de tuile ; un clic à l'extérieur ferme seulement la fenêtre, sans déclencher d'interaction avec la tuile située dessous) :
 
 | Bouton | Position | Comportement |
 |--------|----------|--------------|
 | **MATCH** | Haut-gauche | Capture la paire. Donne du butin (Loot). Actif quand 2+ tuiles retournées. |
 | **SKIP** | Haut-droite | Referme les tuiles et consomme le tour. Actif uniquement quand 2+ tuiles sont retournées. |
 | **TURN** | Bas-gauche | Force la fin du tour. **Désactivé** quand 2+ tuiles sont retournées (le joueur doit choisir entre MATCH/MERGE/SKIP). Toujours actif sinon. |
-| **MERGE** | Bas-droite | Fusionne la paire en une version plus forte (Niveau +1). Se recache. Actif quand 2+ tuiles retournées. |
+| **MERGE** | Bas-droite | Fusionne la paire en une version plus forte (Niveau +1). Se recache. Masqué tant que la fusion n'est pas débloquée (3 victoires Aventure), sinon actif quand 2+ tuiles retournées. |
 
 **Cas particulier — piège isolé** : si et seulement si **une seule tuile révélée** est un piège, les positions **MATCH** et **MERGE** deviennent toutes deux **RETIRER** (*TAKE OFF* en anglais), avec le bouton logique `BtnTakeOff`, un coût de **3 mana + 1 sanité** et une infobulle dédiée (rôle + coût, sans risque). Le clic sur l'un de ces boutons, ou un second clic sur la tuile piège, retire l'entité et clôt le tour.
 
@@ -768,6 +768,7 @@ Distincte des parties jouées, la configuration générale conserve les préfér
 - **Sélection de profil** : cliquer sur un cadre de profil active cet emplacement sans lancer de partie. Le bouton `LANCER` (centré dans sa zone) lance une partie sur cet emplacement ; lorsqu'un autre emplacement est choisi depuis ce bouton, il devient également la sélection persistante. Le choix est enregistré dans `config.json` / `LocalStorage` et restauré au démarrage.
 - **Première utilisation d'un emplacement** : `LANCER` sur un emplacement vide demande d'abord la difficulté, puis crée la partie avec cette difficulté. L'Arcade reste isolée des profils Aventure et ne crée/modifie pas la difficulté d'un emplacement vide.
 - **Aventure depuis l'écran titre** : le bouton principal Aventure utilise l'emplacement sélectionné (et non automatiquement le dernier emplacement modifié).
+- **Progression du joueur** : une victoire ou une fuite cumule l'XP de la partie au total et conserve le niveau du joueur dans son emplacement ; un abandon ou une défaite annule l'XP et les niveaux gagnés pendant la partie tout en conservant l'XP totale antérieure. Seule l'XP gagnée durant la partie est affichée dans le portrait (avec le niveau), l'XP totale sert au passage des niveaux ; Game Jolt reçoit l'XP de la partie. À chaque lancement, les jauges de vie, mana et santé mentale sont remises à leur maximum.
 - **Bouton MERGE** : l'action n'est affichée que lorsque son mécanisme est débloqué par la condition de victoire configurée.
 - **Indépendance** : La suppression des sauvegardes de partie ne réinitialise pas la configuration générale, et inversement.
 
