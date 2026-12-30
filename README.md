@@ -45,6 +45,8 @@ Le monde est généré au démarrage de chaque partie (pas au lancement de l'app
 - **Zone de départ et d'arrivée** : Toujours 6×6 pour accueillir les portails, quel que soit le niveau.
 - **Progression du départ vers l'arrivée** : Sur le chemin principal, la taille des grilles augmente avec la position dans le parcours.
 - **Aucune impasse** sur la zone de fin.
+- **Taille des impasses** : les impasses suivent la même progression croissante vers la zone de fin que le chemin principal. Une impasse accessible depuis la zone de commencement a toujours la **taille minimale** de la difficulté ; sinon elle reprend la taille de sa zone parente (`addDeadEnds`).
+- **Garde-fou d'extension** : l'extension du chemin principal est strictement bornée par `min(niveau du joueur, victoires Aventure)` (clampée à `0` si négatif), avec un plafond de 40 zones pour tenir compte de la taille variable des grilles (`3×3` à `6×6`), des 1 à 2 impasses et de la saturation de la minimap `9×9`. L'instantané de début de run (`captureRunStart`) est pris avant la génération pour éviter qu'un niveau résiduel ne fausse ce minimum.
 
 #### Tailles de grilles par difficulté
 
@@ -52,7 +54,7 @@ Le monde est généré au démarrage de chaque partie (pas au lancement de l'app
 |------------|---------------------------------------|
 | Easy | 3×3, 3×4, 4×3, 4×4 |
 | Normal | 3×4, 4×3, 4×4, 4×5, 5×4 |
-| Hard | 5×5, 5×6, 6×5, 6×6 |
+| Hard | 4×5, 5×4, 5×5, 5×6, 6×5, 6×6 |
 | Insane | 6×6 uniquement |
 
 ### Séquence des structures (Dolmen / Obélisque)
@@ -65,7 +67,7 @@ Dans la zone de départ (dolmens) et la zone de fin (obélisques), une mécaniqu
 - MATCH / MERGE → **CAST** (valider la séquence)
 - SKIP / TURN → **ABORT** (annuler)
 
-Si le joueur réussit à reproduire la séquence des dolmens à l'identique (même ordre des positions, mêmes sens de bascule), il remporte **500 XP** et les obélisques sont bloqués. En cas d'échec, un coût en mana croissant (20 + 10 par tentative) est appliqué et les obélisques sont ré-révélés face visible pour une nouvelle tentative.
+Si le joueur réussit à reproduire la séquence des dolmens à l'identique (même ordre des positions, mêmes sens de bascule), il remporte **500 XP** et les obélisques sont bloqués. **Exception explicite** à la règle « seuls les appairages et les fusions rapportent de l'XP » : cette récompense d'énigme reste créditée via `Player.GainExperience` (elle compte dans `RunExperience`, donc dans le score de fin, et dans l'XP conservée selon l'issue). En cas d'échec, un coût en mana croissant (20 + 10 par tentative) est appliqué et les obélisques sont ré-révélés face visible pour une nouvelle tentative.
 
 Les structures dolmen et obélisque ne sont jamais affectées par la fermeture automatique des tuiles en fin de tour.
 
@@ -271,15 +273,15 @@ Pour rompre le rythme classique du Memory et simuler l'urgence de la survie en p
 
 La difficulté détermine le seuil d'attaque par révélation :
 
-| Difficulté | Timer | Max Révélations Sûres | Attaque à la | Multiplicateur Agressivité |
-|------------|-------|----------------------|--------------|----------------------------|
-| **Easy**   | 15s   | 3                    | 4e           | 0.5x (inactif)             |
-| **Normal** | 10s   | 2                    | 3e           | 1.0x (inactif)             |
-| **Hard**   | 5s    | 1                    | 2e           | 1.5x (inactif)             |
-| **Insane** | 5s    | 0 (attaque immédiate)| 1re          | 2.0x (inactif)             |
+| Difficulté | Timer | Max Révélations Sûres | Attaque à la | Coût Mana / paire | XP de base / paire |
+|------------|-------|----------------------|--------------|-------------------|--------------------|
+| **Easy**   | 15s   | 3                    | 4e           | 3                 | 1                  |
+| **Normal** | 10s   | 2                    | 3e           | 2                 | 2                  |
+| **Hard**   | 5s    | 1                    | 2e           | 1                 | 3                  |
+| **Insane** | 5s    | 0 (attaque immédiate)| 1re          | 1                 | 3                  |
 
 - **Max Révélations Sûres** : Nombre de révélations sûres par tuile créature avant d'atteindre 100 % d'agressivité (formule : `100 / (MaxSafeReveals + 1)` par révélation manuelle de cette entité).
-- **Multiplicateur Agressivité** (`AggressionMult`) : utilisé par `AggressionSystem` dans la variante `brave` pour accentuer la base et les facteurs selon la difficulté ; non appliqué par `RevealAttackSystem` dans `fair`.
+- **Infobulles** : l'infobulle de choix de difficulté affiche désormais le **coût en mana par paire** (au lieu du multiplicateur d'agressivité `AggressionMult`, conservé en interne pour la variante `brave`) ; les infobulles des boutons contextuels utilisent le même `PairManaCost` pour MATCH.
 
 ### Gestion du Temps (Time Scaling)
 
@@ -315,9 +317,10 @@ Le portail portable permet au joueur de s'extraire rapidement du plan actif.
 - **Déploiement automatique** : Le portail se déploie sur la zone 3x3 **la moins coûteuse** de la grille courante (aucune entité ni obstruction si possible), sans choisir de case, et lance le timer d'extraction de 5 s. Avec du mana, il faut **sélectionner puis activer** le butin dans l'inventaire (comme les autres butins) ; à **mana zéro**, le déploiement se déclenche automatiquement sans clic. Cible toutes les grilles (zone de départ, d'arrivée, et zones intermédiaires).
 - **Déclenchement à mana zéro (Aventure)** : dès que la jauge de mana tombe à zéro (plus aucune paire réalisable) et qu'un portail portable est en inventaire, `Application.autoDeployPortablePortalOnZeroMana()` le déploie automatiquement sur la zone la moins coûteuse et lance l'extraction (Fuite), sans attendre de clic.
 - **Effet Séisme** : Lors de l'activation, toutes les entités présentes dans la zone 3x3 (9 cases) sont immédiatement supprimées pour libérer l'espace.
-- **Pénalités** : Uniquement si la zone retenue contient des entités ou obstructions : **5 dégâts** (Rêve Brisé) + **Taxe Butin 50%** (perte aléatoire de la moitié de l'inventaire). Une zone vide ne coûte ni vie ni butin.
+- **Pénalités** : Uniquement si la zone retenue contient des entités ou obstructions : **5 dégâts** (Rêve Brisé) + **Taxe Butin 50%** (perte aléatoire de la moitié de l'inventaire, appliquée au déploiement). Une zone vide ne coûte ni vie ni butin.
+- **À la clôture (Fuite)** : indépendamment de la taxe butin, l'**XP conservée pour la sauvegarde** est divisée par 2 (`floor(RunExperience / 2)`, sans butin) ; le **score de fin de run** conserve l'intégralité de `RunExperience` plus la valeur des butins restants.
 - **Feedback Visuel** : Un shader de type **Vortex** crée un tourbillon de distorsion centré sur le portail pendant toute la durée de l'extraction (5 secondes). Le déploiement étant automatique sur la zone la moins coûteuse, les pénalités sont évitées dès qu'une zone 3x3 vide existe.
-- **Extraction** : Une fois déployé, un compte à rebours de 5 secondes se lance avant la victoire.
+- **Extraction** : Une fois déployé, un compte à rebours de 5 secondes se lance avant l'issue « Fuite ». Une **fenêtre de fin orange** dédiée s'affiche alors (titre « ÉVASION PAR PORTAIL ! », rappel de la taxe butin et de l'XP conservée ÷ 2, score de fin, boutons REJOUER / MENU), distincte de la fenêtre verte de Victoire et de l'écran rouge de Game Over.
 
 ### Boutons d'action réactifs du Playmat
 
@@ -367,55 +370,101 @@ Le système de progression immédiate sur le plateau repose sur le choix du joue
     - **Résultat** : Une tuile est absorbée, l'autre devient une version **Cumulée** supérieure (Niveau max 2).
     - **Conséquence** : Termine le tour et referme toutes les tuiles.
 - **MATCH** : Capture une paire identique de même niveau.
-    - **Coût** : 1 mana + 1 sanité.
+    - **Coût** : `{Easy: 3, Normal/Arcade: 2, Hard/Insane: 1}` mana + 1 sanité.
     - **Résultat** : Les deux tuiles sont supprimées et transformées en **Butin** (Loot).
-    - **Gain de Score** : Chaque match rapporte **10 XP** au score total.
+    - **Gain d'XP** : `XP de base de la difficulté × comboCount`, avec base `{Easy: 1, Normal/Arcade: 2, Hard/Insane: 3}`. La fusion suit la même règle, sans bonus lié au niveau de cumul.
     - **Scaling** : Un match de haut niveau produit un butin de plus grande valeur.
 - **Révélation** : Retourner une tuile cumulée (Niv.1+) consomme du Mana égal à son niveau.
 
 ### Système de Score, Butin et Game Jolt
 
-La progression du joueur est quantifiée par l'expérience (XP) acquise. À chaque fin de partie — **Victoire, Défaite, Fuite ou Abandon** (retour au menu) — une **Valeur Totale** est calculée et soumise une seule fois aux classements.
+La progression du joueur est quantifiée par l'expérience (XP) acquise. À chaque fin de partie — **Victoire, Défaite (Mort), Fuite ou Abandon** (retour au menu) — deux grandeurs distinctes sont calculées :
 
-- **Expérience en jeu** : +10 XP par association réussie.
-- **Bonus Combo** : Points additionnels accordés pour les chaînes d'associations (GOOD!, NICE!, GREAT!...).
+#### 1. Score de fin de run (`FinalScore`)
+Utilisé par Game Jolt, `drawGameOver()` et `renderVictoryWindow()` via l'unique source `internal/usecase/score.go` :
+**`FinalScore = RunExperience (intacte, non divisée) + Σ LootValue(butins restants)`** (ressources et créatures).
+
+- **Expérience en jeu** : `base(difficulté) × comboCount` par appairage ou fusion ; base `{Easy: 1, Normal/Arcade: 2, Hard/Insane: 3}`. L'énigme des obélisques ajoute `+500 XP` (exception documentée plus haut). `Player.GainExperience` est le seul point d'entrée de gain d'XP.
+- **Paliers de niveau** : `25*level² + 75*level` → `100, 250, 450, 700, 1000, 1350` (boucle `for` : un gros gain peut déclencher plusieurs montées). Chaque `LevelUp()` donne `+10` PV max, `+10` Mana max, `MaxSanity` inchangée (`100`), et restaure `+5` PV, `+5` Mana, `+5` Santé mentale (clampée à `MaxSanity`).
 - **Valeur du Butin** : Le butin sécurisé dans l'inventaire est converti selon son niveau de cumul :
-    - **Niveau 0** : 100 XP
-    - **Niveau 1** : 250 XP
-    - **Niveau 2** : 500 XP
-    - **Niveau 3** : 1000 XP
-    - *Formule : `2^level * 100 + (2^(level-1) * 100 / 2)` pour level > 0.*
-- **Valeur Totale** : Somme de l'XP accumulée + Valeur du butin. C'est ce score global qui est affiché et transmis.
+    - **Niveau 0** : 10 XP
+    - **Niveau 1** : 25 XP
+    - **Niveau 2** : 50 XP
+    - **Niveau 3** : 100 XP
+    - *Formule : `(2^level * 100 + (2^(level-1) * 100 / 2)) / 10`, soit `2^level * 10 + 2^(level-1) * 5` pour level > 0.*
+- Sur **Fuite**, la **Taxe Butin 50%** du portail portable réduit déjà l'inventaire au déploiement ; `RunExperience` reste intacte dans le score. Sur **Mort**, `RunExperience` reste intacte et le score vaut `RunExperience + Σ LootValue(inventaire restant)`.
+
+#### 2. XP conservée / sauvegardée (`RetainedRunExperience`, sans butin)
+Contribution de `RunExperience` ajoutée à la progression persistée (`TotalExperience`, niveau, maxima) et au cumul inter-runs `Meta.LastScore` / `Meta.MaxScore` :
+
+| Issue | XP conservée | Effet sur `Meta.LastScore` / `MaxScore` (`TotalExperience`) |
+|---|---|---|
+| Victoire | `RunExperience` | cumul de l'XP complète de la run |
+| Fuite (portail portable) | `floor(RunExperience / 2)` | cumul de la moitié de l'XP ; profil sauvegardé |
+| Abandon | `0` | cumul antérieur inchangé |
+| Mort (Défaite) | `0` | cumul antérieur inchangé |
+
+Ces deux grandeurs sont volontairement distinctes : `Meta.LastScore` / `Meta.MaxScore` (affichés dans le menu des profils) sont un **cumul inter-runs sans butin**, tandis que le score de fin inclut l'XP complète et le butin. `applyRetainedExperienceOnce()` est appliqué une seule fois par run, avant les sauvegardes, sans modifier `RunExperience`.
+
 - **Game Jolt (Social)** : Intégration automatique des sessions et des scores lorsque le jeu est hébergé sur Game Jolt. Deux tableaux distincts sont utilisés :
     - **Table "Main"** (ID `1094189`) : Pour les expéditions standards.
     - **Table "Arcade"** (ID `1097407`, anciennement "Playtest") : Pour le mode Arcade.
-  Le score est soumis **dans tous les cas de fin** (une seule fois par partie, protégé contre les courses entre chemins de fin) avec le format `"<XP> XP | <Difficulté> | <Issue>"` (ex. `"1234 XP | Normal | Victoire"`). La difficulté vaut `Arcade`, `Easy`, `Normal`, `Hard` ou `Insane` ; l'issue vaut `Victoire` (portail de la zone de fin), `Fuite` (extraction via le **butin portail portable**, `OnEscape`), `Défaite` ou `Abandon` ; une défaite ou un abandon survenant après déploiement du butin portable est également qualifié de `Fuite`. Le champ numérique `sort` reste la valeur totale ; `ScoreAdd` est suivi de `SessionClose()` même en cas d'erreur, avec une attente bornée (2 s) lors du retour au menu.
+  Le score est soumis **dans tous les cas de fin** (une seule fois par partie, protégé contre les courses entre chemins de fin) avec le format `"<XP> XP | <Difficulté> | <Issue>"` (≤ 50 caractères, ex. `"1234 XP | Normal | Victoire"`). La difficulté vaut `Arcade`, `Easy`, `Normal`, `Hard` ou `Insane` ; l'issue vaut `Victoire` (portail de la zone de fin), `Fuite` (extraction via le **butin portail portable**, `OnEscape`), `Défaite` ou `Abandon` ; une défaite ou un abandon survenant après déploiement du butin portable est également qualifié de `Fuite`. Le champ numérique `sort` reste la valeur totale ; `ScoreAdd` est suivi de `SessionClose()` même en cas d'erreur, avec une attente bornée (2 s) lors du retour au menu.
 - **Anti-Triche (Anti-Cheat)** :
     - L'utilisation de touches de debug (`B`, `F5-F10`, `C`), de boutons d'apparition de la console F12 ou de navigation rapide (`1-0`) active le flag de triche. `S` est réservé à la navigation Sud et n'active pas le flag.
-    - Si la triche est détectée : la mention **"(triche détectée)"** apparaît en fin de partie et le score soumis à Game Jolt est forcé à **0 XP**.
+    - Si la triche est détectée : la mention **"(triche détectée)"** apparaît en fin de partie et le score soumis à Game Jolt est forcé à **0 XP** avec le suffixe `" (triche)"` (pour respecter la limite de 50 caractères).
     - Le flag est réinitialisé à chaque nouvelle partie.
 
 ### Système de Combo (Juicy Combo)
 
-Les associations consécutives déclenchent un système de combo qui récompense la précision et la mémoire. Le combo incrémente à chaque match réussi et se réinitialise en cas d'erreur. Une paire de tuiles piège ne l'incrémente pas et ne le réinitialise pas : le compteur reste à son niveau actuel, sans bonus. En revanche, le bouton **RETIRER / TAKE OFF** (retrait d'une seule tuile piège) **brise le combo**.
+Les associations consécutives déclenchent un système de combo qui récompense la précision et la mémoire. Le combo incrémente à chaque match ou fusion réussi et se réinitialise en cas d'erreur. Une paire de tuiles piège ne l'incrémente pas et ne le réinitialise pas : le compteur reste à son niveau actuel, sans bonus. En revanche, le bouton **RETIRER / TAKE OFF** (retrait d'une seule tuile piège) **brise le combo**.
 
 #### Messages et Progression
 
-| Combo Count | Message | Score Bonus |
-|-------------|---------|-------------|
-| 1 | GOOD! | 5 XP |
-| 2 | NICE! | 10 XP |
-| 3 | GREAT! | 15 XP |
-| 4 | SUPER! | 20 XP |
-| 5 | AWESOME! | 25 XP |
-| 6 | EXCELLENT! | 30 XP |
-| 7 | MARVELOUS! | 35 XP |
-| 8 | INCREDIBLE! | 40 XP |
-| 9 | UNSTOPPABLE! | 45 XP |
-| 10+ | GODLIKE!!! | 50 XP |
+| Combo Count | Message | Multiplicateur d'XP |
+|-------------|---------|---------------------|
+| 1 | GOOD! | `base × 1` |
+| 2 | NICE! | `base × 2` |
+| 3 | GREAT! | `base × 3` |
+| 4 | SUPER! | `base × 4` |
+| 5 | AWESOME! | `base × 5` |
+| 6 | EXCELLENT! | `base × 6` |
+| 7 | MARVELOUS! | `base × 7` |
+| 8 | INCREDIBLE! | `base × 8` |
+| 9 | UNSTOPPABLE! | `base × 9` |
+| 10+ | GODLIKE!!! | `base × comboCount` |
 
-- **Synergie** : Si le match implique plusieurs types d'association, le message est toujours `"SYNERGY!"` avec +50 XP bonus supplémentaires.
-- **Merge** : La fusion publie `"MERGE!"` sans incrémenter le combo (score fixe : 10 XP).
+- **Base** : `1` (Easy), `2` (Normal/Arcade), `3` (Hard/Insane) XP par paire.
+- **Synergie d'association** : Si le match implique plusieurs types d'association, le message est `"SYNERGY!"` (juiciness accrue), **sans bonus XP supplémentaire**.
+- **Fusion** : la fusion suit exactement la même règle de combo, d'XP et de message juicy que l'appairage (`getJuicyMessage`), sans bonus lié au niveau de cumul ni libellé figé `"MERGE!"`.
+
+#### Synergie d'orientation des tuiles (N, S, E, O)
+
+Les orientations `entity.GetOrientation()` et la **parité « dos / envers »** `entity.IsMirrored()` (booléen `BaseEntity.Mirrored`, basculé uniquement par les flips sur parcelle plate) des deux tuiles sont capturées **avant** `RemoveEntity()` (créatures et ressources) et transportées dans `TileMatched` / `TileMerged` (`orientation`, `other_orientation`, `mirrored`, `other_mirrored`). `entity.ClassifyOrientations` applique une priorité déterministe :
+1. **Opposée** (`N/S`, `S/N`, `E/O`, `O/E`) ;
+2. **Identique** (toutes égales et dans `{N,S,E,O}`) ;
+3. **Perpendiculaire** (axes croisés) ;
+4. **Autre** (diagonale D4 hors `{N,S,E,O}` ou payload absent).
+
+| Difficulté | Identique | Opposée | Autre |
+|------------|-----------|---------|-------|
+| Easy | `+2` | `+1` | `+1` |
+| Normal / Arcade | `+2` | `+1` | `+1` |
+| Hard / Insane | `+2` | `-1` (plancher `0`) | `+1` |
+
+`comboCount` reste un entier avec plancher strict `max(0, comboCount + delta)` ; l'XP gagnée vaut ensuite `base × comboCount`. Pour `Identique` et `Opposée`, un événement `OrientationSynergy` est émis **avant** la mise à jour du combo et le calcul de l'XP : le libellé s'affiche de façon **éphémère** (~60 frames) à la **même hauteur** que la zone combo, puis s'efface seul. Le message de combo (mot juicy et `xN` espacés, ex. `EXCELLENT!  x6`) reste **persistant** tant que le combo est actif et réapparaît dès l'expiration de la synergie ; `Perpendiculaire` / `Autre` n'affichent rien. Le tout est rendu dans un tampon clippé strictement aux bornes de `ComboZone`.
+
+**Parité / miroir (affichage uniquement)** : l'axe de référence est le cap de la **première tuile A** (`N/S` vertical, `E/O` horizontal) ; `BaseEntity.Mirrored` est **basculé à chaque retournement sur parcelle plate (`SlopeFlat`)** (caché↔révélé, joueur ou système) — l'orientation est conservée mais la tuile passe sous un dos, ce qui produit les libellés `REFLET` / `REFLET OPPOSÉ` aux transformations suivantes. Les flips sur parcelles pentues ne modifient pas ce booléen (`entity.IsMirrored(Transform)` reste un simple helper passif de parité géométrique D4).
+
+| Parité `(aFlipped, bFlipped)` | Relation | Axe `N/S` | Axe `E/O` |
+|---|---|---|---|
+| Identique (`==`, XNOR) | Identique / Opposée | `MÊME CAP` / `OPPOSÉ` | `MÊME CAP` / `OPPOSÉ` |
+| Inversée (`!=`, XOR) | Identique | `REFLET` | `REFLET OPPOSÉ` |
+| Inversée (`!=`, XOR) | Opposée | `REFLET OPPOSÉ` | `REFLET` |
+
+La parité n'entre ni dans `Engine.strategies` / `TryAssociate` / `SYNERGIE !`, ni dans le delta ou l'XP.
+
+> **Séparation XP en jeu vs Score de fin** : ces deltas et `base × comboCount` pilotent l'**XP gagnée en cours de run** (`RunExperience`, progression/niveaux). Le **score de fin de run** reste `RunExperience` intacte + `Σ LootValue` des butins restants (moitié des butins perdus sur portail portable), et l'**XP conservée/sauvegardée** reste Victoire `×1`, Fuite `floor(×0.5)`, Abandon/Mort `0` (sans butin). L'exception obélisque `+500 XP` est inchangée.
 
 #### Niveaux de Juiciness (1-5)
 
@@ -773,7 +822,7 @@ Distincte des parties jouées, la configuration générale conserve les préfér
 - **Sélection de profil** : cliquer sur un cadre de profil active cet emplacement sans lancer de partie. Le bouton `LANCER` (centré dans sa zone) lance une partie sur cet emplacement ; lorsqu'un autre emplacement est choisi depuis ce bouton, il devient également la sélection persistante. Le choix est enregistré dans `config.json` / `LocalStorage` et restauré au démarrage.
 - **Première utilisation d'un emplacement** : `LANCER` sur un emplacement vide demande d'abord la difficulté, puis crée la partie avec cette difficulté. L'Arcade reste isolée des profils Aventure et ne crée/modifie pas la difficulté d'un emplacement vide.
 - **Aventure depuis l'écran titre** : le bouton principal Aventure utilise l'emplacement sélectionné (et non automatiquement le dernier emplacement modifié).
-- **Progression du joueur** : une victoire ou une fuite cumule l'XP de la partie au total et conserve le niveau du joueur dans son emplacement ; un abandon ou une défaite annule l'XP et les niveaux gagnés pendant la partie tout en conservant l'XP totale antérieure. Seule l'XP gagnée durant la partie est affichée dans le portrait (avec le niveau), l'XP totale sert au passage des niveaux ; Game Jolt reçoit l'XP de la partie. À chaque lancement, les jauges de vie, mana et santé mentale sont remises à leur maximum.
+- **Progression du joueur** : l'XP conservée pour la sauvegarde suit l'issue (`Victoire: RunExperience`, `Fuite: floor(RunExperience/2)`, `Abandon/Mort: 0`, sans butin) ; le niveau et `TotalExperience` sont ajustés en conséquence. Seules l'XP gagnée durant la run (`RunExperience`) et le niveau sont affichés dans le portrait ; le score de fin (Game Jolt, écrans) conserve `RunExperience` intacte + valeur des butins restants. À chaque lancement, les jauges de vie, mana et santé mentale sont remises à leur maximum.
 - **Bouton MERGE** : l'action n'est affichée que lorsque son mécanisme est débloqué par la condition de victoire configurée.
 - **Indépendance** : La suppression des sauvegardes de partie ne réinitialise pas la configuration générale, et inversement.
 

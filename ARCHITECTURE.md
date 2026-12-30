@@ -97,7 +97,7 @@ Le domaine utilise une architecture **Entity-Component-System (ECS)** amélioré
   - **Transformation D4 Unifiée** : Les UVs des tuiles (face et dos) sont transformés par la D4 de l'entité, y compris pour les créatures et ressources. Les croix et silhouettes suivent la rotation/miroir. Le dos utilise un miroir horizontal supplémentaire (`1.0 - u`).
   - **Cumul (Merge)** : Les entités peuvent être fusionnées pour augmenter leur `CumulationLevel` (0 à 2+). Cela influence les règles de match et le rendu (échelle x1.15 par niveau + liseré « octogone + pointes » coloré si révélé, dessiné via `cumul_border.go` sur la géométrie transformée de la face, commun au plateau et à l'inventaire). Le fond `Bg` de la palette de l'entité remplit l'intérieur du liseré (`drawCumulFill`, silhouette transparente par-dessus) et les cadres d'icônes des boutons d'action reprennent la même forme selon le niveau (`drawCumulButtonFrame`), la couleur restant celle du bouton. Pour le WASM, les liserés, cadres et pastilles sont **pré-rendus une seule fois au démarrage** (`assets.GenerateCumulBorderSprite` / `GenerateCumulButtonFrameSprite` / `GenerateBehaviorDotSprite` / `GenerateStageBadgeSprite`, mis en cache via `GetCumulBorderSprite` / `GetCumulFrameSprite` / `GetBehaviorDotSprite` / `GetStageBadgeSprite`) : 1 `DrawTriangles` ou `DrawImage` par élément au lieu de dizaines de `vector.StrokeLine` par frame. Les rectangles du HUD utilisent un pixel blanc 1×1 pré-alloué (`HUD.fillRect` / `strokeRect`) et les effets d'action utilisent un `xorshift64*` local (`actionbuttons/xorshift.go`) plutôt que `math/rand`.
   - **Anti-Cheat** : Le `World` possède un flag `IsCheated` activé par l'usage de commandes de debug/navigation rapide, invalidant les scores Game Jolt (soumission de 0 XP).
-  - **Soumission Game Jolt** : `Application.submitScoreAndCloseSession(outcome)` est appelée sur toutes les fins (Victoire, Défaite, Fuite, Abandon via `ReturnToMenu`), avec `scoreMu` / `scoreSubmitted` / `escapeUsed` / `scoreDone` pour garantir une soumission unique et sans course. `calculateFinalScore()` base le score sur `Player.Stats.RunExperience` (XP de la partie) + valeur du butin ; `formatGameJoltScore()` produit `"<XP> XP | <Difficulté> | <Issue>"` (≤ 50 caractères), avec `Victoire` pour le portail de la zone de fin (`OnVictory`) et `Fuite` pour l'extraction via le butin portail portable (`OnEscape`, timer 5 s ou `END GAME`) ; `sort` reste le score numérique ; `ScoreAdd` puis `SessionClose()` s'enchaînent dans une goroutine, avec attente bornée à 2 s au retour au menu. `client.go` reste inchangé.
+  - **Soumission Game Jolt** : `Application.submitScoreAndCloseSession(outcome)` est appelée sur toutes les fins (Victoire, Défaite, Fuite, Abandon via `ReturnToMenu`), avec `scoreMu` / `scoreSubmitted` / `escapeUsed` / `scoreDone` pour garantir une soumission unique et sans course. `calculateFinalScore()` délègue à `usecase.FinalScore(RunExperience, items)` : `RunExperience` **intacte** + valeur des butins restants (`LootValue` divisée par 10 : `10/25/50/100…` selon le cumul ; source unique aussi utilisée par `drawGameOver()`, `renderVictoryWindow()` et `renderEscapeWindow()`). `OnEscape` affiche une fenêtre de fin orange dédiée (`HUD.ShowEscape()` / `renderEscapeWindow`), distincte de la victoire verte et du Game Over rouge. `formatGameJoltScore()` produit `"<XP> XP | <Difficulté> | <Issue>"` (+ `" (triche)"` si triche, ≤ 50 caractères), avec `Victoire` pour le portail de la zone de fin (`OnVictory`) et `Fuite` pour l'extraction via le butin portail portable (`OnEscape`, timer 5 s ou `END GAME`) ; `sort` reste le score numérique ; `ScoreAdd` puis `SessionClose()` s'enchaînent dans une goroutine, avec attente bornée à 2 s au retour au menu. `client.go` reste inchangé.
 
 - **Systems** : Mettent à jour l'état du monde via l'**Engine** (`engine.go`).
   - **Engine** : Chef d'orchestre du domaine. Il sépare la logique en trois cycles :
@@ -142,10 +142,11 @@ Le domaine utilise une architecture **Entity-Component-System (ECS)** amélioré
 - **World.ActiveAnimationCount** : Compteur d'animations actives (flip, slide, attack). Incrémenté par `AnimationStarted`, décrémenté par `AnimationEnded` (handlers dans `BoardRenderer.SubscribeToEvents`).
 
 - **Suivi de Progression et Score** :
-  - `TotalExperience` : Cumul de l'expérience acquise entre les parties (utilisée en cours de jeu pour le passage des niveaux) ; non affichée au joueur.
-  - `RunExperience` : XP gagnée durant la partie en cours ; seule XP affichée dans le portrait et transmise à Game Jolt (avec la valeur du butin). Cumulée dans `TotalExperience` sur Victoire/Fuite, annulée sur Abandon/Défaite via `Application.discardRunExperience()` (instantané `runStartStats`).
-  - `TotalComboBonus` : Somme spécifique des points gagnés via le système de combo.
-  - `Experience` : XP relative au niveau actuel, utilisée pour le système de Level-up.
+  - `TotalExperience` : Cumul de l'expérience acquise entre les parties (sert au passage des niveaux) ; non affichée au joueur. C'est aussi la base de `Meta.LastScore` / `Meta.MaxScore` (cumul inter-runs **sans butin**), distinct du score de fin de run.
+  - `RunExperience` : XP gagnée durant la partie en cours ; seule XP affichée dans le portrait et conservée **intacte** dans `FinalScore` (avec la valeur des butins restants). La part créditée à `TotalExperience` à la clôture est calculée séparément par `usecase.RetainedRunExperience` : Victoire `RunExperience`, Fuite `floor(RunExperience/2)`, Abandon/Mort `0`. `Application.applyRetainedExperienceOnce()` l'applique une seule fois par run via `Player.ApplyPersistentExperience()` (sans toucher `RunExperience`), avant les sauvegardes ; `discardRunExperience()` restaure la progression persistée depuis `runStartStats` (avec `maxSanity`) sans vider `RunExperience`.
+  - `TotalComboBonus` : Somme spécifique des points gagnés via le système de combo (informatif, déjà inclus dans `RunExperience`).
+  - `Experience` : XP relative au palier courant (`25*level² + 75*level` → `100, 250, 450, 700, 1000, 1350`), boucle `for` dans `GainExperience` ; `LevelUp()` donne `+10` PV max, `+10` Mana max, `MaxSanity` inchangée, et restaure `+5` PV / `+5` Mana / `+5` Santé mentale.
+  - **XP / Combo** : `base(difficulté) × comboCount` par appairage (hors pièges) ou fusion, base `{Easy: 1, Normal/Arcade: 2, Hard/Insane: 3}` ; `ComboSystem` est le seul émetteur d'XP de paires, `Player.GainExperience` le seul mutateur (exception explicite : `+500 XP` pour l'énigme de l'obélisque).
 
 - **Mode Arcade** :
   - `IsArcade bool` : Indique si la partie est en mode Arcade (grille unique BiomeDefault, pas de navigation).
@@ -221,7 +222,7 @@ if revealCmd.CanExecute() {
     - Le menu profil active un emplacement depuis tout le cadre sans lancer de partie; le bouton `LANCER`, centré horizontalement et verticalement dans sa zone, lance une partie sur cet emplacement et le persiste comme sélection active.
     - Sur un emplacement sans sauvegarde, `LANCER` retourne l'action de création et ouvre la sélection de difficulté avant le démarrage. Une partie Arcade ne crée pas de sauvegarde Aventure et ne persiste pas une difficulté dans l'emplacement sélectionné.
     - Le bouton principal Aventure de l'écran titre charge l'emplacement persistamment sélectionné plutôt que le dernier emplacement modifié.
-    - Une victoire Aventure conserve la progression du joueur dans le slot actif. Au chargement d'une partie Aventure, le niveau est restauré et les jauges vie/mana/sanité sont remises à leur maximum.
+    - Une victoire ou une fuite Aventure conserve la progression du joueur dans le slot actif (XP retenue complète sur victoire, `floor(RunExperience/2)` sur fuite). Au chargement d'une partie Aventure, le niveau est restauré (`MaxHealth = 100 + 10*(level-1)`, `MaxMana = 100 + 10*(level-1)`, `MaxSanity = 100`) et les jauges sont remises à leur maximum. `captureRunStart()` est appelé avant la génération du monde.
     - `MERGE` est retiré du rendu et des tests tactiles tant que le mécanisme n'est pas débloqué.
     - Permet de conserver les réglages utilisateur indépendamment de la suppression des emplacements de sauvegarde de partie.
 
@@ -241,12 +242,12 @@ type DifficultySettings struct {
 }
 ```
 
-| Niveau   | Timer | Preview | PreviewRatio | NavThreshold | MaxSafeReveals | Attaque à la | AggressionMult |
-|----------|-------|---------|--------------|--------------|----------------|--------------|----------------|
-| Easy     | 15.0  | 5.0s    | 1.0          | 0.5          | 3              | 4e           | 0.5 (inactif)  |
-| Normal   | 10.0  | 3.0s    | 1.0          | 0.6          | 2              | 3e           | 1.0 (inactif)  |
-| Hard     | 5.0   | 1.0s    | 1.0          | 0.7          | 1              | 2e           | 1.5 (inactif)  |
-| Insane   | 5.0   | 1.0s    | 0.5          | 0.8          | 0              | 1re          | 2.0 (inactif)  |
+| Niveau   | Timer | Preview | PreviewRatio | NavThreshold | MaxSafeReveals | Attaque à la | AggressionMult | PairManaCost | PairXP |
+|----------|-------|---------|--------------|--------------|----------------|--------------|----------------|--------------|--------|
+| Easy     | 15.0  | 5.0s    | 1.0          | 0.5          | 3              | 4e           | 0.5 (inactif)  | 3            | 1      |
+| Normal   | 10.0  | 3.0s    | 1.0          | 0.6          | 2              | 3e           | 1.0 (inactif)  | 2            | 2      |
+| Hard     | 5.0   | 1.0s    | 1.0          | 0.7          | 1              | 2e           | 1.5 (inactif)  | 1            | 3      |
+| Insane   | 5.0   | 1.0s    | 0.5          | 0.8          | 0              | 1re          | 2.0 (inactif)  | 1            | 3      |
 
 La conversion en ticks utilise 60 FPS : `int(PreviewDuration * 60)`. Quand `PreviewRatio < 1.0`, les tuiles révélées sont choisies par `SelectPreviewTiles(gridID, grid, ratio, seed)` : tri déterministe par hash FNV de la position, puis prefix de taille `round(n * ratio)`. Le seed est dérivé de l'ID de grille, ce qui évite tout scintillement entre frames. Seules ces tuiles sont masquées à la fin du délai.
 
@@ -317,8 +318,12 @@ Les tailles sont définies explicitement par `getZoneSizes()` (liste triée par 
 |------------|---------------------------------------|
 | Easy | 3×3, 3×4, 4×3, 4×4 |
 | Normal | 3×4, 4×3, 4×4, 4×5, 5×4 |
-| Hard | 5×5, 5×6, 6×5, 6×6 |
+| Hard | 4×5, 5×4, 5×5, 5×6, 6×5, 6×6 |
 | Insane | 6×6 uniquement |
+
+#### Garde-fou d'extension (`min(Level, worldsCleared)`)
+
+`CalculateWorldExtension(difficulty, worldsCleared, playerLevel)` borne strictement l'extension du chemin principal à `min(max(0, min(playerLevel, worldsCleared)), cap)` (`cap = (maxPathZones - base) / coeff` avec `maxPathZones = 40`), en tenant compte des grilles `3×3..6×6`, des 1 à 2 impasses et de la minimap `9×9` (`findAvailableDirectionAndCoords` + repli sur la dernière zone si saturation). `World.GenerateLayout` transmet `Player.Stats.Level`, restauré et capturé par `captureRunStart()` avant la génération.
 
 #### Progression du départ vers l'arrivée
 
@@ -328,7 +333,7 @@ La zone de départ et la zone finale restent fixes à **6×6** pour accueillir l
 
 #### Impasses
 
-Les chemins secondaires (impasses) ne sont jamais créés sur la zone de fin (`EndZoneID`).
+Les chemins secondaires (impasses) ne sont jamais créés sur la zone de fin (`EndZoneID`). Leur taille suit la progression croissante vers la zone de fin : `addDeadEnds` attribue la **taille minimale** (`sizes[0]`) à toute impasse dont le parent est `StartZoneID`, et reprend sinon les dimensions de la zone parente (elle-même issue de `pickSizeProgressive`).
 
 ---
 
@@ -356,7 +361,7 @@ Quand les 4 obélisques sont basculés, les boutons contextuels du Playmat chang
 | SKIP | SKIP | ABORT |
 | TURN | TURN | ABORT |
 
-- **CAST** : compare la séquence du joueur (`ObeliskSequence`) avec la séquence des dolmens (`DolmenSequence`). Si correspondance exacte (même ordre des positions + mêmes sens de bascule) → **+500 XP** et les obélisques sont bloqués. Sinon → coût en mana croissant (20 + 10 par tentative) et les obélisques sont ré-révélés face visible.
+- **CAST** : compare la séquence du joueur (`ObeliskSequence`) avec la séquence des dolmens (`DolmenSequence`). Si correspondance exacte (même ordre des positions + mêmes sens de bascule) → **+500 XP** et les obélisques sont bloqués (**exception explicite** à la règle « appairages + fusions » : `World.VerifyObeliskSequence` appelle `Player.GainExperience`). Sinon → coût en mana croissant (20 + 10 par tentative) et les obélisques sont ré-révélés face visible.
 - **ABORT** : annule la tentative et réinitialise la séquence.
 - Les obélisques ne rentrent jamais dans `tilesFlippedThisTurn` et ne déclenchent pas les boutons Match/Merge normaux.
 
@@ -484,7 +489,7 @@ Si la zone 3x3 contient **des entités** (ressources, créatures, structures) :
 - **5 dégâts** au joueur (`applyDreamBreachPenalty` - Rêve Brisé)
 - **Taxe Butin 50%** : suppression aléatoire de la moitié de l'inventaire (`applyPortablePortalLootTax`)
 
-La détection utilise `hasEntitiesIn3x3Area()` et `is3x3DeploymentAreaClear()` (entités et obstructions). Le mode `forced` est calculé sur la zone réellement choisie, y compris en déploiement automatique ; la **taxe butin n'est appliquée que si `forced` est vrai** (une zone vide ne coûte ni vie ni butin).
+La détection utilise `hasEntitiesIn3x3Area()` et `is3x3DeploymentAreaClear()` (entités et obstructions). Le mode `forced` est calculé sur la zone réellement choisie, y compris en déploiement automatique ; la **taxe butin n'est appliquée que si `forced` est vrai** (une zone vide ne coûte ni vie ni butin). À la clôture en `Fuite`, une pénalité distincte porte uniquement sur l'XP conservée (`RetainedRunExperience = floor(RunExperience/2)`, sans butin) ; `FinalScore` conserve `RunExperience` intacte + la valeur des butins restants.
 
 #### Feedback Graphique (Vortex)
 
@@ -1056,21 +1061,28 @@ Le `ComboSystem` (Priority 10) récompense les associations consécutives. Il s'
 
 #### Messages et Progression
 
-| Combo Count | Message | Score Bonus |
-|-------------|---------|-------------|
-| 1 | GOOD! | 5 XP |
-| 2 | NICE! | 10 XP |
-| 3 | GREAT! | 15 XP |
-| 4 | SUPER! | 20 XP |
-| 5 | AWESOME! | 25 XP |
-| 6 | EXCELLENT! | 30 XP |
-| 7 | MARVELOUS! | 35 XP |
-| 8 | INCREDIBLE! | 40 XP |
-| 9 | UNSTOPPABLE! | 45 XP |
-| 10+ | GODLIKE!!! | 50 XP |
+| Combo Count | Message | XP gagnée |
+|-------------|---------|-----------|
+| 1 | GOOD! | `base × 1` |
+| 2 | NICE! | `base × 2` |
+| 3 | GREAT! | `base × 3` |
+| 4 | SUPER! | `base × 4` |
+| 5 | AWESOME! | `base × 5` |
+| 6 | EXCELLENT! | `base × 6` |
+| 7 | MARVELOUS! | `base × 7` |
+| 8 | INCREDIBLE! | `base × 8` |
+| 9 | UNSTOPPABLE! | `base × 9` |
+| 10+ | GODLIKE!!! | `base × comboCount` |
 
-- **Synergie** : Si le match implique plusieurs types d'association (`assoc_types` > 1), le message est toujours `"SYNERGY!"` avec +50 XP bonus.
-- **Merge** : La fusion publie `"MERGE!"` sans incrémenter le combo (score fixe : 10 XP).
+- **Base** : `DifficultySettings.PairXP` = `{Easy: 1, Normal/Arcade: 2, Hard/Insane: 3}` ; une paire de pièges (`IsTrapMatchEvent`) maintient le combo sans delta ni XP.
+- **Synergie d'association** : Si le match implique plusieurs types d'association (`assoc_types` > 1), le message est `"SYNERGY!"` avec juiciness accrue, **sans bonus XP supplémentaire**.
+- **Fusion** : `onMerge` suit `applyComboStep` (même delta d'orientation, même XP `base × comboCount`, même `getJuicyMessage`) ; le niveau de cumul n'intervient pas dans le gain d'XP.
+
+#### Synergie d'orientation (`OrientationSynergy`)
+
+`MatchTilesCommand.Execute` et `MergeTilesCommand.Execute` capturent `GetOrientation()` et la parité « dos / envers » `IsMirrored()` (`BaseEntity.Mirrored`) des deux entités **avant** tout `RemoveEntity()` et transportent `"orientation"` / `"other_orientation"` (`entity.Direction`) et `"mirrored"` / `"other_mirrored"` (`bool`) dans `TileMatched` et `NewTileMergedEvent`. `entity.ClassifyOrientations` (`combo_system.go` délègue) applique la priorité `Opposée` (`a.IsOpposite(b)`, N/S & E/O dans les deux sens) > `Identique` (toutes égales et cardinales `{N,S,E,O}`) > `Perpendiculaire` > `Autre` (diagonale D4 hors `{N,S,E,O}`, payload absent). `ComboDelta` : Easy/Normal/Arcade `+2 / +1 / +1`, Hard/Insane `+2 / -1 / +1` ; `comboCount = max(0, comboCount + delta)` avant `scoreBonus = PairXP * comboCount` et `GainExperience`, juiciness et `getJuicyMessage` calculés sur le **nouveau** `comboCount`. Pour `Identique` / `Opposée`, `comboOrientationLabel(rel, refDir, aFlipped, bFlipped)` (fonction pure) choisit le libellé éphémère : parité identique (`XNOR`) → `MÊME CAP` / `OPPOSÉ` ; parité inversée (`XOR`) avec `refDir = orients[0]` (cap de la première tuile A, axe `N/S` vertical ou `E/O` horizontal) → `REFLET` (Identique·N/S, Opposée·E/O) ou `REFLET OPPOSÉ` (Identique·E/O, Opposée·N/S) ; `Perpendiculaire` / `Autre` → `""`. `BaseEntity.Mirrored` (`IsMirrored()` / `ToggleMirrored()`) est **basculé uniquement** par `FlipTile` / `RevealTile` quand `plot.Tilt == board.SlopeFlat` (quel que soit le sens ou la raison du flip), tandis que `entity.IsMirrored(Transformation)` reste un helper passif de parité géométrique D4 ; la parité reste **hors** `association.Engine.strategies`, sans effet sur `TryAssociate` / `SYNERGIE !` ni sur le delta ou l'XP, et `association.OrientationStrategy` reste exposée uniquement via `Engine.ClassifyOrientation`. `OrientationSynergy` (`PublishImmediate`, `{label, class}`) est émis **avant** toute modification de `comboCount`/`RunExperience` ; le HUD conserve `h.comboMsg` (message juicy + `Count`, persistant tant que le combo est actif, effacé au changement de tour) et `h.orientationMsg` (libellé canonique FR mappé vers `combo.orientation.same/opposite/reflection/reflection_opposite`, timer éphémère `comboZoneOrientationFrames = 60`, effacé uniquement à la fin de son timer). `OrientationSynergy` ne touche pas `h.comboMsg`, et `ComboTriggered` ne touche pas `h.orientationMsg`. `renderJuicyCombo` dessine l'un ou l'autre à la **même hauteur**, sur la baseline historique du combo (`comboZoneLineY() = ComboZoneH/2 + ComboTextOffY`, plus bas dans le cadre) dans `h.comboZoneBuffer` (tampon aux dimensions exactes de `ComboZone`) puis blitte au seul emplacement `(ComboZoneX, ComboZoneY)` : clipping strict, rien hors cadre, pas de `AddMessage`. Le mot juicy et `xN` sont séparés de 14 px (ex. `EXCELLENT!  x6`). `Perpendiculaire` / `Autre` n'émettent aucun événement d'orientation.
+
+Cette règle ne concerne que l'**XP en jeu** : le score de fin (`FinalScore = RunExperience intacte + Σ LootValue`, taxe butin 50 % sur Fuite), l'**XP conservée** (`RetainedRunExperience` : Victoire `×1`, Fuite `floor(×0.5)`, Abandon/Mort `0`), Game Jolt (`Fuite`, `" (triche)"`, ≤ 50 chars) et l'exception obélisque `+500 XP` restent inchangés.
 
 #### Juiciness (1-5)
 
@@ -1169,11 +1181,11 @@ Rename-Item ./cmd/game/rsrc.syso.bak rsrc.syso
 - **I18N & rendu** : toutes les chaînes passent par `i18n.T` (clés `tooltip.*` en FR/EN, test de parité), `textutil.WrapText` et `utf8.RuneCountInString`. Le renderer applique un délai de 0,3 s au survol souris (`HasMouseHover()` en jeu, `HasMouseHoverAllowStatic()` dans le menu), un clamping dynamique à l'écran (fallback 1280×720), un appui long tactile (`OnLongPressTooltip` → `ToggleAt`, seule source d'infobulle en tactile, fermée ~0,5 s après relâchement via `OnLongPressTooltipEnd` → `ScheduleClear(30)` traité dans `Draw`) et un cooldown anti-spam. `Application.Update()` appelle `TrackPointerFrame()` dès la première frame et `updateMenu()` appelle `Input.UpdatePointer()`, garantissant les infobulles de difficulté au premier lancement sans `config.json` ; `TitleScreen.ButtonAt()` renvoie `""` tant que les boutons titre ne sont pas à 100 % de révélation/activité. Le décalage d'ascence est appliqué au premier texte pour éviter qu'il ne colle au bord supérieur. Aphasia, Agnosia, Amnesia, Vertige et Invert n'altèrent que l'affichage.
 - Les infobulles des boutons contextuels disposent d'un solveur de placement adapté aux zones HUD ; les jauges, la minicarte et les butins conservent leur placement historique proche du curseur.
 - **Écran titre** : les boutons `Aventure/Continuer`, `Profil`, `Arcade`, `Tutoriel` et le drapeau de langue disposent de leur propre infobulle via `TitleScreen.ButtonAt`. Les modales (difficulté, profils) inhibent les infobulles de l'écran derrière elles.
-- **Boutons contextuels** : `HitTestIncludingInactive` permet d'afficher l'infobulle même d'un bouton désactivé ; le provider suit le libellé courant (`Cacher`/`Hide`, `EXTRACT`, `STAY`, `CAST`, `ABORT`, `END GAME`, `RETIRER`/`TAKE OFF`) plutôt que le seul identifiant du bouton. Quand exactement une tuile révélée est un piège, `ButtonState.EffectiveID` passe `BtnMatch` et `BtnMerge` en `BtnTakeOff` (coût 3 mana + 1 sanité, infobulle `tooltip.action.take_off.role`) tout en conservant leur `ID` physique pour les animations et l'indexation de `states`. `HitTest` / `HitTestIncludingInactive` renvoient l'ID physique ; `EffectiveButtonID()` résout l'action effective avant le coût, le handler et l'infobulle.
+- **Boutons contextuels** : `HitTestIncludingInactive` permet d'afficher l'infobulle même d'un bouton désactivé ; le provider suit le libellé courant (`Cacher`/`Hide`, `EXTRACT`, `STAY`, `CAST`, `ABORT`, `END GAME`, `RETIRER`/`TAKE OFF`) plutôt que le seul identifiant du bouton. Quand exactement une tuile révélée est un piège, `ButtonState.EffectiveID` passe `BtnMatch` et `BtnMerge` en `BtnTakeOff` (coût 3 mana + 1 sanité, infobulle `tooltip.action.take_off.role`) tout en conservant leur `ID` physique pour les animations et l'indexation de `states`. `HitTest` / `HitTestIncludingInactive` renvoient l'ID physique ; `EffectiveButtonID()` résout l'action effective avant le coût, le handler et l'infobulle. `EstimateActionCost` reçoit `DifficultySettings.PairManaCost` pour MATCH ; l'infobulle du choix de difficulté affiche `tooltip.difficulty.mana_cost` à la place de l'ancienne ligne d'agressivité (`AggressionMult` reste un paramètre interne).
 - **Contenu conditionnel** : `Content.Lines` contient des `Line{Text, Visible}`. Le renderer ignore les lignes dont le drapeau est faux (coût absent, sorties inconnues, panique inactive...), ce qui évite d'afficher des informations sur des éléments non présents. Les raccourcis clavier ne sont pas affichés dans les infobulles. Le padding haut et bas est symétrique (ascendance + descente prises en compte). `Provider.action()` n'ajoute jamais de ligne de risque pour `turn` (END TURN) : avec 0 ou 1 tuile révélée il n'y a aucune pénalité, et avec 2 tuiles le bouton est inactif au profit de MATCH/MERGE/SKIP (cohérent avec `updateButtonHover()`).
 - **Badge d'état** : les boutons contextuels affichent `ACTIF`/`INACTIF` (FR) ou `ACTIVE`/`INACTIVE` (EN) en badge dans le coin supérieur droit, plutôt qu'une ligne « Available/Not available ». La largeur du panneau réserve la place du badge pour éviter tout chevauchement avec le titre.
 - **Connaissance initiale** : `NewWorld()` force `portable_portal` en `Mastered` — c'est le dernier recours du joueur pour quitter les éclats de plan. Ce marquage est réappliqué au chargement d'un slot. `MarkUsed()` enregistre son premier déploiement : avant, l'infobulle dit « A utiliser en cas d'urgence », après « Me permet de quitter les éclats de plan ».
 - **Butins** : l'infobulle n'affiche que le nom et ce que le personnage sait ; niveau, résistance et palier de maîtrise restent silencieux pour le joueur (ils demeurent dans le domaine pour la logique et le debug).
-- **Boutons contextuels** : la première ligne affiche le **nom du bouton** avec le badge d'état aligné à droite ; viennent ensuite le rôle court puis les coûts/risques, **uniquement quand le bouton est actif**. Les libellés « Available / Not available » et les conditions d'activation ont été retirés : la couleur suffit, le détail explicite ira dans la section How to Play. Textes FR/EN : MATCH « Lier deux tuiles liées pour un butin / Pénalité si invalide », MERGE « Fusionner en tuile de rang supérieur / Pénalité si invalide », SKIP « Passer sans lier les tuiles / Pénalité si un lien était possible ». MATCH coûte 1 mana et 1 sanité ; MERGE coûte `3 * (niveau cumulé + 1)` mana et 1 sanité ; SKIP coûte 1 sanité ; END TURN affiche `Wait / Cost: 1 sanity` (FR : `Attendre / Coût : 1 sanité`) sans signe négatif.
+- **Boutons contextuels** : la première ligne affiche le **nom du bouton** avec le badge d'état aligné à droite ; viennent ensuite le rôle court puis les coûts/risques, **uniquement quand le bouton est actif**. Les libellés « Available / Not available » et les conditions d'activation ont été retirés : la couleur suffit, le détail explicite ira dans la section How to Play. Textes FR/EN : MATCH « Lier deux tuiles liées pour un butin / Pénalité si invalide », MERGE « Fusionner en tuile de rang supérieur / Pénalité si invalide », SKIP « Passer sans lier les tuiles / Pénalité si un lien était possible ». MATCH coûte `PairManaCost` (`Easy 3, Normal/Arcade 2, Hard/Insane 1`) mana et 1 sanité ; MERGE coûte `3 * (niveau cumulé + 1)` mana et 1 sanité ; SKIP coûte 1 sanité ; END TURN affiche `Wait / Cost: 1 sanity` (FR : `Attendre / Coût : 1 sanité`) sans signe négatif.
 - **Debug F12** : section `MEMORY / LOOT` pour forcer les six états sur le butin survolé et simuler un jet d'altération.
 
