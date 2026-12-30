@@ -203,7 +203,8 @@ func (m Matchable) GetNarrativeTag() string { return m.NarrativeTag }
 func (m Matchable) GetMatchTypes() []string { return m.MatchTypes }
 func (m Matchable) GetCumulationLevel() int { return 0 }
 func (m Matchable) IsCumulated() bool       { return false }
-func (m Matchable) GetCategory() string     { return "resource" }
+func (m Matchable) GetCategory() string            { return "resource" }
+func (m Matchable) GetOrientation() entity.Direction { return entity.DirNorth }
 
 // Mobility pour créatures
 type Mobility struct {
@@ -315,14 +316,17 @@ func (c Concealment) Type() string { return "concealment" }
 
 // --- Types partagés pour le Domaine ---
 
-// Orientation est un composant qui stocke la direction actuelle
-type Orientation struct {
+// MovementDirection est un composant qui stocke la direction de déplacement IA actuelle.
+type MovementDirection struct {
 	Direction entity.Direction
 }
 
-func (o Orientation) Type() string { return "orientation" }
+// Orientation est conservé comme alias temporaire vers MovementDirection pour la compatibilité des tests IA.
+type Orientation = MovementDirection
 
-func (o *Orientation) ToVector() entity.Position {
+func (o MovementDirection) Type() string { return "orientation" }
+
+func (o *MovementDirection) ToVector() entity.Position {
 	switch o.Direction {
 	case entity.DirNorth:
 		return entity.Position{X: 0, Y: -1}
@@ -344,7 +348,7 @@ func (o *Orientation) ToVector() entity.Position {
 	return entity.Position{X: 0, Y: 0}
 }
 
-func (o *Orientation) Rotate(degrees int) {
+func (o *MovementDirection) Rotate(degrees int) {
 	o.Direction = entity.RotateDirection(o.Direction, degrees)
 }
 

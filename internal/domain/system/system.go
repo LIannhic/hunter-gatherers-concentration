@@ -1004,7 +1004,7 @@ func (s *CreatureMovementSystem) Update(world *World) {
 			switch c.Species {
 			case "stonewarden":
 				profile.Trigger.Type = creature.TriggerAuto
-				profile.Navigation.Type = creature.NavOrientation
+				profile.Navigation.Type = creature.NavDirection
 			}
 		}
 
@@ -1123,7 +1123,7 @@ func (s *CreatureMovementSystem) executeMove(c *creature.Creature, profile *crea
 	}
 
 	if !s.reusableWA.IsWalkable(c, newPos) {
-		if profile.Navigation.Type == creature.NavOrientation {
+		if profile.Navigation.Type == creature.NavDirection {
 			dir := direction
 			hitH := !s.reusableWA.IsWalkable(c, entity.Position{X: currentPos.X + dir.X, Y: currentPos.Y})
 			hitV := !s.reusableWA.IsWalkable(c, entity.Position{X: currentPos.X, Y: currentPos.Y + dir.Y})
@@ -1137,8 +1137,8 @@ func (s *CreatureMovementSystem) executeMove(c *creature.Creature, profile *crea
 				rotateDegrees = 90 * sign(dir.X) * sign(dir.Y)
 			}
 
-			newOrient := entity.RotateDirection(c.GetOrientation(), rotateDegrees)
-			c.SetOrientation(newOrient)
+			newDir := entity.RotateDirection(c.GetMoveDirection(), rotateDegrees)
+			c.SetMoveDirection(newDir)
 
 			world.Components.Add(string(c.GetID()), &component.RotationAnimation{
 				CurrentAngle:  0,
@@ -1160,9 +1160,8 @@ func (s *CreatureMovementSystem) executeMove(c *creature.Creature, profile *crea
 		newPos = finalPos
 	}
 
-	if profile.Navigation.Type != creature.NavRelative && profile.Navigation.Type != creature.NavOrientation {
-		profile.Orientation.Direction = directionToOrientation(direction).Direction
-		c.BaseEntity.SetOrientation(profile.Orientation.Direction)
+	if profile.Navigation.Type != creature.NavRelative && profile.Navigation.Type != creature.NavDirection {
+		c.SetMoveDirection(directionToOrientation(direction).Direction)
 	}
 
 	return s.applyMoveMode(profile.Mode, c, currentPos, newPos, world, grid)

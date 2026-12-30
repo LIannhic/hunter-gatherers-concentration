@@ -2,6 +2,8 @@ package association
 
 import (
 	"testing"
+
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/entity"
 )
 
 // MockMatchable for testing
@@ -13,16 +15,18 @@ type MockMatchable struct {
 	matchTypes   []string
 	cumulLevel   int
 	category     string
+	orientation  entity.Direction
 }
 
-func (m *MockMatchable) GetMatchID() string       { return m.matchID }
-func (m *MockMatchable) GetLogicKey() string      { return m.logicKey }
-func (m *MockMatchable) GetElement() string       { return m.element }
-func (m *MockMatchable) GetNarrativeTag() string  { return m.narrativeTag }
-func (m *MockMatchable) GetMatchTypes() []string { return m.matchTypes }
-func (m *MockMatchable) GetCumulationLevel() int { return m.cumulLevel }
-func (m *MockMatchable) IsCumulated() bool       { return m.cumulLevel > 0 }
-func (m *MockMatchable) GetCategory() string     { return m.category }
+func (m *MockMatchable) GetMatchID() string                 { return m.matchID }
+func (m *MockMatchable) GetLogicKey() string                { return m.logicKey }
+func (m *MockMatchable) GetElement() string                 { return m.element }
+func (m *MockMatchable) GetNarrativeTag() string            { return m.narrativeTag }
+func (m *MockMatchable) GetMatchTypes() []string            { return m.matchTypes }
+func (m *MockMatchable) GetCumulationLevel() int            { return m.cumulLevel }
+func (m *MockMatchable) IsCumulated() bool                  { return m.cumulLevel > 0 }
+func (m *MockMatchable) GetCategory() string                { return m.category }
+func (m *MockMatchable) GetOrientation() entity.Direction { return m.orientation }
 
 func TestIdenticalStrategy(t *testing.T) {
 	strategy := &IdenticalStrategy{}
@@ -266,8 +270,48 @@ func TestGetStrategies(t *testing.T) {
 	engine := NewEngine()
 	strategies := engine.GetStrategies()
 
-	// Should have 5 default strategies
-	if len(strategies) != 5 {
-		t.Errorf("Expected 5 strategies, got %d", len(strategies))
+	// Should have 4 default matching strategies (OrientationStrategy is separated)
+	if len(strategies) != 4 {
+		t.Errorf("Expected 4 strategies, got %d", len(strategies))
+	}
+}
+
+func TestEngineClassifyOrientationAndNoFalseSynergy(t *testing.T) {
+	engine := NewEngine()
+
+	cases := []struct {
+		name   string
+		o1, o2 entity.Direction
+		want   entity.OrientationClass
+	}{
+		{"identical", entity.DirEast, entity.DirEast, entity.OrientationIdentical},
+		{"opposite", entity.DirNorth, entity.DirSouth, entity.OrientationOpposite},
+		{"perpendicular", entity.DirNorth, entity.DirEast, entity.OrientationPerpendicular},
+		{"diagonal", entity.DirNorth, entity.DirNorthEast, entity.OrientationOther},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &MockMatchable{matchID: "dreamberry", orientation: tc.o1}
+			b := &MockMatchable{matchID: "dreamberry", orientation: tc.o2}
+			if got := engine.ClassifyOrientation(a, b); got != tc.want {
+				t.Errorf("ClassifyOrientation(%v, %v) = %v, want %v", tc.o1, tc.o2, got, tc.want)
+			}
+		})
+	}
+
+	// Deux tuiles identiques avec la même orientation ne doivent PAS déclencher
+	// de faux bonus SYNERGIE ! (+50) ni ajouter Orientation dans result.Types.
+	a := &MockMatchable{matchID: "dreamberry", category: "resource", orientation: entity.DirNorth}
+	b := &MockMatchable{matchID: "dreamberry", category: "resource", orientation: entity.DirNorth}
+	res, err := engine.TryAssociate(a, b)
+	if err != nil {
+		t.Fatalf("TryAssociate failed: %v", err)
+	}
+	if len(res.Types) != 1 || res.Types[0] != Identical {
+		t.Errorf("Expected only [Identical] type, got %v", res.Types)
+	}
+	if res.TotalScore != 10 {
+		t.Errorf("Expected score 10 without false +50 synergy, got %d", res.TotalScore)
 	}
 }

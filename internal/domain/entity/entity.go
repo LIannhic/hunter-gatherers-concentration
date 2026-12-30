@@ -106,6 +106,82 @@ func (d Direction) IsOpposite(other Direction) bool {
 		(d == DirWest && other == DirEast)
 }
 
+// IsCardinalDirection vérifie que la direction appartient à {N, E, S, O}.
+func IsCardinalDirection(d Direction) bool {
+	return d == DirNorth || d == DirEast || d == DirSouth || d == DirWest
+}
+
+// IsPerpendicular vérifie si deux directions cardinales forment un angle droit (90°).
+func (d Direction) IsPerpendicular(other Direction) bool {
+	return ((d == DirNorth || d == DirSouth) && (other == DirEast || other == DirWest)) ||
+		((d == DirEast || d == DirWest) && (other == DirNorth || other == DirSouth))
+}
+
+// OrientationClass classe la relation entre les orientations (cap visuel D4) de deux tuiles ou plus.
+type OrientationClass string
+
+const (
+	OrientationIdentical     OrientationClass = "Identique"
+	OrientationOpposite      OrientationClass = "Opposée"
+	OrientationPerpendicular OrientationClass = "Perpendiculaire"
+	OrientationOther         OrientationClass = "Autre"
+)
+
+// CompareOrientations compare l'orientation cardinale {N, E, S, O} de deux tuiles.
+func CompareOrientations(a, b Direction) OrientationClass {
+	if !IsCardinalDirection(a) || !IsCardinalDirection(b) {
+		return OrientationOther
+	}
+	if a == b {
+		return OrientationIdentical
+	}
+	if a.IsOpposite(b) {
+		return OrientationOpposite
+	}
+	if a.IsPerpendicular(b) {
+		return OrientationPerpendicular
+	}
+	return OrientationOther
+}
+
+// ClassifyOrientations classe un ensemble d'orientations selon une règle déterministe :
+// 1. s'il existe une paire strictement opposée (N/S, S/N, E/O, O/E) -> Opposée ;
+// 2. sinon si len >= 2, toutes identiques et cardinales -> Identique ;
+// 3. sinon s'il existe une paire perpendiculaire -> Perpendiculaire ;
+// 4. sinon (diagonale hors {N,E,S,O}, moins de 2 éléments) -> Autre.
+func ClassifyOrientations(orientations []Direction) OrientationClass {
+	if len(orientations) < 2 {
+		return OrientationOther
+	}
+	for i := range orientations {
+		for j := i + 1; j < len(orientations); j++ {
+			if orientations[i].IsOpposite(orientations[j]) {
+				return OrientationOpposite
+			}
+		}
+	}
+	if IsCardinalDirection(orientations[0]) {
+		same := true
+		for _, o := range orientations[1:] {
+			if o != orientations[0] {
+				same = false
+				break
+			}
+		}
+		if same {
+			return OrientationIdentical
+		}
+	}
+	for i := range orientations {
+		for j := i + 1; j < len(orientations); j++ {
+			if orientations[i].IsPerpendicular(orientations[j]) {
+				return OrientationPerpendicular
+			}
+		}
+	}
+	return OrientationOther
+}
+
 // ToVector convertit une direction en vecteur de position relative
 func (d Direction) ToVector() Position {
 	switch d {
@@ -454,6 +530,8 @@ type Entity interface {
 	SetState(TileState)
 	GetTransformation() Transformation
 	SetTransformation(Transformation)
+	IsMirrored() bool   // Parité « dos / envers » activée uniquement par les parcelles plates
+	ToggleMirrored()    // Inverse la parité « dos / envers »
 	GetOrientation() Direction // Orientation cardinale
 	SetOrientation(Direction)
 	GetCumulationLevel() int
@@ -512,6 +590,37 @@ func Compose(base, apply Transformation) Transformation {
 	return d4Table[apply][base]
 }
 
+// IsMirrored indique si une transformation D4 comporte une réflexion (parité géométrique impaire).
+// Helper passif sur la transformation : la parité « dos / envers » utilisée par
+// le combo est portée par BaseEntity.Mirrored (IsMirrored() / ToggleMirrored()).
+func IsMirrored(t Transformation) bool {
+	return t >= TransMirrorH && t <= TransMirrorD2
+}
+
+// IsMirrored retourne la parité « dos / envers » de l'entité, activée uniquement
+// lors d'un retournement sur une parcelle plate (SlopeFlat).
+func (e *BaseEntity) IsMirrored() bool { return e.Mirrored }
+
+// ToggleMirrored inverse la parité « dos / envers » (face <-> dos).
+func (e *BaseEntity) ToggleMirrored() { e.Mirrored = !e.Mirrored }
+
+// SetMirrored fixe explicitement la parité « dos / envers ».
+func (e *BaseEntity) SetMirrored(v bool) { e.Mirrored = v }
+
+// InverseTransformation retourne la transformation inverse dans D4 telle que Compose(t, InverseTransformation(t)) == TransIdentity.
+func InverseTransformation(t Transformation) Transformation {
+	switch t {
+	case TransRot90:
+		return TransRot270
+	case TransRot270:
+		return TransRot90
+	case TransIdentity, TransRot180, TransMirrorH, TransMirrorD1, TransMirrorV, TransMirrorD2:
+		return t
+	default:
+		return TransIdentity
+	}
+}
+
 // ToTransformation convertit une direction de flip en transformation D4
 func (f FlipDirection) ToTransformation() Transformation {
 	switch f {
@@ -537,6 +646,7 @@ type BaseEntity struct {
 	Active    bool
 	State     TileState // L'état appartient maintenant à l'entité
 	Transform Transformation
+	Mirrored  bool // Parité « dos / envers » (toggle sur parcelle plate SlopeFlat)
 	CumulationLevel int
 	Tags      []string
 	Metadata  map[string]interface{}
@@ -600,6 +710,7 @@ func (e *BaseEntity) GetOrientation() Direction {
 	return TransformDirection(DirNorth, e.Transform)
 }
 
+// SetOrientation réinitialise Transform vers une rotation pure pointant vers o (sans miroir résiduel).
 func (e *BaseEntity) SetOrientation(o Direction) {
 	switch o {
 	case DirNorth:
@@ -610,6 +721,46 @@ func (e *BaseEntity) SetOrientation(o Direction) {
 		e.Transform = TransRot180
 	case DirWest:
 		e.Transform = TransRot270
+	}
+}
+
+// RotateToOrientation ajuste l'orientation cardinale de l'entité vers o via une rotation pure,
+// en préservant la parité miroir éventuelle de BaseEntity.Transform.
+func (e *BaseEntity) RotateToOrientation(o Direction) {
+	if !IsCardinalDirection(o) {
+		return
+	}
+	current := e.GetOrientation()
+	if !IsCardinalDirection(current) || current == o {
+		return
+	}
+	steps := (orientationStep(o) - orientationStep(current) + 4) % 4
+	var rot Transformation
+	switch steps {
+	case 1:
+		rot = TransRot90
+	case 2:
+		rot = TransRot180
+	case 3:
+		rot = TransRot270
+	default:
+		return
+	}
+	e.Transform = Compose(e.Transform, rot)
+}
+
+func orientationStep(d Direction) int {
+	switch d {
+	case DirNorth:
+		return 0
+	case DirEast:
+		return 1
+	case DirSouth:
+		return 2
+	case DirWest:
+		return 3
+	default:
+		return 0
 	}
 }
 

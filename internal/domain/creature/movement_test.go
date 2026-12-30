@@ -76,10 +76,10 @@ func TestNavigationOrientation(t *testing.T) {
 	})
 
 	nav := NavigationLogic{
-		Type: NavOrientation,
+		Type: NavDirection,
 	}
 
-	dir := nav.followOrientation(creature)
+	dir := nav.followDirection(creature)
 
 	if dir.X != 0 || dir.Y != -1 {
 		t.Errorf("Expected north direction (0,-1), got %v", dir)
@@ -500,5 +500,46 @@ func TestSign(t *testing.T) {
 		if result != tc.expected {
 			t.Errorf("Sign(%d): expected %d, got %d", tc.input, tc.expected, result)
 		}
+	}
+}
+
+func TestCreatureD4DecoupledFromMoveDirection(t *testing.T) {
+	factory := NewFactory()
+
+	sw, err := factory.Create("stonewarden", entity.Position{X: 2, Y: 2})
+	if err != nil {
+		t.Fatalf("Failed to create stonewarden: %v", err)
+	}
+	// Le regard visuel D4 de départ doit rester cardinal (Nord), indépendant de la diagonale IA (NE).
+	if sw.GetOrientation() != DirNorth {
+		t.Errorf("Expected stonewarden visual D4 orientation DirNorth, got %v", sw.GetOrientation())
+	}
+	if sw.GetMoveDirection() != entity.DirNorthEast {
+		t.Errorf("Expected stonewarden move direction DirNorthEast, got %v", sw.GetMoveDirection())
+	}
+
+	// SetMoveDirection ne doit pas altérer BaseEntity.Transform ni sa parité miroir.
+	sw.SetTransformation(entity.TransMirrorH)
+	sw.SetMoveDirection(entity.DirSouthWest)
+	if sw.GetOrientation() != DirNorth {
+		t.Errorf("Expected visual orientation preserved at DirNorth, got %v", sw.GetOrientation())
+	}
+	if sw.GetTransformation() != entity.TransMirrorH {
+		t.Errorf("Expected Transform TransMirrorH preserved, got %v", sw.GetTransformation())
+	}
+	if sw.GetMoveDirection() != entity.DirSouthWest {
+		t.Errorf("Expected move direction DirSouthWest after SetMoveDirection, got %v", sw.GetMoveDirection())
+	}
+
+	// Le singe-mousse garde son cap visuel Nord et son déplacement vers le Sud (Backward).
+	mm, err := factory.Create("moss_monkey", entity.Position{X: 1, Y: 1})
+	if err != nil {
+		t.Fatalf("Failed to create moss_monkey: %v", err)
+	}
+	if mm.GetOrientation() != DirNorth {
+		t.Errorf("Expected moss_monkey visual orientation DirNorth, got %v", mm.GetOrientation())
+	}
+	if mm.GetMoveDirection() != DirSouth {
+		t.Errorf("Expected moss_monkey move direction DirSouth, got %v", mm.GetMoveDirection())
 	}
 }

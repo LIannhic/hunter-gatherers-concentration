@@ -239,7 +239,7 @@ func TestBounce_HorizontalCollision(t *testing.T) {
 	// Stonewarden facing North-East (45°)
 	c, _ := w.SpawnCreature("test", "stonewarden", entity.Position{X: 2, Y: 2})
 	c.MovementProfile.Orientation.Direction = entity.DirNorthEast
-	c.MovementProfile.Navigation.Type = creature.NavOrientation
+	c.MovementProfile.Navigation.Type = creature.NavDirection
 	c.MovementProfile.Trigger.Type = creature.TriggerAuto
 	c.MovementProfile.Frequency.TurnLastMoved = -1
 
@@ -275,7 +275,7 @@ func TestBounce_CornerCollision(t *testing.T) {
 	// Target (2, 2) is OOB corner.
 	c, _ := w.SpawnCreature("test", "stonewarden", entity.Position{X: 1, Y: 1})
 	c.MovementProfile.Orientation.Direction = entity.DirSouthEast
-	c.MovementProfile.Navigation.Type = creature.NavOrientation
+	c.MovementProfile.Navigation.Type = creature.NavDirection
 	c.MovementProfile.Trigger.Type = creature.TriggerAuto
 	c.MovementProfile.Frequency.TurnLastMoved = -1
 
@@ -414,7 +414,7 @@ func TestCreatureMovementSystem_NoWanderForOrientationNav(t *testing.T) {
 
 	c, _ := w.SpawnCreature("test", "stonewarden", entity.Position{X: 2, Y: 2})
 	c.MovementProfile.Trigger.Type = creature.TriggerPassive
-	c.MovementProfile.Navigation.Type = creature.NavOrientation
+	c.MovementProfile.Navigation.Type = creature.NavDirection
 	c.MovementProfile.Orientation.Direction = entity.DirNorth
 	c.MovementProfile.Frequency.TurnLastMoved = -1
 
@@ -423,10 +423,10 @@ func TestCreatureMovementSystem_NoWanderForOrientationNav(t *testing.T) {
 
 	engine.movementSystem.Update(w)
 
-	// Stonewarden uses NavOrientation + TriggerDisabled, should NOT wander
+	// Stonewarden uses NavDirection + TriggerDisabled, should NOT wander
 	newPos := c.GetPosition()
 	if newPos != initialPos {
-		t.Errorf("Creature with NavOrientation and TriggerDisabled should not wander, moved from %v to %v", initialPos, newPos)
+		t.Errorf("Creature with NavDirection and TriggerDisabled should not wander, moved from %v to %v", initialPos, newPos)
 	}
 }
 
@@ -486,4 +486,43 @@ func TestStonewardenRotation_WithHitTarget(t *testing.T) {
 	// For a single grid, RotateGrid wraps the position, so GridOrder itself may not change
 	// but the creature positions should have shifted. Just check no error occurred.
 	t.Log("Stonewarden rotation with hit_target executed without error")
+}
+
+func TestCreatureFreeMovePreservesD4Orientation(t *testing.T) {
+	w := NewWorld()
+	w.CreateGrid("test", 5, 5, board.BiomeForest)
+	engine := NewEngine(w)
+	w.Engine = engine
+
+	c, err := w.SpawnCreature("test", "lumifly", entity.Position{X: 2, Y: 2})
+	if err != nil {
+		t.Fatalf("SpawnCreature failed: %v", err)
+	}
+	// État visuel D4 initial : miroir horizontal pointant au Nord.
+	c.SetTransformation(entity.TransMirrorH)
+
+	// Déplace la créature librement vers l'Est (cible dreamberry mature à droite).
+	r, err := w.SpawnResource("test", "dreamberry", entity.Position{X: 4, Y: 2})
+	if err != nil {
+		t.Fatalf("SpawnResource failed: %v", err)
+	}
+	r.Lifecycle.CurrentStage = 1
+	c.MovementProfile.Trigger.Type = creature.TriggerAuto
+	c.MovementProfile.Frequency.TurnLastMoved = -1
+	w.Turn = 1
+
+	engine.movementSystem.Update(w)
+
+	if c.GetPosition() != (entity.Position{X: 3, Y: 2}) {
+		t.Fatalf("Expected creature to move East to (3,2), got %v", c.GetPosition())
+	}
+	if c.GetTransformation() != entity.TransMirrorH {
+		t.Errorf("Free move must preserve BaseEntity.Transform (TransMirrorH), got %v", c.GetTransformation())
+	}
+	if c.GetOrientation() != entity.DirNorth {
+		t.Errorf("Free move must preserve visual D4 orientation (DirNorth), got %v", c.GetOrientation())
+	}
+	if c.GetMoveDirection() != entity.DirEast {
+		t.Errorf("Expected AI move direction DirEast after moving East, got %v", c.GetMoveDirection())
+	}
 }
