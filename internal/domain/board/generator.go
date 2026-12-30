@@ -15,13 +15,18 @@ func NewLayoutGenerator() *LayoutGenerator {
 	return &LayoutGenerator{}
 }
 
+const (
+	minimapSize  = 9  // minimap 9x9 (81 emplacements de zones)
+	maxPathZones = 40 // plafond du chemin principal (réserve zone de fin + impasses + marge anti-saturation)
+)
+
 // GenerateDreamPlane génère un réseau de zones interconnectées selon la difficulté choisie.
-// Les tailles des grilles augmentent progressivement du départ vers l'arrivée.
-func (g *LayoutGenerator) GenerateDreamPlane(id string, level meta.DifficultyLevel, worldsCleared int) *DreamPlane {
+// L'extension du plan est strictement bornée par min(playerLevel, worldsCleared).
+func (g *LayoutGenerator) GenerateDreamPlane(id string, level meta.DifficultyLevel, worldsCleared, playerLevel int) *DreamPlane {
 	plane := NewDreamPlane(id)
 
 	// 1. Détermination de l'échelle de l'expédition
-	pathLength := g.calculatePathLength(level, worldsCleared)
+	pathLength := g.calculatePathLength(level, worldsCleared, playerLevel)
 	sizes := g.getZoneSizes(level)
 
 	var pathZoneIDs []string
@@ -92,15 +97,32 @@ func (g *LayoutGenerator) GenerateArcadePlane(id string) *DreamPlane {
 	return plane
 }
 
-// calculatePathLength définit le nombre de zones à traverser.
-func (g *LayoutGenerator) calculatePathLength(level meta.DifficultyLevel, cleared int) int {
+// CalculateWorldExtension borne l'extension liée aux éclats de plan par
+// min(playerLevel, worldsCleared), clampée à 0 si négatif et plafonnée pour
+// éviter la saturation de la minimap 9x9 (avec zone de fin et impasses).
+func CalculateWorldExtension(level meta.DifficultyLevel, worldsCleared, playerLevel int) int {
+	base, coeff := 6, 2
 	switch level {
 	case meta.LevelEasy:
-		return 4 + cleared
+		base, coeff = 4, 1
 	case meta.LevelNormal:
-		return 5 + cleared*2
+		base, coeff = 5, 2
+	}
+	extension := max(0, min(playerLevel, worldsCleared))
+	maxExtra := max(0, (maxPathZones-base)/coeff)
+	return min(extension, maxExtra)
+}
+
+// calculatePathLength définit le nombre de zones à traverser.
+func (g *LayoutGenerator) calculatePathLength(level meta.DifficultyLevel, cleared, playerLevel int) int {
+	extension := CalculateWorldExtension(level, cleared, playerLevel)
+	switch level {
+	case meta.LevelEasy:
+		return min(4+extension, maxPathZones)
+	case meta.LevelNormal:
+		return min(5+2*extension, maxPathZones)
 	default:
-		return 6 + cleared*2
+		return min(6+2*extension, maxPathZones)
 	}
 }
 
@@ -108,7 +130,7 @@ func (g *LayoutGenerator) calculatePathLength(level meta.DifficultyLevel, cleare
 // triées par surface croissante (largeur, hauteur).
 // Easy  : 3x3, 3x4, 4x3, 4x4
 // Normal: 3x4, 4x3, 4x4, 4x5, 5x4
-// Hard  : 5x5, 5x6, 6x5, 6x6
+// Hard  : 4x5, 5x4, 5x5, 5x6, 6x5, 6x6
 // Insane: 6x6 uniquement
 func (g *LayoutGenerator) getZoneSizes(level meta.DifficultyLevel) [][2]int {
 	switch level {
@@ -119,7 +141,7 @@ func (g *LayoutGenerator) getZoneSizes(level meta.DifficultyLevel) [][2]int {
 	case meta.LevelInsane:
 		return [][2]int{{6, 6}}
 	default: // Hard
-		return [][2]int{{5, 5}, {5, 6}, {6, 5}, {6, 6}}
+		return [][2]int{{4, 5}, {5, 4}, {5, 5}, {5, 6}, {6, 5}, {6, 6}}
 	}
 }
 
@@ -212,7 +234,18 @@ func (g *LayoutGenerator) addDeadEnds(plane *DreamPlane, path []string, endZoneI
 
 		deadID := fmt.Sprintf("deadend_%d", i+1)
 		biome := biomes[rand.Intn(len(biomes))]
-		s := sizes[rand.Intn(len(sizes))]
+
+		// La taille suit la progression du chemin vers la zone de fin : une
+		// impasse depuis la zone de commencement prend la taille minimale,
+		// sinon elle reprend la taille du parent (définie par pickSizeProgressive).
+		var s [2]int
+		if parentID == plane.StartZoneID {
+			s = sizes[0]
+		} else if parentGrid, ok := plane.Zones[parentID]; ok {
+			s = [2]int{parentGrid.Width, parentGrid.Height}
+		} else {
+			s = sizes[0]
+		}
 		grid := NewGrid(deadID, s[0], s[1], biome)
 		plane.AddZone(grid)
 		plane.Coords[deadID] = coords

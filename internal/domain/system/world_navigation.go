@@ -421,7 +421,7 @@ func (w *World) GenerateLayout(id string) {
 	fmt.Printf("[WORLD] Génération du Dream Plane: %s (Difficulté: %s)\n", id, w.Difficulty.Level)
 
 	gen := board.NewLayoutGenerator()
-	w.DreamPlane = gen.GenerateDreamPlane(id, w.Difficulty.Level, w.WorldsCleared)
+	w.DreamPlane = gen.GenerateDreamPlane(id, w.Difficulty.Level, w.WorldsCleared, w.Player.Stats.Level)
 
 	// Nettoie les anciens grids et entités
 	w.Grids = make(map[string]*board.Grid)
