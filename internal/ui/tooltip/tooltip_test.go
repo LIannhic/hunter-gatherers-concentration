@@ -331,6 +331,37 @@ func TestProviderDifficultyAdvancedDetails(t *testing.T) {
 	}
 }
 
+func TestProviderDifficultyManaCostReplacesAggression(t *testing.T) {
+	p := NewProvider()
+	cases := []struct {
+		level meta.DifficultyLevel
+		mana  int
+	}{
+		{meta.LevelEasy, 3},
+		{meta.LevelNormal, 2},
+		{meta.LevelArcade, 2},
+		{meta.LevelHard, 1},
+		{meta.LevelInsane, 1},
+	}
+	for _, tc := range cases {
+		got := p.Build(Target{Kind: KindDifficulty, ID: string(tc.level)},
+			Context{SelectedDifficulty: tc.level})
+		wantLine := i18n.T("tooltip.difficulty.mana_cost", tc.mana)
+		found := false
+		for _, line := range got.Lines {
+			if strings.Contains(line.Text, "Agressivité") || strings.Contains(line.Text, "Aggression") {
+				t.Errorf("%s : l'agressivité ne doit plus apparaître : %q", tc.level, line.Text)
+			}
+			if line.Text == wantLine {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s : coût en mana %q attendu dans %+v", tc.level, wantLine, got.Lines)
+		}
+	}
+}
+
 func TestTooltipBoxHeightSymmetric(t *testing.T) {
 	got := tooltipBoxHeight(3, 10, 3)
 	want := 2*tooltipPadding + 10 + 3 + 2*tooltipLineHeight

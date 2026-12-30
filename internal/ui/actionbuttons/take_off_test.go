@@ -28,7 +28,7 @@ func newTakeOffTestManager(revealedCount int, singleTrap bool) *Manager {
 }
 
 func TestEstimateActionCost_TakeOff(t *testing.T) {
-	mana, health, sanity := EstimateActionCost(BtnTakeOff, 1, 0)
+	mana, health, sanity := EstimateActionCost(BtnTakeOff, 1, 0, 2)
 	if mana != 3 || health != 0 || sanity != 1 {
 		t.Errorf("coût TAKE OFF = (%d,%d,%d), attendu (3,0,1)", mana, health, sanity)
 	}
