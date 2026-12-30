@@ -37,6 +37,7 @@ const (
 	LevelUp            Type = "level_up"
 	CreatureAttacked   Type = "creature_attacked"
 	ComboTriggered     Type = "combo_triggered"
+	OrientationSynergy Type = "orientation_synergy"
 	// Animation events pour l'UI
 	AnimationStarted Type = "animation_started"
 	AnimationEnded   Type = "animation_ended"
@@ -253,17 +254,19 @@ func NewTileMatchedEvent(tilePos entity.Position, entityID string, name string, 
 	}
 }
 
-func NewTileMergedEvent(tilePos entity.Position, entityID string, name string, entityType entity.Type, level int, gridID string) Event {
+func NewTileMergedEvent(tilePos entity.Position, entityID string, name string, entityType entity.Type, level int, gridID string, orientation, otherOrientation entity.Direction) Event {
 	return Event{
 		Type:     TileMerged,
 		SourceID: entityID,
 		Payload: map[string]interface{}{
-			"position":    tilePos,
-			"entity_id":   entityID,
-			"name":        name,
-			"entity_type": entityType,
-			"level":       level,
-			"grid_id":     gridID,
+			"position":         tilePos,
+			"entity_id":        entityID,
+			"name":             name,
+			"entity_type":      entityType,
+			"level":            level,
+			"grid_id":          gridID,
+			"orientation":      orientation,
+			"other_orientation": otherOrientation,
 		},
 		Timestamp: time.Now(),
 	}
@@ -421,6 +424,20 @@ func NewLevelUpEvent(newLevel int) Event {
 		SourceID: "player",
 		Payload: map[string]interface{}{
 			"level": newLevel,
+		},
+		Timestamp: time.Now(),
+	}
+}
+
+// NewOrientationSynergyEvent porte le libellé court d'orientation publié avant
+// l'actualisation du combo (uniquement pour Identique et Opposée).
+func NewOrientationSynergyEvent(label, class string) Event {
+	return Event{
+		Type:     OrientationSynergy,
+		SourceID: "combo_system",
+		Payload: map[string]interface{}{
+			"label": label,
+			"class": class,
 		},
 		Timestamp: time.Now(),
 	}

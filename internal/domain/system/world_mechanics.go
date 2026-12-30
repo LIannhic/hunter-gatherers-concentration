@@ -72,14 +72,23 @@ func (w *World) FlipTile(gridID string, pos board.Position, flipDir entity.FlipD
 
 	// 6. Transformation diédrique persistante (Composition globale)
 	currentTrans := ent.GetTransformation()
+	beforeOrient := ent.GetOrientation()
 	applyTrans := flipDir.ToTransformation()
 
 	// aux axes de l'écran (le curseur du joueur), peu importe l'état de la tuile.
 	newTrans := entity.Compose(currentTrans, applyTrans)
 	ent.SetTransformation(newTrans)
+	afterOrient := ent.GetOrientation()
 
-	fmt.Printf("[D4] Tuile %s : %s -> %s (via clic %s)\n",
-		topEntityID, currentTrans.String(), newTrans.String(), flipDir.String())
+	// Seule une parcelle plate (SlopeFlat) inverse la parité « dos / envers » :
+	// l'orientation est conservée mais la tuile passe sous un dos.
+	if plot.Tilt == board.SlopeFlat {
+		ent.ToggleMirrored()
+	}
+
+	fmt.Printf("[D4] Tuile %s : %s -> %s (via clic %s) | orientation %s -> %s | miroir %t\n",
+		topEntityID, currentTrans.String(), newTrans.String(), flipDir.String(),
+		beforeOrient.String(), afterOrient.String(), ent.IsMirrored())
 
 	// 7. Notification IMMÉDIATE pour l'UI
 	// On utilise PublishImmediate car le Renderer doit capter l'état exact au moment du clic
@@ -165,12 +174,19 @@ func (w *World) RevealTile(gridID string, pos board.Position, flipDir entity.Fli
 
 		// 2. Applique la transformation géométrique du flip
 		currentTrans := ent.GetTransformation()
+		beforeOrient := ent.GetOrientation()
 		applyTrans := flipDir.ToTransformation()
 		newTrans := entity.Compose(currentTrans, applyTrans)
 		ent.SetTransformation(newTrans)
+		afterOrient := ent.GetOrientation()
 
-		fmt.Printf("[D4] Reveal %s : %s -> %s (via clic %s)\n",
-			topEntityID, currentTrans.String(), newTrans.String(), flipDir.String())
+		if plot.Tilt == board.SlopeFlat {
+			ent.ToggleMirrored()
+		}
+
+		fmt.Printf("[D4] Reveal %s : %s -> %s (via clic %s) | orientation %s -> %s | miroir %t\n",
+			topEntityID, currentTrans.String(), newTrans.String(), flipDir.String(),
+			beforeOrient.String(), afterOrient.String(), ent.IsMirrored())
 
 		// 3. Publie l'événement pour déclencher l'animation visuelle dans l'UI
 		w.EventBus.Publish(event.NewEntityRevealedEvent(

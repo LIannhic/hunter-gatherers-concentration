@@ -222,9 +222,8 @@ func (c *MatchTilesCommand) CanExecute() bool {
 		return false
 	}
 
-	// Vérifie le coût en mana
-	// Match = 1 mana.
-	if c.World.Player.Stats.Mana < 1 {
+	// Vérifie le coût en mana selon la difficulté (Easy 3, Normal/Arcade 2, Hard/Insane 1).
+	if c.World.Player.Stats.Mana < c.World.Difficulty.PairManaCost {
 		return false
 	}
 
@@ -262,8 +261,14 @@ func (c *MatchTilesCommand) Execute() error {
 	pos1 := entity1.GetPosition()
 	pos2 := entity2.GetPosition()
 	level := entity1.GetCumulationLevel()
+	// Orientation et parité miroir capturées avant RemoveEntity (les entités ne
+	// sont plus disponibles dans le manager au moment du traitement de l'événement).
+	orient1 := entity1.GetOrientation()
+	orient2 := entity2.GetOrientation()
+	mirrored1 := entity1.IsMirrored()
+	mirrored2 := entity2.IsMirrored()
 
-	c.World.Player.ConsumeMana(1)
+	c.World.Player.ConsumeMana(c.World.Difficulty.PairManaCost)
 
 	// Refactorisation DDD : La logique d'association est déléguée au Domaine (AssocEngine)
 	result, err := c.AssocEng.TryAssociate(entity1, entity2)
@@ -307,8 +312,12 @@ func (c *MatchTilesCommand) Execute() error {
 				"grid_id_2":   gridID2,
 				"name":        typeName,
 				"entity_type": entity1.GetType(),
-				"assoc_types": assocTypeStrings,
-				"level":       level,
+				"assoc_types":       assocTypeStrings,
+				"level":             level,
+				"orientation":       orient1,
+				"other_orientation": orient2,
+				"mirrored":          mirrored1,
+				"other_mirrored":    mirrored2,
 			},
 		})
 
@@ -515,6 +524,11 @@ func (c *MergeTilesCommand) Execute() error {
 
 	pos1 := e1.GetPosition()
 	level := e1.GetCumulationLevel()
+	// Capture avant RemoveEntity(e2) : e1 survit mais e2 est retiré avant publication.
+	orient1 := e1.GetOrientation()
+	orient2 := e2.GetOrientation()
+	mirrored1 := e1.IsMirrored()
+	mirrored2 := e2.IsMirrored()
 	cost := 3 * (level + 1)
 	c.World.Player.ConsumeMana(cost)
 	c.World.Player.ConsumeSanity(1)
@@ -542,14 +556,19 @@ func (c *MergeTilesCommand) Execute() error {
 		}
 
 		// Notification de fusion
-		c.World.EventBus.Publish(event.NewTileMergedEvent(
+		mergeEv := event.NewTileMergedEvent(
 			entity.Position(pos1),
 			string(e1.GetID()),
 			e1.GetMatchID(),
 			e1.GetType(),
 			level+1,
 			c.GridID,
-		))
+			orient1,
+			orient2,
+		)
+		mergeEv.Payload["mirrored"] = mirrored1
+		mergeEv.Payload["other_mirrored"] = mirrored2
+		c.World.EventBus.Publish(mergeEv)
 
 		// Animation visuelle de retournement (fermeture)
 		// Utilise le Tilt de la tuile si l'entité est au sommet, sinon direction par défaut

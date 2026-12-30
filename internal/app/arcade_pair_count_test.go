@@ -21,7 +21,7 @@ func TestArcadeMergesAndMatchesCountAsPairs(t *testing.T) {
 
 	// Une fusion compte comme une paire.
 	w.EventBus.PublishImmediate(event.NewTileMergedEvent(
-		entity.Position{X: 0, Y: 0}, "e1", "dreamberry", entity.TypeResource, 1, "g"))
+		entity.Position{X: 0, Y: 0}, "e1", "dreamberry", entity.TypeResource, 1, "g", entity.DirNorth, entity.DirSouth))
 	if got := w.MatchesSinceLastLevel; got != 1 {
 		t.Fatalf("après fusion : MatchesSinceLastLevel = %d, attendu 1", got)
 	}
@@ -41,7 +41,7 @@ func TestArcadeMergesAndMatchesCountAsPairs(t *testing.T) {
 
 	// Une fusion de pièges ne compte pas.
 	w.EventBus.PublishImmediate(event.NewTileMergedEvent(
-		entity.Position{X: 0, Y: 0}, "t1", "trap", entity.TypeTrap, 1, "g"))
+		entity.Position{X: 0, Y: 0}, "t1", "trap", entity.TypeTrap, 1, "g", entity.DirNorth, entity.DirSouth))
 	if got := w.MatchesSinceLastLevel; got != 0 {
 		t.Errorf("une fusion de pièges ne doit pas compter, eu %d", got)
 	}
