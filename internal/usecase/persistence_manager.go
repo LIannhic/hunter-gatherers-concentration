@@ -113,7 +113,9 @@ func (m *PersistenceManager) SaveCurrentGame(hub *meta.Hub, p *player.Player, me
 	save.Meta.Difficulty = difficulty
 	save.Meta.TotalPlaytime += sessionDuration
 
-	// Mise à jour du score (basé sur l'XP totale)
+	// Cumul inter-runs (sans butin) : distinct du score de fin de run
+	// (FinalScore = RunExperience intacte + valeur des butins restants).
+	// TotalExperience a déjà été ajustée par l'XP retenue selon l'issue.
 	save.Meta.LastScore = p.Stats.TotalExperience
 	if save.Meta.LastScore > save.Meta.MaxScore {
 		save.Meta.MaxScore = save.Meta.LastScore
@@ -139,7 +141,8 @@ func (m *PersistenceManager) HandleDeath(hub *meta.Hub, p *player.Player, memory
 	save.Meta.Difficulty = difficulty
 	save.Meta.TotalPlaytime += sessionDuration
 
-	// Mise à jour du score même en cas de mort
+	// Cumul inter-runs (sans butin), inchangé sur mort (XP retenue = 0),
+	// distinct du score de fin de run affiché/soumis.
 	save.Meta.LastScore = p.Stats.TotalExperience
 	if save.Meta.LastScore > save.Meta.MaxScore {
 		save.Meta.MaxScore = save.Meta.LastScore

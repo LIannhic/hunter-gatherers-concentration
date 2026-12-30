@@ -14,7 +14,9 @@ import (
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/event"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/meta"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/player"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/system"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/infrastructure/assets"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/usecase"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui"
 	dbg "github.com/LIannhic/hunter-gatherers-concentration/internal/ui/debug"
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/ui/i18n"
@@ -37,17 +39,27 @@ type NotificationMessage struct {
 	Speed       float64
 }
 
-// ComboMessage représente un message de combo "juicy"
+// ComboMessage est le message juicy persistant tant que le combo est actif.
 type ComboMessage struct {
 	Text        string
-	Timer       int
-	MaxTimer    int
-	Juiciness   int
 	Count       int
-	Scale       float64
-	YOffset     float64
-	XOffset     float64
+	Juiciness   int
 	TurnCreated int
+}
+
+// OrientationMessage est le libellé court de synergie d'orientation, éphémère,
+// affiché à la même hauteur que la ComboZone sans effacer le combo.
+type OrientationMessage struct {
+	Text  string
+	Timer int
+}
+
+const comboZoneOrientationFrames = 60
+
+// comboZoneLineY retourne la baseline verticale commune dans le repère de
+// ComboZone : centrée dans le cadre avec le décalage historique du combo.
+func comboZoneLineY() float64 {
+	return float64(ui.ComboZoneH)/2 + float64(ui.ComboTextOffY)
 }
 
 // HUD affiche les informations de jeu
@@ -61,6 +73,7 @@ type HUD struct {
 	showHelp             bool
 	assetPage            int
 	showVictory          bool
+	endWindowEscape      bool // true = fenêtre de fin « Fuite » (orange), false = Victoire (vert)
 	fullFeedbackTimer    int // Timer pour le retour visuel d'inventaire plein
 
 	inventoryOffscreen *ebiten.Image // Buffer pour le clipping de l'inventaire
@@ -105,8 +118,10 @@ type HUD struct {
 	toxicIntensity float64 // Intensité de la toxicité pour le feedback visuel
 	lastToxicTurn  int     // Dernier tour où on a reçu des dégâts de poison
 
-	// Combo Juicy
-	comboMsg *ComboMessage
+	// Combo persistant + libellé d'orientation éphémère (même hauteur)
+	comboMsg        *ComboMessage
+	orientationMsg  *OrientationMessage
+	comboZoneBuffer *ebiten.Image // rendu tamponné pour clipping strict dans ComboZone
 
 	// Navigation des stades dans l'atlas des assets
 	resourceStageIndex map[string]int
@@ -142,6 +157,7 @@ func NewHUD(world *domain.World) *HUD {
 		// Pre-allocate offscreen buffers for message area clipping
 		messageLeftBuffer:    ebiten.NewImage(ui.MessageBoxWLeft, ui.MessageBoxHLeft),
 		messageRightBuffer:   ebiten.NewImage(ui.MessageBoxWRight, ui.MessageBoxHRight),
+		comboZoneBuffer:      ebiten.NewImage(ui.ComboZoneW, ui.ComboZoneH),
 		whitePixel:           ebiten.NewImage(1, 1),
 		selectedLoots:        make(map[int]bool),
 		selectedLootIndex:    -1,
@@ -223,6 +239,35 @@ func NewHUD(world *domain.World) *HUD {
 		h.AddMessage(fmt.Sprintf(i18n.T("hud.amnesia"), duration), "right")
 	})
 
+	// S'abonne à la synergie d'orientation (libellé court, canal dédié)
+	world.EventBus.SubscribeFunc(event.OrientationSynergy, func(e event.Event) {
+		class, _ := e.Payload["class"].(string)
+		label, _ := e.Payload["label"].(string)
+		key := ""
+		switch label {
+		case "MÊME CAP":
+			key = "combo.orientation.same"
+		case "OPPOSÉ":
+			key = "combo.orientation.opposite"
+		case "REFLET":
+			key = "combo.orientation.reflection"
+		case "REFLET OPPOSÉ":
+			key = "combo.orientation.reflection_opposite"
+		default:
+			switch class {
+			case string(system.OrientationIdentical):
+				key = "combo.orientation.same"
+			case string(system.OrientationOpposite):
+				key = "combo.orientation.opposite"
+			}
+		}
+		if key != "" {
+			label = i18n.T(key)
+		}
+		// Éphémère : ne touche pas au combo persistant.
+		h.orientationMsg = &OrientationMessage{Text: label, Timer: comboZoneOrientationFrames}
+	})
+
 	// S'abonne aux combos juicy
 	world.EventBus.SubscribeFunc(event.ComboTriggered, func(e event.Event) {
 		txt, _ := e.Payload["text"].(string)
@@ -233,10 +278,6 @@ func NewHUD(world *domain.World) *HUD {
 			Text:        txt,
 			Count:       count,
 			Juiciness:   juiciness,
-			Timer:       120,
-			MaxTimer:    120,
-			Scale:       1.0,
-			XOffset:     100.0,
 			TurnCreated: h.world.Turn + 1, // +1 car Turn est incrémenté dans le même Engine.Update()
 		}
 	})
@@ -290,27 +331,16 @@ func (h *HUD) Update() {
 	h.updateMessageArea("left")
 	h.updateMessageArea("right")
 
-	// Update combo message
-	if h.comboMsg != nil {
-		// Efface si le tour a changé (fin de tour)
-		if h.world.Turn > h.comboMsg.TurnCreated {
-			h.comboMsg = nil
-		} else {
-			// Animation de slide vers le centre
-			h.comboMsg.XOffset *= 0.85
-			if math.Abs(h.comboMsg.XOffset) < 0.5 {
-				h.comboMsg.XOffset = 0
-			}
+	// Le combo persiste tant que le tour n'a pas changé.
+	if h.comboMsg != nil && h.world != nil && h.world.Turn > h.comboMsg.TurnCreated {
+		h.comboMsg = nil
+	}
 
-			h.comboMsg.YOffset = 0
-
-			// Pulse initial
-			t := float64(h.comboMsg.MaxTimer - h.comboMsg.Timer)
-			if t < 20 {
-				h.comboMsg.Scale = 1.0 + (math.Sin(t*0.2) * 0.5 * float64(h.comboMsg.Juiciness) / 3.0)
-			} else {
-				h.comboMsg.Scale = 1.0
-			}
+	// Le libellé d'orientation est seul à s'effacer à la fin de son timer.
+	if h.orientationMsg != nil {
+		h.orientationMsg.Timer--
+		if h.orientationMsg.Timer <= 0 {
+			h.orientationMsg = nil
 		}
 	}
 
@@ -523,6 +553,7 @@ func (h *HUD) ClearMessages() {
 	h.activeLeft = nil
 	h.activeRight = nil
 	h.comboMsg = nil
+	h.orientationMsg = nil
 }
 
 // ToggleDetails bascule l'affichage de la fenêtre de détails
@@ -587,6 +618,16 @@ func (h *HUD) ToggleDebugWindow() {
 
 func (h *HUD) ShowVictory() {
 	h.showVictory = true
+	h.endWindowEscape = false
+	h.showDetails = false
+	h.showInventoryDetails = false
+	h.showAssetsDetails = false
+}
+
+// ShowEscape affiche la fenêtre de fin orange dédiée à l'évasion par portail.
+func (h *HUD) ShowEscape() {
+	h.showVictory = true
+	h.endWindowEscape = true
 	h.showDetails = false
 	h.showInventoryDetails = false
 	h.showAssetsDetails = false
@@ -594,10 +635,23 @@ func (h *HUD) ShowVictory() {
 
 func (h *HUD) HideVictory() {
 	h.showVictory = false
+	h.endWindowEscape = false
+}
+
+func (h *HUD) HideEndWindow() {
+	h.HideVictory()
 }
 
 func (h *HUD) IsVictoryVisible() bool {
 	return h.showVictory
+}
+
+func (h *HUD) IsEndWindowVisible() bool {
+	return h.showVictory
+}
+
+func (h *HUD) IsEscapeWindowVisible() bool {
+	return h.showVictory && h.endWindowEscape
 }
 
 // Render dessine le HUD complet
@@ -637,7 +691,11 @@ func (h *HUD) Render(screen *ebiten.Image) {
 	}
 
 	if h.showVictory {
-		h.renderVictoryWindow(screen)
+		if h.endWindowEscape {
+			h.renderEscapeWindow(screen)
+		} else {
+			h.renderVictoryWindow(screen)
+		}
 	}
 
 	// NOUVEAU: Rendu des fenêtres modales
@@ -680,102 +738,98 @@ func (h *HUD) renderMessageArea(screen *ebiten.Image, area string) {
 	screen.DrawImage(buf, op)
 }
 
+// renderJuicyCombo rend dans un tampon aux dimensions exactes de ComboZone :
+// clipping strict, rien hors cadre. Le combo reste persistant ; le libellé
+// d'orientation éphémère s'affiche à la même hauteur pendant son timer, puis
+// le combo réapparaît sans avoir été effacé.
 func (h *HUD) renderJuicyCombo(screen *ebiten.Image) {
-	// APRÈS (style message box)
-	h.fillRect(screen, float32(ui.ComboZoneX), float32(ui.ComboZoneY),
-		float32(ui.ComboZoneW), float32(ui.ComboZoneH),
-		color.RGBA{20, 20, 30, 180})
-	h.strokeRect(screen, float32(ui.ComboZoneX), float32(ui.ComboZoneY),
-		float32(ui.ComboZoneW), float32(ui.ComboZoneH),
-		1, color.RGBA{100, 100, 150, 100})
+	buf := h.comboZoneBuffer
+	w, hBox := ui.ComboZoneW, ui.ComboZoneH
+	buf.Clear()
 
-	if h.comboMsg == nil {
-		return
-	}
+	h.fillRect(buf, 0, 0, float32(w), float32(hBox), color.RGBA{20, 20, 30, 180})
+	h.strokeRect(buf, 0, 0, float32(w), float32(hBox), 1, color.RGBA{100, 100, 150, 100})
 
-	// Position dans la combo zone (au-dessus des jauges)
-	baseX := ui.ComboZoneX + ui.ComboZoneW/2
-	baseY := ui.ComboZoneY + ui.ComboZoneH/2 + ui.ComboTextOffY + h.comboMsg.YOffset
+	baseX := float64(w) / 2
+	lineY := comboZoneLineY() // hauteur commune : centrée comme l'était le combo
+	outline := [][2]int{{-1, 0}, {1, 0}, {0, -1}, {0, 1}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1}}
 
-	// Fond coloré selon juiciness
-	var bgClr color.RGBA
-	switch h.comboMsg.Juiciness {
-	case 1:
-		bgClr = color.RGBA{40, 40, 60, 220}
-	case 2:
-		bgClr = color.RGBA{60, 60, 20, 220}
-	case 3:
-		bgClr = color.RGBA{80, 50, 10, 220}
-	case 4:
-		bgClr = color.RGBA{100, 20, 20, 220}
-	case 5:
-		bgClr = color.RGBA{60, 20, 80, 220}
-	}
-	h.fillRect(screen, float32(ui.ComboZoneX+2), float32(ui.ComboZoneY+2),
-		float32(ui.ComboZoneW-4), float32(ui.ComboZoneH-4), bgClr)
+	if h.orientationMsg != nil {
+		// Synergie éphémère, centrée à la même hauteur que le combo.
+		tw := textutil.MeasureWidth(h.orientationMsg.Text)
+		tx := baseX - float64(tw)/2
+		orange := color.RGBA{255, 180, 60, 255}
+		for _, d := range outline {
+			textutil.Draw(buf, h.orientationMsg.Text, int(tx)+d[0], int(lineY)+d[1], color.RGBA{0, 0, 0, 220})
+		}
+		textutil.Draw(buf, h.orientationMsg.Text, int(tx), int(lineY), orange)
+	} else if h.comboMsg != nil {
+		// Combo persistant : mot juicy et multiplicateur espacés de 14 px.
+		msg := h.comboMsg
+		var bgClr, clr color.RGBA
+		switch msg.Juiciness {
+		case 1:
+			bgClr, clr = color.RGBA{40, 40, 60, 220}, color.RGBA{255, 255, 255, 255}
+		case 2:
+			bgClr, clr = color.RGBA{60, 60, 20, 220}, color.RGBA{255, 255, 100, 255}
+		case 3:
+			bgClr, clr = color.RGBA{80, 50, 10, 220}, color.RGBA{255, 200, 50, 255}
+		case 4:
+			bgClr, clr = color.RGBA{100, 20, 20, 220}, color.RGBA{255, 100, 100, 255}
+		case 5:
+			bgClr = color.RGBA{60, 20, 80, 220}
+			hue := float64(h.pulseFrame%60) / 60.0
+			clr = hsvToRgb(hue, 1.0, 1.0)
+		default:
+			bgClr, clr = color.RGBA{40, 40, 60, 220}, color.RGBA{255, 255, 255, 255}
+		}
+		h.fillRect(buf, 2, 2, float32(w-4), float32(hBox-4), bgClr)
 
-	// Animation de tremblement (Shake)
-	shakeX := 0.0
-	shakeY := 0.0
-	if h.comboMsg.Juiciness >= 3 {
-		amp := float64(h.comboMsg.Juiciness-2) * 2.0
-		shakeX = math.Sin(float64(h.pulseFrame)*0.8) * amp
-		shakeY = math.Cos(float64(h.pulseFrame)*0.7) * amp
-	}
+		shakeX, shakeY := 0.0, 0.0
+		if msg.Juiciness >= 3 {
+			amp := float64(msg.Juiciness-2) * 2.0
+			shakeX = math.Sin(float64(h.pulseFrame)*0.8) * amp
+			shakeY = math.Cos(float64(h.pulseFrame)*0.7) * amp
+		}
+		if msg.Juiciness >= 4 {
+			for i := 0; i < 4; i++ {
+				angle := float64(i)*math.Pi/2 + float64(h.pulseFrame)*0.1
+				dist := 30.0 + math.Sin(float64(h.pulseFrame)*0.2)*5.0
+				px := baseX + math.Cos(angle)*dist
+				py := lineY + 5 + math.Sin(angle)*dist
+				h.fillRect(buf, float32(px-2), float32(py-2), 4, 4, clr)
+			}
+		}
 
-	// Détermine la couleur en fonction du combo/juiciness
-	var clr color.RGBA
-	switch h.comboMsg.Juiciness {
-	case 1:
-		clr = color.RGBA{255, 255, 255, 255}
-	case 2:
-		clr = color.RGBA{255, 255, 100, 255}
-	case 3:
-		clr = color.RGBA{255, 200, 50, 255}
-	case 4:
-		clr = color.RGBA{255, 100, 100, 255}
-	case 5:
-		hue := float64(h.pulseFrame%60) / 60.0
-		clr = hsvToRgb(hue, 1.0, 1.0)
-	}
-
-	// Effet "Pop" initial
-	popScale := 0.0
-	if h.comboMsg.Timer > h.comboMsg.MaxTimer-10 {
-		popScale = float64(h.comboMsg.MaxTimer-h.comboMsg.Timer) * 2.0
-	}
-
-	// Particules décoratives pour juiciness élevée
-	if h.comboMsg.Juiciness >= 4 {
-		for i := 0; i < 4; i++ {
-			angle := float64(i)*math.Pi/2 + float64(h.pulseFrame)*0.1
-			dist := 30.0 + math.Sin(float64(h.pulseFrame)*0.2)*5.0
-			px := float64(baseX) + math.Cos(angle)*dist
-			py := float64(baseY) + math.Sin(angle)*dist
-			h.fillRect(screen, float32(px-2), float32(py-2), 4, 4, clr)
+		wordW := float64(textutil.MeasureWidth(msg.Text))
+		gap := 14.0
+		countText := ""
+		countW := 0.0
+		if msg.Count > 1 {
+			countText = fmt.Sprintf("x%d", msg.Count)
+			countW = float64(textutil.MeasureWidth(countText))
+		} else {
+			gap = 0
+		}
+		tx := baseX - (wordW+gap+countW)/2 + shakeX
+		ty := lineY + shakeY
+		for _, d := range outline {
+			textutil.Draw(buf, msg.Text, int(tx)+d[0], int(ty)+d[1], color.RGBA{0, 0, 0, 220})
+		}
+		textutil.Draw(buf, msg.Text, int(tx), int(ty), clr)
+		if countText != "" {
+			cx := tx + wordW + gap
+			for _, d := range outline {
+				textutil.Draw(buf, countText, int(cx)+d[0], int(ty)+d[1], color.RGBA{0, 0, 0, 220})
+			}
+			textutil.Draw(buf, countText, int(cx), int(ty), color.RGBA{255, 255, 255, 255})
 		}
 	}
 
-	// Texte avec outline noir (8 directions, 1px) pour lisibilité
-	textStr := h.comboMsg.Text
-	tw := float64(len(textStr) * 7)
-	tx := float64(baseX) - tw/2 + shakeX + h.comboMsg.XOffset
-	ty := float64(baseY) + shakeY
-	black := color.RGBA{0, 0, 0, 220}
-
-	// Outline noir
-	for _, d := range [][2]int{{-1, 0}, {1, 0}, {0, -1}, {0, 1}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1}} {
-		textutil.Draw(screen, textStr, int(tx)+d[0], int(ty)+d[1], black)
-	}
-
-	// Texte coloré par-dessus
-	textutil.Draw(screen, textStr, int(tx), int(ty), clr)
-
-	// Affiche le multiplicateur
-	if h.comboMsg.Count > 1 {
-		countText := fmt.Sprintf("x%d", h.comboMsg.Count)
-		textutil.Draw(screen, countText, int(tx+tw+5+popScale), int(ty+popScale), color.RGBA{255, 255, 255, 255})
-	}
+	// Blit unique : tout ce qui dépasse les bornes de ComboZone est clippé.
+	op := &ebiten.DrawImageOptions{}
+	op.GeoM.Translate(float64(ui.ComboZoneX), float64(ui.ComboZoneY))
+	screen.DrawImage(buf, op)
 }
 
 // hsvToRgb conversion simple pour l'effet arc-en-ciel
@@ -1061,6 +1115,64 @@ func (h *HUD) drawButton(screen *ebiten.Image, x, y, w, buttonH float32, label s
 	textutil.Draw(screen, label, tx, ty, color.White)
 }
 
+// renderEscapeWindow dessine la fenêtre de fin orange de l'évasion par portail.
+func (h *HUD) renderEscapeWindow(screen *ebiten.Image) {
+	h.fillRect(screen, 0, 0, float32(ui.ScreenWidth), float32(ui.ScreenHeight), color.RGBA{0, 0, 0, 220})
+
+	winW, winH := 600, 420
+	x := (ui.ScreenWidth - winW) / 2
+	y := (ui.ScreenHeight - winH) / 2
+
+	h.fillRect(screen, float32(x), float32(y), float32(winW), float32(winH), color.RGBA{50, 30, 10, 255})
+	h.strokeRect(screen, float32(x), float32(y), float32(winW), float32(winH), 3, color.RGBA{255, 165, 40, 255})
+
+	orange := color.RGBA{255, 180, 60, 255}
+	textutil.Draw(screen, i18n.T("escape.title"), x+115, y+45, orange)
+	textutil.Draw(screen, i18n.T("escape.sub"), x+100, y+75, color.White)
+	textutil.Draw(screen, i18n.T("escape.penalty"), x+100, y+100, color.RGBA{220, 180, 120, 255})
+
+	resourceCount := 0
+	creatureCount := 0
+	for _, item := range h.world.Player.Inventory.Items {
+		switch item.OriginalType {
+		case entity.TypeResource:
+			resourceCount++
+		case entity.TypeCreature:
+			creatureCount++
+		}
+	}
+
+	statsY := y + 135
+	textutil.Draw(screen, fmt.Sprintf(i18n.T("victory.resources"), resourceCount), x+100, statsY, color.White)
+	textutil.Draw(screen, fmt.Sprintf(i18n.T("victory.creatures"), creatureCount), x+100, statsY+26, color.White)
+	textutil.Draw(screen, fmt.Sprintf(i18n.T("victory.combo_bonus"), h.world.Player.Stats.TotalComboBonus), x+100, statsY+52, color.RGBA{150, 200, 255, 255})
+
+	retained := usecase.RetainedRunExperience(h.world.Player.Stats.RunExperience, usecase.OutcomeEscape)
+	textutil.Draw(screen, fmt.Sprintf(i18n.T("escape.retained_xp"), retained), x+100, statsY+78, orange)
+
+	finalScore := usecase.FinalScore(h.world.Player.Stats.RunExperience, h.world.Player.Inventory.Items)
+	valText := fmt.Sprintf(i18n.T("escape.total_score"), finalScore)
+	if h.world.IsCheated {
+		valText += i18n.T("victory.cheat_detected")
+	}
+	textutil.Draw(screen, valText, x+100, statsY+108, color.RGBA{255, 255, 100, 255})
+
+	// Boutons REJOUER / MENU : mêmes rectangles que la fenêtre de victoire.
+	btnW, btnH := 160, 40
+	bx1 := x + 100
+	by := y + 330
+	h.fillRect(screen, float32(bx1), float32(by), float32(btnW), float32(btnH), color.RGBA{80, 55, 20, 255})
+	h.strokeRect(screen, float32(bx1), float32(by), float32(btnW), float32(btnH), 1, color.White)
+	textutil.Draw(screen, i18n.T("victory.replay"), bx1+50, by+25, color.White)
+
+	bx2 := x + 340
+	h.fillRect(screen, float32(bx2), float32(by), float32(btnW), float32(btnH), color.RGBA{80, 40, 40, 255})
+	h.strokeRect(screen, float32(bx2), float32(by), float32(btnW), float32(btnH), 1, color.White)
+	textutil.Draw(screen, i18n.T("victory.menu"), bx2+60, by+25, color.White)
+
+	textutil.Draw(screen, i18n.T("victory.esc_hint"), x+130, y+390, color.RGBA{150, 150, 150, 255})
+}
+
 // renderVictoryWindow dessine l'écran de victoire
 func (h *HUD) renderVictoryWindow(screen *ebiten.Image) {
 	// Overlay plein écran via le buffer pré-alloué
@@ -1077,28 +1189,15 @@ func (h *HUD) renderVictoryWindow(screen *ebiten.Image) {
 	textutil.Draw(screen, i18n.T("victory.sub"), x+150, y+80, color.White)
 	textutil.Draw(screen, i18n.T("victory.esc_hint"), x+130, y+100, color.RGBA{150, 150, 150, 255})
 
-	// Calcul des gains
-	totalValue := 0
+	// Calcul des gains : l'unique source du score de fin est usecase.FinalScore.
 	resourceCount := 0
 	creatureCount := 0
 	for _, item := range h.world.Player.Inventory.Items {
-		val := 0
-		level := item.GetCumulationLevel()
-		if level == 0 {
-			val = 100
-		} else {
-			base := (1 << level) * 100
-			bonus := (1 << (level - 1)) * 100 / 2
-			val = base + bonus
-		}
-
 		switch item.OriginalType {
 		case entity.TypeResource:
 			resourceCount++
-			totalValue += val
 		case entity.TypeCreature:
 			creatureCount++
-			totalValue += val
 		}
 	}
 
@@ -1107,7 +1206,7 @@ func (h *HUD) renderVictoryWindow(screen *ebiten.Image) {
 	textutil.Draw(screen, fmt.Sprintf(i18n.T("victory.creatures"), creatureCount), x+100, statsY+30, color.White)
 	textutil.Draw(screen, fmt.Sprintf(i18n.T("victory.combo_bonus"), h.world.Player.Stats.TotalComboBonus), x+100, statsY+60, color.RGBA{150, 200, 255, 255})
 
-	finalScore := h.world.Player.Stats.RunExperience + totalValue
+	finalScore := usecase.FinalScore(h.world.Player.Stats.RunExperience, h.world.Player.Inventory.Items)
 	valText := fmt.Sprintf(i18n.T("victory.total_score"), finalScore)
 	if h.world.IsCheated {
 		valText += i18n.T("victory.cheat_detected")
