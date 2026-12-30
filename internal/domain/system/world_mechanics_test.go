@@ -1,6 +1,9 @@
 package system
 
 import (
+	"io"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/board"
@@ -79,5 +82,86 @@ func TestMatchTile(t *testing.T) {
 	// Vérifie que l'entité possède bien le bit Matched
 	if r.GetState()&entity.Matched == 0 {
 		t.Error("Entity state should have the Matched bit flag active")
+	}
+}
+
+func TestFlipTileLogsOrientationBeforeAndAfter(t *testing.T) {
+	w := NewWorld()
+	w.CreateGrid("test_grid", 4, 4, board.BiomeDefault)
+	pos := board.Position{X: 1, Y: 1}
+	r, err := w.SpawnResource("test_grid", "dreamberry", entity.Position(pos))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.SetOrientation(entity.DirSouth)
+
+	orig := os.Stdout
+	rd, wr, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = wr
+	_, err = w.FlipTile("test_grid", pos, entity.FlipTop, "player_action")
+	_ = wr.Close()
+	os.Stdout = orig
+	out, _ := io.ReadAll(rd)
+	_ = rd.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := string(out)
+	if !strings.Contains(got, "[D4] Tuile ") || !strings.Contains(got, "| orientation South -> North") {
+		t.Fatalf("log d'orientation avant/après attendu (South -> North), eu : %q", got)
+	}
+}
+
+func TestOnlyFlatPlotFlipTogglesMirrored(t *testing.T) {
+	pos := board.Position{X: 1, Y: 1}
+
+	// Parcelle plate (SlopeFlat) : chaque retournement inverse Mirrored.
+	wFlat := NewWorld()
+	wFlat.CreateGrid("flat", 4, 4, board.BiomeDefault)
+	rFlat, err := wFlat.SpawnResource("flat", "dreamberry", entity.Position(pos))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rFlat.IsMirrored() {
+		t.Fatal("Mirrored doit démarrer à false")
+	}
+	if _, err := wFlat.FlipTile("flat", pos, entity.FlipTop, "player_action"); err != nil {
+		t.Fatal(err)
+	}
+	if !rFlat.IsMirrored() {
+		t.Error("flip caché->révélé sur SlopeFlat doit activer Mirrored")
+	}
+	if _, err := wFlat.FlipTile("flat", pos, entity.FlipCenter, "system_hide"); err != nil {
+		t.Fatal(err)
+	}
+	if rFlat.IsMirrored() {
+		t.Error("flip révélé->caché sur SlopeFlat doit désactiver Mirrored (toggle)")
+	}
+	if _, err := wFlat.RevealTile("flat", pos, entity.FlipTop, "player_action"); err != nil {
+		t.Fatal(err)
+	}
+	if !rFlat.IsMirrored() {
+		t.Error("RevealTile sur SlopeFlat doit activer Mirrored")
+	}
+
+	// Parcelle pentue (SlopeTop) : même un flip miroir D4 ne touche pas Mirrored.
+	wSlope := NewWorld()
+	wSlope.CreateGrid("slope", 4, 4, board.BiomeForest)
+	rSlope, err := wSlope.SpawnResource("slope", "dreamberry", entity.Position(pos))
+	if err != nil {
+		t.Fatal(err)
+	}
+	grid, _ := wSlope.GetGrid("slope")
+	plot, _ := grid.Get(pos)
+	plot.Tilt = board.SlopeTop
+	if _, err := wSlope.FlipTile("slope", pos, entity.FlipTop, "player_action"); err != nil {
+		t.Fatal(err)
+	}
+	if rSlope.IsMirrored() {
+		t.Error("un flip sur parcelle non plate ne doit pas activer Mirrored")
 	}
 }

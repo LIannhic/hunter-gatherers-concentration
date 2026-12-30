@@ -1511,7 +1511,7 @@ func (r *BoardRenderer) renderSingleTileIDAt(screen *ebiten.Image, x, y float64,
 		y += aa.OffsetY
 	}
 
-	// Gestion de l'angle de rotation (Bounce/NavOrientation)
+	// Gestion de l'angle de rotation (Bounce/NavDirection)
 	var rotationAngle float64
 	if comp, ok := world.Components.Get(entityID, "rotation_animation"); ok {
 		ra := comp.(*component.RotationAnimation)

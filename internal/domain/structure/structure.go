@@ -56,15 +56,15 @@ func NewStructure(stype string, pos entity.Position) *Structure {
 // NavigationStructure représente la logique métier d'une tuile de navigation
 type NavigationStructure struct {
 	entity.BaseEntity
-	NavType    NavType
-	BaseOrient Orientation
+	NavType       NavType
+	BaseDirection entity.Direction
 }
 
-func NewNavigation(navType NavType, orient Orientation) *NavigationStructure {
+func NewNavigation(navType NavType, dir entity.Direction) *NavigationStructure {
 	s := &NavigationStructure{
-		BaseEntity: entity.NewBaseEntity(entity.TypeStructure),
-		NavType:    navType,
-		BaseOrient: orient,
+		BaseEntity:    entity.NewBaseEntity(entity.TypeStructure),
+		NavType:       navType,
+		BaseDirection: dir,
 	}
 	s.AddTag("navigation")
 	s.AddTag(string(navType))

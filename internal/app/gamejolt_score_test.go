@@ -4,6 +4,11 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/entity"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/player"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/system"
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/usecase"
 )
 
 func TestFormatGameJoltScore(t *testing.T) {
@@ -18,7 +23,7 @@ func TestFormatGameJoltScore(t *testing.T) {
 		{0, "Hard", "Défaite", false, "0 XP | Hard | Défaite"},
 		{500, "Insane", "Fuite", false, "500 XP | Insane | Fuite"},
 		{10, "Arcade", "Abandon", false, "10 XP | Arcade | Abandon"},
-		{999999, "Insane", "Abandon", true, "0 XP | Insane | Abandon (triche détectée)"},
+		{999999, "Insane", "Abandon", true, "0 XP | Insane | Abandon (triche)"},
 	}
 	for _, tc := range cases {
 		got := formatGameJoltScore(tc.score, tc.difficulty, tc.outcome, tc.cheated)
@@ -90,5 +95,35 @@ func TestScoreFormatAllCombinationsWithinLimit(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func makeLootItem(origType entity.Type, cumulLevel int) *player.LootItem {
+	item := &player.LootItem{
+		Name:         "test",
+		SourceID:     "test",
+		OriginalType: origType,
+	}
+	item.SetCumulationLevel(cumulLevel)
+	return item
+}
+
+func TestCalculateFinalScoreUsesSingleFormula(t *testing.T) {
+	w := system.NewWorld()
+	w.Player.Stats.RunExperience = 101
+	w.Player.Inventory.Items = []*player.LootItem{
+		makeLootItem(entity.TypeResource, 0),  // 100
+		makeLootItem(entity.TypeCreature, 1),  // 250
+		makeLootItem(entity.TypeArtefact, 0),  // exclu
+		makeLootItem(entity.TypeResource, 2),  // 500
+	}
+	app := &Application{World: w}
+
+	want := 101 + 10 + 25 + 50
+	if got := app.calculateFinalScore(); got != want {
+		t.Errorf("calculateFinalScore = %d, attendu %d", got, want)
+	}
+	if got := usecase.FinalScore(w.Player.Stats.RunExperience, w.Player.Inventory.Items); got != want {
+		t.Errorf("usecase.FinalScore = %d, attendu %d", got, want)
 	}
 }

@@ -3,6 +3,8 @@ package association
 import (
 	"errors"
 	"fmt"
+
+	"github.com/LIannhic/hunter-gatherers-concentration/internal/domain/entity"
 )
 
 // Type d'association
@@ -73,6 +75,7 @@ type Matchable interface {
 	GetCumulationLevel() int
 	IsCumulated() bool
 	GetCategory() string
+	GetOrientation() entity.Direction
 }
 
 // --- Implémentations concrètes des stratégies ---
@@ -285,50 +288,40 @@ func (s *NarrativeStrategy) Resolve(a, b Matchable) (Result, error) {
 	}, nil
 }
 
-// OrientationStrategy : Moitiés de flèches (Nord/Nord, etc.)
+// OrientationStrategy classe la relation d'orientation D4 entre deux tuiles Matchable.
+// Elle n'est pas incluse dans Engine.strategies par défaut afin de ne pas fausser
+// TryAssociate ni déclencher de faux bonus SYNERGIE !.
 type OrientationStrategy struct{}
 
 func (s *OrientationStrategy) Type() Type { return Orientation }
 
-func (s *OrientationStrategy) CanAssociate(a, b Matchable) bool {
-	// 1. On vérifie si ce sont des éléments de navigation (Sorties)
-	if a.GetCategory() == "navigation" && b.GetCategory() == "navigation" {
-		tagA, tagB := a.GetMatchID(), b.GetMatchID()
-		// On attend des tags comme "exit_north_0" et "exit_north_1"
-		if len(tagA) < 11 || len(tagB) < 11 {
-			return false
-		}
-		prefixA := tagA[:len(tagA)-1]
-		prefixB := tagB[:len(tagB)-1]
-
-		// Même direction mais index différent (0 et 1)
-		if prefixA == prefixB && tagA != tagB && (prefixA == "exit_north_" || prefixA == "exit_south_" || prefixA == "exit_east_" || prefixA == "exit_west_") {
-			// On vérifie que les deux tuiles ont une orientation cohérente vers cette direction
-			// Pour les sorties, on attend que le "Haut" de l'asset pointe vers l'extérieur du plateau.
-			// TODO: Implémenter la vérification stricte de GetOrientation() == targetDir.
-			return true
-		}
-		return false
+// Classify compare l'orientation cardinale {N, E, S, O} des deux tuiles.
+func (s *OrientationStrategy) Classify(a, b Matchable) entity.OrientationClass {
+	if a == nil || b == nil {
+		return entity.OrientationOther
 	}
+	return entity.CompareOrientations(a.GetOrientation(), b.GetOrientation())
+}
 
-	// 2. TODO : Implémenter la logique générique pour toutes les tuiles
-	// basées sur leur GetOrientation() réelle et la direction de la sortie
-	return false
+func (s *OrientationStrategy) CanAssociate(a, b Matchable) bool {
+	return s.Classify(a, b) == entity.OrientationIdentical
 }
 
 func (s *OrientationStrategy) Resolve(a, b Matchable) (Result, error) {
-	if !s.CanAssociate(a, b) {
-		return Result{Success: false}, errors.New("orientation non complémentaire")
+	class := s.Classify(a, b)
+	if class != entity.OrientationIdentical {
+		return Result{Success: false}, errors.New("orientations non identiques")
 	}
-
-	direction := a.GetMatchID()[5 : len(a.GetMatchID())-2]
 
 	return Result{
 		Success: true,
 		Types:   []Type{Orientation},
-		Message: fmt.Sprintf("Passage ouvert vers le %s", direction),
+		Message: fmt.Sprintf("Orientations alignées (%s)", a.GetOrientation()),
 		Effects: []Effect{
-			{Type: "unlock_navigation", Target: "board", Metadata: map[string]interface{}{"direction": direction}},
+			{Type: "orientation_synergy", Target: "board", Metadata: map[string]interface{}{
+				"class":       string(class),
+				"orientation": a.GetOrientation().String(),
+			}},
 		},
 	}, nil
 }
@@ -345,9 +338,14 @@ func NewEngine() *Engine {
 			NewLogicalStrategy(),
 			NewElementalStrategy(),
 			NewNarrativeStrategy(),
-			&OrientationStrategy{},
 		},
 	}
+}
+
+// ClassifyOrientation compare l'orientation D4 de deux tuiles sans déclencher
+// d'association ni de bonus SYNERGIE ! dans TryAssociate.
+func (e *Engine) ClassifyOrientation(a, b Matchable) entity.OrientationClass {
+	return (&OrientationStrategy{}).Classify(a, b)
 }
 
 func (e *Engine) TryAssociate(a, b Matchable) (Result, error) {

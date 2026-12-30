@@ -62,26 +62,34 @@ func (c *Creature) SetMovementProfile(m *MovementProfile) {
 	c.MovementProfile = m
 }
 
+// GetOrientation retourne l'orientation cardinale visuelle {N, E, S, O} dérivée de BaseEntity.Transform.
 func (c *Creature) GetOrientation() entity.Direction {
-	baseDirection := c.BaseEntity.GetOrientation()
-	if c.MovementProfile != nil {
-		baseDirection = entity.TransformDirection(c.MovementProfile.Orientation.Direction, c.BaseEntity.GetTransformation())
-	}
-	return baseDirection
+	return c.BaseEntity.GetOrientation()
 }
 
+// SetOrientation définit l'orientation visuelle D4 pure de la créature sans modifier MovementProfile.
 func (c *Creature) SetOrientation(o entity.Direction) {
-	if o == entity.DirNorth || o == entity.DirEast || o == entity.DirSouth || o == entity.DirWest {
-		c.BaseEntity.SetOrientation(o)
-		if c.MovementProfile != nil {
-			c.MovementProfile.Orientation.Direction = entity.DirNorth
-		}
-	} else {
-		if c.MovementProfile != nil {
-			c.MovementProfile.Orientation.Direction = o
-		}
-		c.BaseEntity.SetTransformation(entity.TransIdentity)
+	c.BaseEntity.SetOrientation(o)
+}
+
+// GetMoveDirection retourne la direction de déplacement IA de la créature
+// (direction locale du MovementProfile transformée par BaseEntity.Transform).
+func (c *Creature) GetMoveDirection() entity.Direction {
+	if c.MovementProfile != nil {
+		return entity.TransformDirection(c.MovementProfile.Orientation.Direction, c.BaseEntity.GetTransformation())
 	}
+	return c.BaseEntity.GetOrientation()
+}
+
+// SetMoveDirection met à jour la direction de déplacement IA dans MovementProfile
+// sans modifier BaseEntity.Transform (l'orientation visuelle D4 reste découplée).
+func (c *Creature) SetMoveDirection(dir entity.Direction) {
+	if c.MovementProfile == nil {
+		c.BaseEntity.SetOrientation(dir)
+		return
+	}
+	inv := entity.InverseTransformation(c.BaseEntity.GetTransformation())
+	c.MovementProfile.Orientation.Direction = entity.TransformDirection(dir, inv)
 }
 
 func (c *Creature) GetComponent(name string) interface{} {
@@ -455,7 +463,7 @@ func (f *Factory) Create(species string, pos entity.Position) (*Creature, error)
 		// Se déplace une fois quand révélée, puis commence une patrouille basée sur son orientation
 		c.SetMovementProfile(&MovementProfile{
 			Trigger:    MovementTrigger{Type: TriggerOnReveal},
-			Navigation: NavigationLogic{Type: NavOrientation},
+			Navigation:  NavigationLogic{Type: NavDirection},
 			Mode:       MovementMode{Type: ModeNormal},
 			Perception: PerceptionProfile{Stealth: StealthManifest, Acoustic: AcousticSilent},
 Frequency:   *NewMovementFrequency(FreqDelay, 0, 1),

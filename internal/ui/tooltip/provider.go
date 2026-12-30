@@ -58,7 +58,7 @@ func (p *Provider) difficulty(levelID string, ctx Context) Content {
 	// Les détails avancés ne sont affichés que pour le niveau sélectionné.
 	if ctx.SelectedDifficulty == "" || ctx.SelectedDifficulty == level {
 		lines = append(lines,
-			VisibleLine(i18n.T("tooltip.difficulty.aggression", settings.AggressionMult)),
+			VisibleLine(i18n.T("tooltip.difficulty.mana_cost", settings.PairManaCost)),
 			VisibleLine(i18n.T("tooltip.difficulty.grids", formatGridSizes(board.ZoneSizes(level)))),
 		)
 	}

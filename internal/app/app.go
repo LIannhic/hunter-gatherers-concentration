@@ -78,10 +78,11 @@ type Application struct {
 	GameJolt *gamejolt.Client
 
 	// Soumission unique des scores (concurrence fins de partie / fuite)
-	scoreMu        sync.Mutex
-	scoreSubmitted bool
-	escapeUsed     bool
-	scoreDone      chan struct{}
+	scoreMu             sync.Mutex
+	scoreSubmitted      bool
+	escapeUsed          bool
+	scoreDone           chan struct{}
+	runRetentionApplied bool // XP conservée appliquée une seule fois par run
 
 	// Game State
 	State domain.GameState
@@ -541,7 +542,7 @@ func (app *Application) resolveTooltip(x, y int) (tooltip.Target, tooltip.Conten
 			ctx.Active = states[id].Active
 			ctx.ActiveLabel = states[id].Label
 			effectiveID := app.Renderer.ActionButtons.EffectiveButtonID(id, states)
-			ctx.CostMana, ctx.CostHealth, ctx.CostSanity = actionbuttons.EstimateActionCost(effectiveID, ctx.RevealedCount, ctx.CumulationLevel)
+			ctx.CostMana, ctx.CostHealth, ctx.CostSanity = actionbuttons.EstimateActionCost(effectiveID, ctx.RevealedCount, ctx.CumulationLevel, app.World.Difficulty.PairManaCost)
 			t := tooltip.Target{Kind: tooltip.KindActionButton, ID: effectiveID.Key()}
 			return t, app.TooltipProvider.Build(t, ctx)
 		}
@@ -663,17 +664,19 @@ func (app *Application) setupCallbacks() {
 
 	app.Input.OnVictory = func() {
 		fmt.Println("[STATE] VICTOIRE - Portail de la zone de fin franchi")
+		// La progression retenue doit être fixée avant PreservePlayerProgress.
+		app.applyRetainedExperienceOnce(usecase.OutcomeVictory)
 		if !app.World.IsArcade {
 			app.recordAdventureVictory()
 		}
-		app.submitScoreAndCloseSession("Victoire")
+		app.submitScoreAndCloseSession(usecase.OutcomeVictory)
 		app.HUD.ShowVictory()
 	}
 
 	app.Input.OnEscape = func() {
 		fmt.Println("[STATE] FUITE - Extraction via le butin portail portable")
-		app.submitScoreAndCloseSession("Fuite")
-		app.HUD.ShowVictory()
+		app.submitScoreAndCloseSession(usecase.OutcomeEscape)
+		app.HUD.ShowEscape()
 	}
 
 	app.setupDebugCallbacks()
@@ -803,7 +806,7 @@ func (app *Application) autoDeployPortablePortalOnZeroMana() {
 // runStartStats mémorise la progression persistée avant le début d'une partie,
 // afin d'annuler tout gain d'XP en cas d'abandon ou de défaite.
 type runStartStats struct {
-	level, experience, totalExperience, maxHealth, maxMana int
+	level, experience, totalExperience, maxHealth, maxMana, maxSanity int
 }
 
 // syncModalPause suspend le timer de tour tant qu'une fenêtre modale est
@@ -830,6 +833,8 @@ func (app *Application) syncModalPause(modalOpen bool) {
 
 // captureRunStart initialise les compteurs de la partie en cours et mémorise
 // l'instantané de progression du profil avant tout gain d'XP.
+// Doit être appelé AVANT la génération du monde pour que le garde-fou
+// min(Level, worldsCleared) ne dépende pas d'un état résiduel de run.
 func (app *Application) captureRunStart() {
 	p := &app.World.Player.Stats
 	p.Experience = 0
@@ -841,11 +846,17 @@ func (app *Application) captureRunStart() {
 		totalExperience: p.TotalExperience,
 		maxHealth:       p.MaxHealth,
 		maxMana:         p.MaxMana,
+		maxSanity:       p.MaxSanity,
 	}
+	app.scoreMu.Lock()
+	app.runRetentionApplied = false
+	app.scoreMu.Unlock()
 }
 
-// discardRunExperience annule l'XP et les niveaux gagnés durant la partie
-// (abandon ou défaite) tout en conservant l'expérience totale accumulée.
+// discardRunExperience annule la progression persistée gagnée durant la partie
+// (niveau, XP totale, maxima) tout en laissant RunExperience intacte : le score
+// de fin de run conserve l'XP complète, seule l'XP retenue (applyRetainedExperienceOnce)
+// est ajoutée à la sauvegarde selon l'issue.
 func (app *Application) discardRunExperience() {
 	if app.World == nil || app.World.IsArcade {
 		return
@@ -856,8 +867,51 @@ func (app *Application) discardRunExperience() {
 	p.TotalExperience = app.runStart.totalExperience
 	p.MaxHealth = app.runStart.maxHealth
 	p.MaxMana = app.runStart.maxMana
-	p.RunExperience = 0
-	p.TotalComboBonus = 0
+	p.MaxSanity = app.runStart.maxSanity
+}
+
+// applyRetainedExperienceOnce applique une seule fois la part d'XP de run
+// conservée pour la sauvegarde/progression selon l'issue résolue.
+// RunExperience n'est jamais modifiée : le score de fin reste intact.
+func (app *Application) applyRetainedExperienceOnce(outcome string) {
+	if app.World == nil || app.World.IsArcade {
+		return
+	}
+	app.scoreMu.Lock()
+	if app.runRetentionApplied {
+		app.scoreMu.Unlock()
+		return
+	}
+	app.runRetentionApplied = true
+
+	resolved := resolveRunOutcome(outcome, app.escapeUsed)
+	retained := usecase.RetainedRunExperience(app.World.Player.Stats.RunExperience, resolved)
+
+	p := &app.World.Player.Stats
+	p.Level = app.runStart.level
+	p.Experience = app.runStart.experience
+	p.TotalExperience = app.runStart.totalExperience
+	p.MaxHealth = app.runStart.maxHealth
+	p.MaxMana = app.runStart.maxMana
+	p.MaxSanity = app.runStart.maxSanity
+	app.World.Player.ApplyPersistentExperience(retained)
+
+	// SaveCurrentGame ne met à jour que Meta ; sur Fuite, le profil ajusté
+	// (niveau + TotalExperience) doit aussi être persisté pour le prochain run.
+	persist := resolved == usecase.OutcomeEscape && app.Persistence != nil && app.saveableDifficulty() != ""
+	var clean player.Player
+	if persist {
+		clean = *app.World.Player
+		clean.Stats.RunExperience = 0
+		clean.Stats.TotalComboBonus = 0
+	}
+	app.scoreMu.Unlock()
+
+	if persist {
+		if err := app.Persistence.PreservePlayerProgress(&clean); err != nil {
+			fmt.Printf("[SAVE] Erreur lors de la conservation du profil après fuite : %v\n", err)
+		}
+	}
 }
 
 // setupEventSubscriptions connecte l'EventBus aux animations graphiques du Renderer.
@@ -867,7 +921,7 @@ func (app *Application) setupEventSubscriptions() {
 		if domain.IsTrapMatchEvent(e) {
 			return
 		}
-		app.World.Player.GainExperience(10)
+		// L'XP des appairages est attribuée uniquement par ComboSystem.
 		app.recordArcadePair()
 	})
 
@@ -1134,9 +1188,9 @@ func (app *Application) updatePlaying() error {
 		app.lastPingTime = time.Now()
 	}
 
-	if app.HUD.IsVictoryVisible() {
+	if app.HUD.IsEndWindowVisible() {
 		if inpututil.IsKeyJustPressed(ebiten.KeyEscape) {
-			app.HUD.HideVictory()
+			app.HUD.HideEndWindow()
 			app.ReturnToMenu()
 			return nil
 		}
@@ -1146,14 +1200,14 @@ func (app *Application) updatePlaying() error {
 			action := app.HUD.HandleVictoryClick(mx, my)
 			switch action {
 			case "replay":
-				app.HUD.HideVictory()
+				app.HUD.HideEndWindow()
 				if app.World.IsArcade {
 					app.StartArcadeGame()
 				} else {
 					app.StartGameWithSlot(app.Persistence.GetCurrentSlot())
 				}
 			case "menu":
-				app.HUD.HideVictory()
+				app.HUD.HideEndWindow()
 				app.ReturnToMenu()
 			}
 		}
@@ -1416,6 +1470,7 @@ func (app *Application) StartGameWithSlot(slotID int) {
 		}
 		app.sessionStartTime = time.Now()
 		app.World.WorldsCleared = save.Meta.VictoryCount
+		app.Persistence.SetCurrentSlot(save.Meta.SlotID)
 		app.SaveMenu.SetActiveSlot(save.Meta.SlotID)
 
 		app.World.Hub = meta.NewHub()
@@ -1431,7 +1486,7 @@ func (app *Application) StartGameWithSlot(slotID int) {
 			}
 			app.World.Player.Stats.Level = level
 			app.World.Player.Stats.MaxHealth = 100 + 10*(level-1)
-			app.World.Player.Stats.MaxMana = 100 + 5*(level-1)
+			app.World.Player.Stats.MaxMana = 100 + 10*(level-1)
 			app.World.Player.Stats.Health = app.World.Player.Stats.MaxHealth
 			app.World.Player.Stats.Mana = app.World.Player.Stats.MaxMana
 			app.World.Player.Stats.Sanity = app.World.Player.Stats.MaxSanity
@@ -1458,9 +1513,17 @@ func (app *Application) StartGameWithSlot(slotID int) {
 
 		if diffLevel != "" {
 			app.World.Difficulty = meta.GetSettings(diffLevel)
+			// Persiste immédiatement la difficulté effective : le bouton REJOUER
+			// de la fenêtre de victoire relance StartGameWithSlot sans passer par
+			// ReturnToMenu, qui était le seul endroit à écrire Meta.Difficulty.
+			if app.saveableDifficulty() != "" {
+				if err := app.Persistence.SaveCurrentGame(app.World.Hub, app.World.Player, app.World.Knowledge, string(diffLevel), 0); err != nil {
+					fmt.Printf("[SAVE] Erreur lors de la persistance de la difficulté : %v\n", err)
+				}
+			}
 		}
 
-		if app.GameJolt.IsActive() {
+		if app.GameJolt != nil && app.GameJolt.IsActive() {
 			go func() {
 				if err := app.GameJolt.SessionOpen(); err != nil {
 					fmt.Printf("[GAMEJOLT] Session open error: %v\n", err)
@@ -1472,6 +1535,9 @@ func (app *Application) StartGameWithSlot(slotID int) {
 			app.lastPingTime = time.Now()
 		}
 
+		// Snapshot de progression avant la génération : le garde-fou
+		// min(Level, worldsCleared) doit voir le niveau restauré du profil.
+		app.captureRunStart()
 		app.World.GenerateLayout("dream_plane_1")
 		app.StartGame()
 	}
@@ -1541,6 +1607,7 @@ func (app *Application) StartArcadeGame() {
 	// L'Arcade respecte les déblocages du profil actif (gagnés en Aventure).
 	app.World.WorldsCleared = app.loadActiveSlotVictories()
 
+	app.captureRunStart()
 	app.World.GenerateArcadeLayout("arcade_plane")
 	app.StartGame()
 }
@@ -1567,7 +1634,7 @@ func (app *Application) StartGame() {
 
 	app.World.Turn = 0
 	app.World.MaxTurns = app.World.Player.Stats.MaxSanity
-	app.captureRunStart()
+	// L'instantané runStart a déjà été capturé avant la génération du monde.
 
 	// Initialisation propre de l'inventaire via le World
 	app.World.Player.Inventory.Items = make([]*player.LootItem, 0, app.World.Player.Inventory.MaxSize)
@@ -1604,7 +1671,7 @@ func (app *Application) StartGame() {
 
 // ReturnToMenu quitte la session active, sauvegarde l'état persistant et vide la mémoire temporaire.
 func (app *Application) ReturnToMenu() {
-	app.HUD.HideVictory()
+	app.HUD.HideEndWindow()
 
 	// Abandon : l'XP gagnée pendant la partie est annulée, l'XP totale
 	// accumulée précédemment est conservée.
@@ -1677,28 +1744,10 @@ func (app *Application) ReturnToMenu() {
 	fmt.Println("[MENU] Retour au menu principal")
 }
 
-func (app *Application) calculateLootValue(item *player.LootItem) int {
-	level := item.GetCumulationLevel()
-	if level == 0 {
-		return 100
-	}
-	// Formule: 2^level * 100 + (2^(level-1) * 100 / 2)
-	base := (1 << level) * 100
-	bonus := (1 << (level - 1)) * 100 / 2
-	return base + bonus
-}
-
+// calculateFinalScore délègue à l'unique calcul du score de fin de run :
+// RunExperience (intacte) + valeur des butins restants.
 func (app *Application) calculateFinalScore() int {
-	// Game Jolt ne reçoit que l'XP gagnée durant cette partie.
-	score := app.World.Player.Stats.RunExperience
-
-	// Calcul du butin : Ressources et Créatures = selon formule (cumul inclus)
-	for _, item := range app.World.Player.Inventory.Items {
-		if item.OriginalType == entity.TypeResource || item.OriginalType == entity.TypeCreature {
-			score += app.calculateLootValue(item)
-		}
-	}
-	return score
+	return usecase.FinalScore(app.World.Player.Stats.RunExperience, app.World.Player.Inventory.Items)
 }
 
 const maxGameJoltScoreLen = 50
@@ -1726,7 +1775,7 @@ func formatGameJoltScore(finalScore int, difficulty, outcome string, cheated boo
 	}
 	scoreStr := fmt.Sprintf("%d XP | %s | %s", finalScore, difficulty, outcome)
 	if cheated {
-		scoreStr += " (triche détectée)"
+		scoreStr += " (triche)"
 	}
 	return scoreStr
 }
@@ -1750,7 +1799,11 @@ func (app *Application) beginSubmission() (bool, chan struct{}) {
 // quelle que soit l'issue (victoire, défaite, fuite ou abandon), puis ferme la
 // session. Les erreurs ScoreAdd sont loggées sans empêcher SessionClose.
 func (app *Application) submitScoreAndCloseSession(outcome string) {
-	if !app.GameJolt.IsActive() {
+	// Applique l'XP conservée une seule fois par run, y compris hors Game Jolt,
+	// avant toute lecture du score final et toute sauvegarde de profil.
+	app.applyRetainedExperienceOnce(outcome)
+
+	if app.GameJolt == nil || !app.GameJolt.IsActive() {
 		return
 	}
 

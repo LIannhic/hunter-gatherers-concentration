@@ -14,7 +14,7 @@ func newTestWorldWithAdjacentZone(t *testing.T) *domain.World {
 	t.Helper()
 
 	gen := board.NewLayoutGenerator()
-	plane := gen.GenerateDreamPlane("plane_test", meta.LevelNormal, 0)
+	plane := gen.GenerateDreamPlane("plane_test", meta.LevelNormal, 0, 1)
 
 	w := domain.NewWorld()
 	w.DreamPlane = plane

@@ -74,12 +74,12 @@ func (mt *MovementTrigger) Trigger() { mt.Triggered = true }
 type NavigationType string
 
 const (
-	NavWander      NavigationType = "wander"      // Errance directionnelle
-	NavPatrol      NavigationType = "patrol"      // Suit un itinéraire
-	NavRelative    NavigationType = "relative"    // Par rapport à sa position actuelle
-	NavOrientation NavigationType = "orientation" // D'après l'orientation diédrique
-	NavAttraction  NavigationType = "attraction"  // Vise une cible spécifique
-	NavRepulsion   NavigationType = "repulsion"   // S'éloigne de la cible
+	NavWander     NavigationType = "wander"      // Errance directionnelle
+	NavPatrol     NavigationType = "patrol"      // Suit un itinéraire
+	NavRelative   NavigationType = "relative"    // Par rapport à sa position actuelle
+	NavDirection  NavigationType = "direction"   // D'après la direction de déplacement IA (et rotation D4 de la tuile)
+	NavAttraction NavigationType = "attraction"  // Vise une cible spécifique
+	NavRepulsion  NavigationType = "repulsion"   // S'éloigne de la cible
 )
 
 type TargetType string
@@ -112,8 +112,8 @@ func (nl *NavigationLogic) DecideDirection(world WorldQuery, creature *Creature)
 		return nl.patrol(world, creature)
 	case NavRelative:
 		return nl.relative(world, creature)
-	case NavOrientation:
-		return nl.followOrientation(creature)
+	case NavDirection:
+		return nl.followDirection(creature)
 	case NavAttraction:
 		return nl.moveToward(world, creature)
 	case NavRepulsion:
@@ -199,17 +199,17 @@ func (nl *NavigationLogic) relative(world WorldQuery, creature *Creature) entity
 	// Cela permet de "sauter" le mouvement si on est bloqué
 	nl.PatrolIndex = (nl.PatrolIndex + 1) % len(nl.PatrolRoute)
 
-	// 2. On prend en compte l'orientation actuelle de la créature.
-	orient := creature.GetOrientation()
+	// 2. On prend en compte la direction de déplacement actuelle de la créature.
+	dir := creature.GetMoveDirection()
 
-	// On applique la rotation de l'orientation au vecteur baseDir
-	finalDir := applyOrientationToVector(orient, baseDir)
+	// On applique la rotation de la direction au vecteur baseDir
+	finalDir := applyDirectionToVector(dir, baseDir)
 
 	return finalDir
 }
 
-// Fonction utilitaire pour adapter un vecteur (X, Y) local à l'orientation absolue de la grille
-func applyOrientationToVector(dir entity.Direction, localDir entity.Position) entity.Position {
+// Fonction utilitaire pour adapter un vecteur (X, Y) local à une direction absolue de la grille
+func applyDirectionToVector(dir entity.Direction, localDir entity.Position) entity.Position {
 	switch dir {
 	case entity.DirNorth:
 		return localDir // Pas de changement
@@ -226,8 +226,8 @@ func applyOrientationToVector(dir entity.Direction, localDir entity.Position) en
 	return localDir
 }
 
-func (nl *NavigationLogic) followOrientation(creature *Creature) entity.Position {
-	return creature.GetOrientation().ToVector()
+func (nl *NavigationLogic) followDirection(creature *Creature) entity.Position {
+	return creature.GetMoveDirection().ToVector()
 }
 
 func (nl *NavigationLogic) moveToward(world WorldQuery, creature *Creature) entity.Position {
@@ -392,6 +392,7 @@ const (
 	RelDiagBR   RelativeDirection = "diag_br"
 )
 
+type MovementDirection = component.MovementDirection
 type Orientation = component.Orientation
 type Direction = entity.Direction
 

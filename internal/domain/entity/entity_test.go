@@ -200,3 +200,112 @@ func TestGetTypeVersion(t *testing.T) {
 		t.Errorf("Expected track version 2 after removing track, got %d", v)
 	}
 }
+
+func TestD4OrientationAndMirrorParity(t *testing.T) {
+	allTrans := []Transformation{
+		TransIdentity, TransRot90, TransRot180, TransRot270,
+		TransMirrorH, TransMirrorD1, TransMirrorV, TransMirrorD2,
+	}
+
+	// Toutes les transformations D4 projettent DirNorth dans {N, E, S, O}
+	// et admettent une transformation inverse exacte.
+	for _, tr := range allTrans {
+		dir := TransformDirection(DirNorth, tr)
+		if !IsCardinalDirection(dir) {
+			t.Errorf("Transform %v mapped DirNorth to non-cardinal %v", tr, dir)
+		}
+		inv := InverseTransformation(tr)
+		if got := Compose(tr, inv); got != TransIdentity {
+			t.Errorf("Compose(%v, Inverse(%v)=%v) = %v, want Identity", tr, tr, inv, got)
+		}
+		if got := Compose(inv, tr); got != TransIdentity {
+			t.Errorf("Compose(Inverse(%v)=%v, %v) = %v, want Identity", tr, inv, tr, got)
+		}
+	}
+
+	// Vérifie IsMirrored
+	for _, tr := range []Transformation{TransIdentity, TransRot90, TransRot180, TransRot270} {
+		if IsMirrored(tr) {
+			t.Errorf("Expected %v not to be mirrored", tr)
+		}
+	}
+	for _, tr := range []Transformation{TransMirrorH, TransMirrorD1, TransMirrorV, TransMirrorD2} {
+		if !IsMirrored(tr) {
+			t.Errorf("Expected %v to be mirrored", tr)
+		}
+	}
+
+	// RotateToOrientation préserve la parité miroir, contrairement à SetOrientation.
+	e := NewBaseEntity(TypeResource)
+	e.SetTransformation(TransMirrorH) // North, mirrored
+	if e.GetOrientation() != DirNorth {
+		t.Fatalf("Expected DirNorth for TransMirrorH, got %v", e.GetOrientation())
+	}
+	e.RotateToOrientation(DirEast)
+	if e.GetOrientation() != DirEast {
+		t.Errorf("Expected DirEast after RotateToOrientation(DirEast), got %v", e.GetOrientation())
+	}
+	if !IsMirrored(e.GetTransformation()) {
+		t.Errorf("Expected mirror parity preserved after RotateToOrientation, got %v", e.GetTransformation())
+	}
+	e.SetOrientation(DirSouth)
+	if e.GetOrientation() != DirSouth || IsMirrored(e.GetTransformation()) {
+		t.Errorf("Expected pure rotation DirSouth without mirror after SetOrientation, got %v", e.GetTransformation())
+	}
+
+	// Parité « dos / envers » dédiée (entity.IsMirrored()), indépendante de la D4.
+	if e.IsMirrored() {
+		t.Error("BaseEntity.Mirrored doit démarrer à false")
+	}
+	e.ToggleMirrored()
+	if !e.IsMirrored() {
+		t.Error("ToggleMirrored doit activer Mirrored")
+	}
+	e.ToggleMirrored()
+	if e.IsMirrored() {
+		t.Error("le second ToggleMirrored doit désactiver Mirrored")
+	}
+	e.SetMirrored(true)
+	if !e.IsMirrored() {
+		t.Error("SetMirrored(true) doit activer Mirrored")
+	}
+
+	// Séquence multi-clics (FlipTop -> FlipTopRight -> FlipLeft -> Rot90)
+	e2 := NewBaseEntity(TypeStructure)
+	for _, step := range []Transformation{
+		FlipTop.ToTransformation(),
+		FlipTopRight.ToTransformation(),
+		FlipLeft.ToTransformation(),
+		TransRot90,
+	} {
+		e2.SetTransformation(Compose(e2.GetTransformation(), step))
+		if e2.GetOrientation() != TransformDirection(DirNorth, e2.GetTransformation()) {
+			t.Fatalf("GetOrientation diverged from TransformDirection(DirNorth, Transform)")
+		}
+	}
+}
+
+func TestCompareAndClassifyOrientations(t *testing.T) {
+	if got := CompareOrientations(DirNorth, DirNorth); got != OrientationIdentical {
+		t.Errorf("CompareOrientations(N,N) = %v, want Identique", got)
+	}
+	if got := CompareOrientations(DirEast, DirWest); got != OrientationOpposite {
+		t.Errorf("CompareOrientations(E,O) = %v, want Opposée", got)
+	}
+	if got := CompareOrientations(DirNorth, DirEast); got != OrientationPerpendicular {
+		t.Errorf("CompareOrientations(N,E) = %v, want Perpendiculaire", got)
+	}
+	if got := CompareOrientations(DirNorth, DirNorthEast); got != OrientationOther {
+		t.Errorf("CompareOrientations(N,NE) = %v, want Autre", got)
+	}
+
+	if got := ClassifyOrientations([]Direction{DirNorth, DirSouth, DirEast}); got != OrientationOpposite {
+		t.Errorf("ClassifyOrientations(N,S,E) = %v, want Opposée", got)
+	}
+	if got := ClassifyOrientations([]Direction{DirNorth, DirNorth, DirEast}); got != OrientationPerpendicular {
+		t.Errorf("ClassifyOrientations(N,N,E) = %v, want Perpendiculaire", got)
+	}
+	if got := ClassifyOrientations([]Direction{DirNorth, DirNorth, DirNorthEast}); got != OrientationOther {
+		t.Errorf("ClassifyOrientations(N,N,NE) = %v, want Autre", got)
+	}
+}

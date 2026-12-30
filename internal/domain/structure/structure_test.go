@@ -54,8 +54,8 @@ func TestNewNavigation(t *testing.T) {
 	if nav.NavType != NavNorthRight {
 		t.Errorf("NavType attendu %s, obtenu %s", NavNorthRight, nav.NavType)
 	}
-	if nav.BaseOrient != East {
-		t.Errorf("Orientation attendue %v, obtenue %v", East, nav.BaseOrient)
+	if nav.BaseDirection != East {
+		t.Errorf("Direction attendue %v, obtenue %v", East, nav.BaseDirection)
 	}
 	if !nav.HasTag("navigation") || !nav.HasTag("north-right") {
 		t.Error("Les tags de navigation requis ('navigation', 'north-right') sont manquants")

@@ -635,25 +635,59 @@ func (p *Player) RestoreSanity(amount int) {
 	}
 }
 
-// GainExperience gère l'ajout d'XP et le passage de niveau.
-func (p *Player) GainExperience(xp int) {
-	p.Stats.Experience += xp
-	p.Stats.TotalExperience += xp // utilisé en cours de partie pour le passage des niveaux
-	p.Stats.RunExperience += xp   // seul compteur affiché au joueur et soumis à Game Jolt
-	threshold := p.Stats.Level * 100
-	if p.Stats.Experience >= threshold {
-		p.LevelUp()
-		p.Stats.Experience -= threshold
+// XPThresholdForLevel retourne le palier d'XP requis pour le niveau courant :
+// 25*n² + 75*n (n=1..6 -> 100, 250, 450, 700, 1000, 1350).
+// XPThresholdForLevel retourne le seuil d'XP cumulé requis pour atteindre level+1
+// (ou pour valider le palier courant selon votre convention : 100, 250, 450, 700...).
+func XPThresholdForLevel(level int) int {
+	if level < 1 {
+		level = 1
 	}
+	return 25*level*level + 75*level
+}
+
+func (p *Player) applyProgression(xp int) {
+	if xp <= 0 {
+		return
+	}
+	p.Stats.TotalExperience += xp
+
+	// Boucle sur le seuil cumulé correspondant au prochain niveau
+	for p.Stats.TotalExperience >= XPThresholdForLevel(p.Stats.Level) {
+		p.LevelUp()
+	}
+
+	// Optionnel : synchroniser Experience (XP restante au-dessus du palier précédent)
+	prevThreshold := 0
+	if p.Stats.Level > 1 {
+		prevThreshold = XPThresholdForLevel(p.Stats.Level - 1)
+	}
+	p.Stats.Experience = p.Stats.TotalExperience - prevThreshold
+}
+
+// GainExperience gère l'ajout d'XP et le passage de niveau.
+// C'est l'unique point d'entrée de gain d'XP en cours de partie.
+func (p *Player) GainExperience(xp int) {
+	p.Stats.RunExperience += xp // XP de run, conservée intacte pour le score de fin
+	p.applyProgression(xp)
+}
+
+// ApplyPersistentExperience applique de l'XP à la progression sauvegardée
+// (TotalExperience, palier courant, niveau et maxima) sans modifier RunExperience.
+// Utilisée à la clôture d'un run pour l'XP retenue selon l'issue.
+func (p *Player) ApplyPersistentExperience(xp int) {
+	p.applyProgression(xp)
 }
 
 // LevelUp augmente le niveau et les statistiques de base.
+// MaxSanity reste inchangée (100 de base).
 func (p *Player) LevelUp() {
 	p.Stats.Level++
 	p.Stats.MaxHealth += 10
-	p.Stats.MaxMana += 5
-	p.Heal(10)       // Soigne du montant de l'augmentation
-	p.RestoreMana(5) // Restaure du montant de l'augmentation
+	p.Stats.MaxMana += 10
+	p.Heal(5)
+	p.RestoreMana(5)
+	p.RestoreSanity(5)
 }
 
 // GetFlipDirection retourne la direction de bascule d'une tuile basée sur l'ancrage du joueur.

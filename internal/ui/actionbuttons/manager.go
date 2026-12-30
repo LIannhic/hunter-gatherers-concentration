@@ -536,15 +536,16 @@ func (id ButtonID) Key() string {
 }
 
 // EstimateActionCost calcule le coût potentiel d'un bouton à partir de son
-// état. Partagé entre le HUD (retour au survol) et le provider de tooltips.
-func EstimateActionCost(id ButtonID, revealedCount, cumulationLevel int) (mana, health, sanity int) {
+// état et du coût en mana de la difficulté. Partagé entre le HUD (retour au
+// survol) et le provider de tooltips.
+func EstimateActionCost(id ButtonID, revealedCount, cumulationLevel, pairManaCost int) (mana, health, sanity int) {
 	if id == BtnTakeOff {
 		return 3, 0, 1 // 3 mana et 1 sanité pour retirer un piège isolé
 	}
 	if revealedCount >= 2 {
 		switch id {
 		case BtnMatch:
-			return 1, 0, 1 // 1 mana et 1 sanité
+			return pairManaCost, 0, 1
 		case BtnMerge:
 			return 3 * (cumulationLevel + 1), 0, 1
 		case BtnSkip, BtnEndTurn:

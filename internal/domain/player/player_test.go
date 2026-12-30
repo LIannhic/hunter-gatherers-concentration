@@ -118,48 +118,96 @@ func TestIsAlive(t *testing.T) {
 
 func TestGainExperience(t *testing.T) {
 	p := New("player1")
-	
+
 	p.GainExperience(50)
-	
-	if p.Stats.Experience != 50 {
-		t.Errorf("Expected 50 XP, got %d", p.Stats.Experience)
+
+	if p.Stats.Experience != 50 || p.Stats.RunExperience != 50 || p.Stats.TotalExperience != 50 {
+		t.Errorf("Expected 50 XP on all counters, got %+v", p.Stats)
 	}
-	
 	if p.Stats.Level != 1 {
 		t.Error("Should still be level 1")
 	}
-	
-	// Level up at 100 XP
+
+	// Palier du niveau 1 = 100 XP
 	p.GainExperience(50)
-	
+
 	if p.Stats.Level != 2 {
 		t.Errorf("Should be level 2, got %d", p.Stats.Level)
 	}
-	
-	if p.Stats.Experience != 0 {
-		t.Errorf("XP should reset after level up, got %d", p.Stats.Experience)
+	if p.Stats.Experience != 0 || p.Stats.RunExperience != 100 || p.Stats.TotalExperience != 100 {
+		t.Errorf("compteurs incorrects : %+v", p.Stats)
+	}
+}
+
+func TestXPThresholdForLevel(t *testing.T) {
+	want := []int{100, 250, 450, 700, 1000, 1350}
+	for i, expected := range want {
+		if got := XPThresholdForLevel(i + 1); got != expected {
+			t.Errorf("XPThresholdForLevel(%d) = %d, attendu %d", i+1, got, expected)
+		}
+	}
+	if got := XPThresholdForLevel(0); got != 100 {
+		t.Errorf("XPThresholdForLevel(0) = %d, attendu 100", got)
+	}
+}
+
+func TestGainExperienceMultipleLevelUps(t *testing.T) {
+	p := New("player1")
+	// Seuils cumulés : 100, 250, 450, 700, 1000, 1350.
+	// 1000 XP atteint le palier du niveau 5 (1000) -> Level 6,
+	// Experience = TotalExperience - XPThresholdForLevel(5) = 0.
+	p.GainExperience(1000)
+	if p.Stats.Level != 6 || p.Stats.Experience != 0 {
+		t.Errorf("niveau/Experience attendus 6/0, eu %d/%d", p.Stats.Level, p.Stats.Experience)
+	}
+	if p.Stats.RunExperience != 1000 || p.Stats.TotalExperience != 1000 {
+		t.Errorf("RunExperience/TotalExperience attendues 1000/1000, eu %d/%d",
+			p.Stats.RunExperience, p.Stats.TotalExperience)
+	}
+	if p.Stats.MaxHealth != 150 || p.Stats.MaxMana != 150 || p.Stats.MaxSanity != 100 {
+		t.Errorf("maxima attendus 150/150/100, eu %d/%d/%d",
+			p.Stats.MaxHealth, p.Stats.MaxMana, p.Stats.MaxSanity)
+	}
+}
+
+func TestApplyPersistentExperienceDoesNotTouchRunExperience(t *testing.T) {
+	p := New("player1")
+	p.Stats.RunExperience = 777
+	p.ApplyPersistentExperience(350)
+	// 350 >= 250 (palier niveau 2) -> Level 3 ;
+	// Experience = 350 - XPThresholdForLevel(2) = 100 XP dans le niveau 3.
+	if p.Stats.Level != 3 || p.Stats.Experience != 100 || p.Stats.TotalExperience != 350 {
+		t.Errorf("progression persistée incorrecte : %+v", p.Stats)
+	}
+	if p.Stats.RunExperience != 777 {
+		t.Errorf("RunExperience ne doit pas être modifiée, eu %d", p.Stats.RunExperience)
 	}
 }
 
 func TestLevelUp(t *testing.T) {
 	p := New("player1")
-	
+	p.Stats.Health = 50
+	p.Stats.Mana = 50
+	p.Stats.Sanity = 50
+
 	oldMaxHealth := p.Stats.MaxHealth
 	oldMaxMana := p.Stats.MaxMana
-	
+	oldMaxSanity := p.Stats.MaxSanity
+
 	p.LevelUp()
-	
+
 	if p.Stats.MaxHealth != oldMaxHealth+10 {
-		t.Errorf("Max health should increase by 10")
+		t.Errorf("Max health should increase by 10, got %d", p.Stats.MaxHealth)
 	}
-	
-	if p.Stats.MaxMana != oldMaxMana+5 {
-		t.Errorf("Max mana should increase by 5")
+	if p.Stats.MaxMana != oldMaxMana+10 {
+		t.Errorf("Max mana should increase by 10, got %d", p.Stats.MaxMana)
 	}
-	
-	// Health and mana should be restored
-	if p.Stats.Health != p.Stats.MaxHealth {
-		t.Error("Health should be restored to max")
+	if p.Stats.MaxSanity != oldMaxSanity {
+		t.Errorf("Max sanity should stay unchanged, got %d", p.Stats.MaxSanity)
+	}
+	if p.Stats.Health != 55 || p.Stats.Mana != 55 || p.Stats.Sanity != 55 {
+		t.Errorf("restauration +5/+5/+5 attendue, eu %d/%d/%d",
+			p.Stats.Health, p.Stats.Mana, p.Stats.Sanity)
 	}
 }
 

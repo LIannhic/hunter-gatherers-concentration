@@ -490,7 +490,7 @@ func (h *Handler) updateButtonHover() {
 		}
 	}
 	effectiveID := h.actionButtons.EffectiveButtonID(btnID, states)
-	mana, hp, sanity := actionbuttons.EstimateActionCost(effectiveID, len(h.revealedEntities), level)
+	mana, hp, sanity := actionbuttons.EstimateActionCost(effectiveID, len(h.revealedEntities), level, h.world.Difficulty.PairManaCost)
 	riskHealth, riskMana := 0, 0
 	if len(h.revealedEntities) >= 2 && (effectiveID == actionbuttons.BtnMatch || effectiveID == actionbuttons.BtnMerge || effectiveID == actionbuttons.BtnSkip) {
 		for _, id := range h.revealedEntities {
@@ -921,17 +921,12 @@ func (h *Handler) executePrimaryActionAt(x, y int) error {
 				// Empreinte de navigation départ (orteils vers l'extérieur)
 				h.spawnNavFootprint(h.world.CurrentGridID, dir, true)
 
-				// Vérification immédiate de l'association (la paire est toujours valide)
-				m1 := &exitMatchable{id: fmt.Sprintf("exit_%s_0", dirName)}
-				m2 := &exitMatchable{id: fmt.Sprintf("exit_%s_1", dirName)}
-
-				result, err := h.assocEngine.TryAssociate(m1, m2)
-				if err == nil && result.Success {
-					states[0] |= entity.Matched
-					states[1] |= entity.Matched
-					grid.ExitsState[dir] = states
-					fmt.Printf("[NAVIGATION] %s (Moteur Domaine - retour simultané)\n", result.Message)
-				}
+				// Validation directe de l'ouverture : la paire de sortie est toujours valide
+				// dès que les deux moitiés sont révélées (aucune contrainte d'orientation).
+				states[0] |= entity.Matched
+				states[1] |= entity.Matched
+				grid.ExitsState[dir] = states
+				fmt.Printf("[NAVIGATION] Sortie %v ouverte (retour simultané)\n", dir)
 
 				// Bloque les clics pendant les animations de flip
 				h.isProcessing = true
@@ -961,29 +956,12 @@ func (h *Handler) executePrimaryActionAt(x, y int) error {
 				// visible pendant que le joueur manipule les tuiles de navigation.
 				h.spawnNavFootprint(h.world.CurrentGridID, dir, true)
 
-				// 3. Vérification de l'association via le DOMAINE
+				// Dès que les deux moitiés sont révélées, la sortie s'ouvre sans contrainte d'orientation.
 				if otherState&entity.Revealed != 0 {
-					dirName := "north"
-					switch dir {
-					case board.South:
-						dirName = "south"
-					case board.East:
-						dirName = "east"
-					case board.West:
-						dirName = "west"
-					}
-
-					// On crée des wrappers Matchable pour le moteur d'association
-					m1 := &exitMatchable{id: fmt.Sprintf("exit_%s_%d", dirName, index)}
-					m2 := &exitMatchable{id: fmt.Sprintf("exit_%s_%d", dirName, otherIndex)}
-
-					result, err := h.assocEngine.TryAssociate(m1, m2)
-					if err == nil && result.Success {
-						states[0] |= entity.Matched
-						states[1] |= entity.Matched
-						grid.ExitsState[dir] = states
-						fmt.Printf("[NAVIGATION] %s (Moteur Domaine)\n", result.Message)
-					}
+					states[0] |= entity.Matched
+					states[1] |= entity.Matched
+					grid.ExitsState[dir] = states
+					fmt.Printf("[NAVIGATION] Sortie %v ouverte\n", dir)
 				}
 
 				// Bloque les clics pendant l'animation de flip
@@ -2805,17 +2783,3 @@ func (h *Handler) spawnNavFootprint(gridID string, entranceDir entity.Direction,
 	h.world.Entities.Register(track)
 	h.navFootprintTrackIDs = append(h.navFootprintTrackIDs, string(track.GetID()))
 }
-
-// exitMatchable est un wrapper pour soumettre les sorties au moteur d'association
-type exitMatchable struct {
-	id string
-}
-
-func (m *exitMatchable) GetMatchID() string      { return m.id }
-func (m *exitMatchable) GetLogicKey() string     { return "" }
-func (m *exitMatchable) GetElement() string      { return "" }
-func (m *exitMatchable) GetNarrativeTag() string { return "" }
-func (m *exitMatchable) GetMatchTypes() []string { return []string{"orientation"} }
-func (m *exitMatchable) GetCumulationLevel() int { return 0 }
-func (m *exitMatchable) IsCumulated() bool       { return false }
-func (m *exitMatchable) GetCategory() string     { return "navigation" }

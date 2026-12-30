@@ -122,10 +122,6 @@ func (w *World) SpawnCreature(gridID string, species string, pos entity.Position
 	}
 
 	c.SetGridID(gridID)
-	// L'orientation est déjà définie par le factory/profil, mais on l'assure ici
-	if c.MovementProfile != nil {
-		c.SetOrientation(c.MovementProfile.Orientation.Direction)
-	}
 
 	grid, _ := w.GetGrid(gridID)
 	grid.InitialMatchableCount++
