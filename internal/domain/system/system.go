@@ -390,6 +390,7 @@ type PreviewSystem struct {
 	previewTiles    map[string]map[board.Position]bool // Positions révélées (debug/tests)
 	previewEntities map[string]map[entity.ID]bool      // Entités à masquer, même si elles ont bougé
 	seed            int64                              // 0 = seed dérivé de l'ID de grille
+	paused          bool                               // Compte à rebours suspendu (fenêtre modale ouverte)
 }
 
 func NewPreviewSystem() *PreviewSystem {
@@ -415,7 +416,15 @@ func (s *PreviewSystem) Reset() {
 	s.previewed = make(map[string]bool)
 	s.previewTiles = make(map[string]map[board.Position]bool)
 	s.previewEntities = make(map[string]map[entity.ID]bool)
+	s.paused = false
 }
+
+// SetPaused suspend ou reprend le décompte de la prévisualisation sans masquer
+// les tuiles : à la reprise, le temps restant est identique.
+func (s *PreviewSystem) SetPaused(paused bool) { s.paused = paused }
+
+// IsPaused indique si le décompte de prévisualisation est suspendu.
+func (s *PreviewSystem) IsPaused() bool { return s.paused }
 
 func (s *PreviewSystem) Priority() int { return 0 }
 
@@ -509,6 +518,9 @@ func (s *PreviewSystem) HidePreview(world *World, gridID string) bool {
 }
 
 func (s *PreviewSystem) Update(world *World) {
+	if s.paused {
+		return
+	}
 	for gridID, timer := range s.previewTimers {
 		if timer > 0 {
 			s.previewTimers[gridID]--

@@ -324,6 +324,19 @@ func (e *Engine) PreviewProgress(gridID string) float64 {
 	return e.previewSystem.PreviewProgress(gridID)
 }
 
+// SetPreviewPaused suspend ou reprend le décompte de prévisualisation
+// (utilisé pendant l'ouverture des fenêtres modales).
+func (e *Engine) SetPreviewPaused(paused bool) {
+	if e.previewSystem != nil {
+		e.previewSystem.SetPaused(paused)
+	}
+}
+
+// IsPreviewPaused indique si le décompte de prévisualisation est suspendu.
+func (e *Engine) IsPreviewPaused() bool {
+	return e.previewSystem != nil && e.previewSystem.IsPaused()
+}
+
 // PreviewSpawnedTiles démarre la prévisualisation d'un lot de tuiles ajoutées
 // au plateau (mode Arcade : paires spawnées après un match ou un refill).
 func (e *Engine) PreviewSpawnedTiles(gridID string, positions []board.Position) bool {

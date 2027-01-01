@@ -661,16 +661,9 @@ func (h *Handler) handleMouse() error {
 				h.world.Player.Inventory.ScrollOffset += dy
 				h.touchStartScreenY = currY // Update pour le prochain delta
 
-				// Bornage du scroll
+				// Bornage du scroll (emplacements + padding de fin de liste)
 				inv := &h.world.Player.Inventory
-				totalRows := float64((inv.MaxSize + ui.LootSlotsPerRow - 1) / ui.LootSlotsPerRow)
-				rowH := ui.LootSlotSize + ui.LootSlotPadding
-				totalHeight := totalRows * rowH
-				viewportHeight := 331.0
-				maxScroll := totalHeight - viewportHeight
-				if maxScroll < 0 {
-					maxScroll = 0
-				}
+				maxScroll := ui.LootMaxScroll(inv.MaxSize)
 				if inv.ScrollOffset < 0 {
 					inv.ScrollOffset = 0
 				}
@@ -1837,7 +1830,7 @@ func (h *Handler) handleKeyboard() {
 		}
 	}
 
-	// F8: Cheat - retirer l'état bloqué des tuiles
+	// F10: Cheat - incrémenter le combo
 	if inpututil.IsKeyJustPressed(ebiten.KeyF10) {
 		h.world.IsCheated = true
 		if h.world.Engine != nil {
@@ -1918,12 +1911,6 @@ func (h *Handler) handleKeyboard() {
 		}
 	}
 
-	if inpututil.IsKeyJustPressed(ebiten.KeyBackslash) {
-		fmt.Println("[KEY] \\ : Retour au menu")
-		if h.OnExitToMenu != nil {
-			h.OnExitToMenu()
-		}
-	}
 }
 
 func (h *Handler) handleNavigationKeys() {

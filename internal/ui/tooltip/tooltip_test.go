@@ -487,3 +487,61 @@ func TestRendererSmallScreenAndToggle(t *testing.T) {
 		r.Draw(screen, Flags{})
 	}
 }
+
+func TestProviderNavigationExitTitlesAndStates(t *testing.T) {
+	w := domain.NewWorld()
+	start := w.CreateGrid("start", 6, 6, board.BiomeDefault)
+	other := w.CreateGrid("other", 4, 4, board.BiomeForest)
+	plane := board.NewDreamPlane("plane")
+	plane.AddZone(start)
+	plane.AddZone(other)
+	w.DreamPlane = plane
+	w.CurrentGridID = "start"
+	for _, dir := range []board.Direction{board.North, board.East, board.South, board.West} {
+		plane.Connect("start", "other", dir)
+	}
+
+	p := NewProvider()
+	for key, dirKey := range map[string]string{
+		"north": "tooltip.exit.north",
+		"east":  "tooltip.exit.east",
+		"south": "tooltip.exit.south",
+		"west":  "tooltip.exit.west",
+	} {
+		want := i18n.T("tooltip.exit.title", i18n.T(dirKey))
+		if got := p.Build(Target{Kind: KindExit, ID: key}, Context{World: w}); got.Empty || got.Title != want {
+			t.Errorf("plateau %q : titre %q attendu, eu %+v", key, want, got)
+		}
+	}
+
+	// Objectif non atteint : navigation verrouillée.
+	start.ObjectivePairTarget = 99
+	start.MatchedTargetsCount = 0
+	got := p.Build(Target{Kind: KindExit, ID: "east"}, Context{World: w})
+	if len(got.Lines) != 1 || got.Lines[0].Text != i18n.T("tooltip.exit.locked") {
+		t.Errorf("état verrouillé attendu : %+v", got.Lines)
+	}
+
+	// Navigation ouverte mais plateau encore caché : cliquer pour ouvrir.
+	start.ObjectivePairTarget = 0
+	got = p.Build(Target{Kind: KindExit, ID: "east"}, Context{World: w})
+	if len(got.Lines) != 1 || got.Lines[0].Text != i18n.T("tooltip.exit.closed") {
+		t.Errorf("état fermé attendu : %+v", got.Lines)
+	}
+
+	// Paire de sortie appairée : cliquer pour changer de zone.
+	start.ExitsState[board.East] = [2]domain.TileState{
+		entity.Revealed | entity.Matched,
+		entity.Revealed | entity.Matched,
+	}
+	got = p.Build(Target{Kind: KindExit, ID: "east"}, Context{World: w})
+	if len(got.Lines) != 1 || got.Lines[0].Text != i18n.T("tooltip.exit.open") {
+		t.Errorf("état ouvert attendu : %+v", got.Lines)
+	}
+
+	// Direction sans connexion : aucune infobulle.
+	delete(plane.Connections["start"], board.West)
+	if got := p.Build(Target{Kind: KindExit, ID: "west"}, Context{World: w}); !got.Empty {
+		t.Errorf("aucune infobulle attendue sur une sortie non connectée : %+v", got)
+	}
+}

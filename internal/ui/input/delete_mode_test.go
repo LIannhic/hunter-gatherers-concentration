@@ -28,7 +28,7 @@ func deleteButtonPoint() (int, int) {
 
 func firstLootSlotPoint() (int, int) {
 	rowH := ui.LootSlotSize + ui.LootSlotPadding
-	return int(ui.InventoryX) + 5 + int(rowH/2), int(ui.InventoryY) + 40 + int(rowH/2)
+	return int(ui.InventoryX) + ui.LootSlotBaseX + int(rowH/2), int(ui.InventoryY) + ui.LootSlotBaseY + int(rowH/2)
 }
 
 func TestScreenToGrid_IsolatesDeleteButtonFromInventory(t *testing.T) {

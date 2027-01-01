@@ -105,10 +105,8 @@ func NewExercise(r *renderer.BoardRenderer, m *TutorialManager, assetsManager *a
 		pendingResult:  -1,
 	}
 
-	const btnW, btnH = 200.0, 44.0
-	cx := float64(ui.ScreenWidth / 2)
-	// Bouton Retour en bas de l'écran.
-	e.backBtn = Rect{X: cx - btnW/2, Y: float64(ui.ScreenHeight) - 80, W: btnW, H: btnH}
+	// Bouton Retour en haut à gauche, même position que les autres boutons "back".
+	e.backBtn = Rect{X: 30, Y: 30, W: 120, H: 56}
 
 	e.resetCrown()
 	return e
@@ -839,9 +837,9 @@ func (e *Exercise) renderFeedback(screen *ebiten.Image) {
 	}
 }
 
-// renderBackButton dessine le bouton "Retour".
+// renderBackButton dessine le bouton "back" commun aux écrans de tutoriel.
 func (e *Exercise) renderBackButton(screen *ebiten.Image) {
-	label := i18n.T("tutorial.back_to_menu")
+	label := i18n.T("tutorial.back")
 	cx, cy := ebiten.CursorPosition()
 	fill, stroke := color.RGBA{80, 60, 80, 255}, color.RGBA{180, 140, 220, 255}
 	if e.backBtn.Contains(cx, cy) {

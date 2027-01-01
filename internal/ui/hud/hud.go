@@ -71,6 +71,7 @@ type HUD struct {
 	showInventoryDetails bool
 	showAssetsDetails    bool
 	showHelp             bool
+	showWelcome          bool
 	assetPage            int
 	showVictory          bool
 	endWindowEscape      bool // true = fenêtre de fin « Fuite » (orange), false = Victoire (vert)
@@ -123,8 +124,9 @@ type HUD struct {
 	orientationMsg  *OrientationMessage
 	comboZoneBuffer *ebiten.Image // rendu tamponné pour clipping strict dans ComboZone
 
-	// Navigation des stades dans l'atlas des assets
+	// Navigation des stades et bascule Recto ↔ AltSide dans l'atlas des assets
 	resourceStageIndex map[string]int
+	atlasAltSide       map[string]bool
 
 	// Callback pour le bouton menu du portrait
 	OnMenuClick func()
@@ -150,7 +152,7 @@ func NewHUD(world *domain.World) *HUD {
 		assetPage:            0,
 		showVictory:          false,
 		fullFeedbackTimer:    0,
-		inventoryOffscreen:   ebiten.NewImage(int(ui.InventoryW), 331),
+		inventoryOffscreen:   ebiten.NewImage(int(ui.InventoryW), ui.LootViewportHeight),
 		// Pre-allocate overlay buffers for modal windows
 		overlayBuffer:    ebiten.NewImage(ui.ScreenWidth, ui.ScreenHeight),
 		modalWindowCache: ebiten.NewImage(800, 500), // Max modal size
@@ -167,6 +169,7 @@ func NewHUD(world *domain.World) *HUD {
 		queueLeft:            make([]string, 0),
 		queueRight:           make([]string, 0),
 		resourceStageIndex:   make(map[string]int),
+		atlasAltSide:         make(map[string]bool),
 		cachedDetailedCounts: make(map[string]int),
 		lootMessageCache:     make(map[string]string),
 	}
@@ -388,7 +391,7 @@ func (h *HUD) updateMessageArea(area string) {
 
 		if m.X < -textWidth {
 			m.RepeatCount++
-			if m.RepeatCount >= 2 {
+			if m.RepeatCount >= 1 {
 				*active = nil
 			} else {
 				m.X = m.BoxWidth
@@ -563,6 +566,7 @@ func (h *HUD) ToggleDetails() {
 		h.showInventoryDetails = false
 		h.showAssetsDetails = false
 		h.showHelp = false
+		h.showWelcome = false
 	}
 }
 
@@ -573,6 +577,7 @@ func (h *HUD) ToggleInventoryDetails() {
 		h.showDetails = false
 		h.showAssetsDetails = false
 		h.showHelp = false
+		h.showWelcome = false
 	}
 }
 
@@ -583,6 +588,7 @@ func (h *HUD) ToggleAssetsDetails() {
 		h.showDetails = false
 		h.showInventoryDetails = false
 		h.showHelp = false
+		h.showWelcome = false
 		h.showVictory = false
 		if h.debugWindow != nil && h.world != nil {
 			h.world.Debug.Visible = false
@@ -598,10 +604,17 @@ func (h *HUD) ToggleHelp() {
 		h.showInventoryDetails = false
 		h.showAssetsDetails = false
 		h.showVictory = false
+		h.showWelcome = false
 		if h.debugWindow != nil && h.world != nil {
 			h.world.Debug.Visible = false
 		}
 	}
+}
+
+// ShowWelcome affiche la fenêtre de bienvenue (première partie ou touche F8).
+func (h *HUD) ShowWelcome() {
+	h.CloseAllModals()
+	h.showWelcome = true
 }
 
 func (h *HUD) ToggleDebugWindow() {
@@ -688,6 +701,10 @@ func (h *HUD) Render(screen *ebiten.Image) {
 
 	if h.showHelp {
 		h.renderHelpWindow(screen)
+	}
+
+	if h.showWelcome {
+		h.renderWelcomeWindow(screen)
 	}
 
 	if h.showVictory {
@@ -864,12 +881,13 @@ func (h *HUD) CloseAllModals() {
 	h.showDetails = false
 	h.showInventoryDetails = false
 	h.showHelp = false
+	h.showWelcome = false
 	if h.world != nil {
 		h.world.Debug.Visible = false
 	}
 }
 
-// ToggleModal bascule une fenêtre modale par touche (I, L, T, H, F12) :
+// ToggleModal bascule une fenêtre modale par touche (I, L, T, H, F12, F8) :
 // ferme la fenêtre si elle était déjà ouverte, sinon ferme les autres et
 // ouvre uniquement celle demandée.
 func (h *HUD) ToggleModal(key string) {
@@ -883,6 +901,8 @@ func (h *HUD) ToggleModal(key string) {
 		wasOpen = h.showAssetsDetails
 	case "H":
 		wasOpen = h.showHelp
+	case "WELCOME":
+		wasOpen = h.showWelcome
 	case "F12":
 		wasOpen = h.world != nil && h.world.Debug.Visible
 	default:
@@ -901,6 +921,8 @@ func (h *HUD) ToggleModal(key string) {
 		h.showAssetsDetails = true
 	case "H":
 		h.showHelp = true
+	case "WELCOME":
+		h.showWelcome = true
 	case "F12":
 		if h.world != nil {
 			h.world.Debug.Visible = true
@@ -910,7 +932,7 @@ func (h *HUD) ToggleModal(key string) {
 
 // IsModalOpen indique si une fenêtre modale du HUD est ouverte.
 func (h *HUD) IsModalOpen() bool {
-	return h.showAssetsDetails || h.showDetails || h.showInventoryDetails || h.showHelp
+	return h.showAssetsDetails || h.showDetails || h.showInventoryDetails || h.showHelp || h.showWelcome
 }
 
 // drawModalOverlay dessine le fond sombre plein écran commun aux fenêtres modales.
@@ -922,7 +944,7 @@ func (h *HUD) drawModalOverlay(screen *ebiten.Image) {
 
 func (h *HUD) renderAssetsWindow(screen *ebiten.Image) {
 	// Fenêtre centrale
-	winW, winH := 800, 500
+	winW, winH := atlasWinW, atlasWinH
 	x := (ui.ScreenWidth - winW) / 2
 	y := (ui.ScreenHeight - winH) / 2
 
@@ -932,130 +954,77 @@ func (h *HUD) renderAssetsWindow(screen *ebiten.Image) {
 	// Bouton Fermer (Style identique à I et L)
 	h.drawCloseButton(screen, winW, winH)
 
-	// Définition des stades par ressource (pour navigation dans l'atlas)
-	resourceStages := map[string][]string{
-		"resource_dreamberry":      {"bourgeon", "fleur", "fruit", "gâté"},
-		"resource_whispering_herb": {"graine", "pousse", "mature"},
-		"resource_void_bloom":      {"graine", "éclosion", "pleine"},
-		"resource_moss_truffle":    {"bourgeon", "pousse", "mature"},
-		"resource_echo_crystal":    {"vibrant", "résonnant"},
-		"resource_sand_core":       {"instable", "stable"},
-	}
-
-	// Liste des assets à montrer
-	allAssets := []struct {
-		name string
-		key  string
-	}{
-		{"Dos Tuile Std", "tile_hidden"},
-		{"Tuile Révélée", "tile_revealed"},
-		{"Tuile Cumul Niv.1", "tile_cumul_1"},
-		{"Tuile Cumul Niv.2", "tile_cumul_2"},
-		{"Tuile Matchée", "tile_matched"},
-		{"Tuile Piège", "tile_trap"},
-		{"Tuile Bloquée", "tile_blocked"},
-		{"Tuile Scellée", "tile_sealed"},
-		{"Portail", "tile_portal"},
-		{"Sortie", "tile_exit"},
-		{"Case Vide", "square_empty"},
-		{"Trace Boue", "mud"},
-		{"Trace Griffes", "claws"},
-		{"Herbe Cassée", "broken_grass"},
-		{"Empreinte Pas", "footprints"},
-		{"Rayon Attaque", "intent_beam"},
-		{"Lumifly", "creature_lumifly"},
-		{"Shadowstalker", "creature_shadowstalker"},
-		{"Burrower", "creature_burrower"},
-		{"Flutterwing", "creature_flutterwing"},
-		{"Fleeing Sprite", "creature_fleeing_sprite"},
-		{"Specter", "creature_specter"},
-		{"Echo Hound", "creature_echo_hound"},
-		{"Moss Monkey", "creature_moss_monkey"},
-		{"Stonewarden", "creature_stonewarden"},
-		{"Dreamberry", "resource_dreamberry"},
-		{"Moonstone", "resource_moonstone"},
-		{"Whisper Herb", "resource_whispering_herb"},
-		{"Shard", "resource_crystal_shard"},
-		{"Moss Truffle", "resource_moss_truffle"},
-		{"Void Bloom", "resource_void_bloom"},
-		{"Echo Crystal", "resource_echo_crystal"},
-		{"Sand Core", "resource_sand_core"},
-		{"Shadow Essence", "resource_shadow_essence"},
-	}
-
-	itemsPerPage := 15
-	maxPage := (len(allAssets) - 1) / itemsPerPage
+	// Définition unique de l'atlas (rendu + clics)
+	allAssets := atlasAssets()
+	maxPage := (len(allAssets) - 1) / atlasItemsPerPage
 	if h.assetPage > maxPage {
 		h.assetPage = maxPage
 	}
 
-	title := fmt.Sprintf("ASSET ATLAS - Page %d/%d", h.assetPage+1, maxPage+1)
+	title := i18n.T("atlas.title")
+	if title == "atlas.title" {
+		title = fmt.Sprintf("ASSET ATLAS - Page %d/%d", h.assetPage+1, maxPage+1)
+	} else {
+		title = fmt.Sprintf(title, h.assetPage+1, maxPage+1)
+	}
 	textutil.Draw(screen, title, x+20, y+30, color.RGBA{200, 200, 255, 255})
 
 	// Boutons de pagination
 	if h.assetPage > 0 {
-		h.drawButton(screen, float32(x+20), float32(y+winH-40), 100, 25, "PREVIOUS", color.RGBA{60, 60, 80, 255})
+		h.drawButton(screen, float32(x+20), float32(y+winH-40), 100, 25, i18n.T("atlas.prev"), color.RGBA{60, 60, 80, 255})
 	}
 	if h.assetPage < maxPage {
-		h.drawButton(screen, float32(x+winW-120), float32(y+winH-40), 100, 25, "NEXT", color.RGBA{60, 60, 80, 255})
+		h.drawButton(screen, float32(x+winW-120), float32(y+winH-40), 100, 25, i18n.T("atlas.next"), color.RGBA{60, 60, 80, 255})
 	}
 
-	colWidth := 150
-	rowHeight := 140
-	itemsPerRow := 5
-
-	startIdx := h.assetPage * itemsPerPage
-	endIdx := startIdx + itemsPerPage
+	startIdx := h.assetPage * atlasItemsPerPage
+	endIdx := startIdx + atlasItemsPerPage
 	if endIdx > len(allAssets) {
 		endIdx = len(allAssets)
 	}
 
-	assetsToDraw := allAssets[startIdx:endIdx]
-
-	for i, asset := range assetsToDraw {
-		row := i / itemsPerRow
-		col := i % itemsPerRow
-
-		ax := x + 30 + col*colWidth
-		ay := y + 60 + row*rowHeight
-
+	for i := startIdx; i < endIdx; i++ {
+		asset := allAssets[i]
+		ax, ay := atlasItemRect(x, y, i-startIdx)
 		// Détermine la clé d'image (avec stade si applicable)
-		imgKey := asset.key
-		stages, hasStages := resourceStages[asset.key]
-		stageIdx := h.resourceStageIndex[asset.key]
-		if hasStages {
-			if stageIdx < 0 || stageIdx >= len(stages) {
-				stageIdx = 0
-				h.resourceStageIndex[asset.key] = 0
+		imgKey, stages := atlasImageKey(asset, h.resourceStageIndex)
+		altSide := asset.HasAltSide && h.atlasAltSide[imgKey]
+
+		// Cadre de l'asset (orange lorsque l'AltSide est actif)
+		frameColor := color.RGBA{60, 60, 80, 255}
+		if altSide {
+			frameColor = color.RGBA{255, 180, 60, 255}
+		}
+		h.strokeRect(screen, float32(ax), float32(ay), atlasFrameSize, atlasFrameSize, 1, frameColor)
+
+		// Dessin de l'asset recto ou AltSide
+		if img := atlasResolveImage(h.assets, imgKey, altSide); img != nil {
+			op := &ebiten.DrawImageOptions{}
+			op.GeoM.Translate(float64(ax), float64(ay))
+			sw := float64(atlasFrameSize) / float64(img.Bounds().Dx())
+			sh := float64(atlasFrameSize) / float64(img.Bounds().Dy())
+			s := sw
+			if sh < s {
+				s = sh
 			}
-			imgKey = asset.key + "_" + stages[stageIdx]
+			op.GeoM.Scale(s, s)
+			screen.DrawImage(img, op)
 		}
 
-		// Cadre de l'asset
-		h.strokeRect(screen, float32(ax), float32(ay), 88, 88, 1, color.RGBA{60, 60, 80, 255})
-
-		// Dessin de l'asset si disponible
-		if h.assets != nil {
-			img := h.assets.GetImage(imgKey)
-			if img != nil {
-				op := &ebiten.DrawImageOptions{}
-				op.GeoM.Translate(float64(ax), float64(ay))
-				sw := 88.0 / float64(img.Bounds().Dx())
-				sh := 88.0 / float64(img.Bounds().Dy())
-				s := sw
-				if sh < s {
-					s = sh
-				}
-				op.GeoM.Scale(s, s)
-				screen.DrawImage(img, op)
+		// Badge AltSide quand l'envers est affiché
+		if altSide {
+			altLabel := i18n.T("atlas.altside")
+			if altLabel == "atlas.altside" {
+				altLabel = "ALT"
 			}
+			textutil.Draw(screen, altLabel, ax+atlasFrameSize-28, ay+4, color.RGBA{255, 180, 60, 255})
 		}
 
 		// Nom de l'asset
-		textutil.Draw(screen, asset.name, ax, ay+105, color.White)
+		textutil.Draw(screen, asset.Name, ax, ay+105, color.White)
 
 		// Affichage de la clé nettoyée (sans préfixes, en majuscules)
-		cleanKey := asset.key
+		cleanKey := asset.Key
 		cleanKey = strings.TrimPrefix(cleanKey, "tile_")
 		cleanKey = strings.TrimPrefix(cleanKey, "creature_")
 		cleanKey = strings.TrimPrefix(cleanKey, "resource_")
@@ -1064,10 +1033,14 @@ func (h *HUD) renderAssetsWindow(screen *ebiten.Image) {
 		textutil.Draw(screen, "["+cleanKey+"]", ax, ay-10, color.RGBA{150, 150, 150, 255})
 
 		// Flèches de navigation de stade (pour ressources avec stades)
-		if hasStages {
+		if len(stages) > 0 {
 			arrowColor := color.RGBA{180, 180, 200, 255}
+			stageIdx := h.resourceStageIndex[asset.Key]
+			if stageIdx < 0 || stageIdx >= len(stages) {
+				stageIdx = 0
+			}
 			stageName := stages[stageIdx]
-			stageNameX := ax + (88-len(stageName)*7)/2
+			stageNameX := ax + (atlasFrameSize-len(stageName)*7)/2
 			textutil.Draw(screen, stageName, stageNameX, ay+85, arrowColor)
 
 			textutil.Draw(screen, "<", ax+2, ay+85, arrowColor)
@@ -1554,7 +1527,7 @@ func (h *HUD) renderInventory(screen *ebiten.Image) {
 			panelClr = color.RGBA{255, 100, 0, 255} // Flash Orange/Darker Orange
 		}
 	}
-	h.strokeRect(screen, ui.InventoryX, ui.InventoryY, ui.InventoryW, ui.InventoryH, 1, panelClr)
+	h.strokeRect(screen, ui.InventoryX, ui.InventoryY, ui.InventoryW, ui.InventoryH, ui.InventoryFrameThickness, panelClr)
 	textutil.Draw(screen, i18n.T("label.inventory"), int(ui.InventoryX)+10, int(ui.InventoryY)+20, color.RGBA{100, 200, 255, 255})
 
 	items := inv.Items
@@ -1565,9 +1538,10 @@ func (h *HUD) renderInventory(screen *ebiten.Image) {
 		h.renderer.RenderInventoryLoot(h.inventoryOffscreen, h.world, h.selectedLootIndex, h.selectedLoots)
 	}
 
-	// 2. Afficher le buffer
+	// 2. Afficher le buffer (le padding de fin de liste n'est pas dessiné :
+	// le fond noir de l'écran reste visible sous la dernière ligne).
 	op := &ebiten.DrawImageOptions{}
-	op.GeoM.Translate(ui.InventoryX, ui.InventoryY+40)
+	op.GeoM.Translate(ui.InventoryX, ui.InventoryY+ui.LootSlotBaseY)
 	screen.DrawImage(h.inventoryOffscreen, op)
 
 	// 3. Loot counter et bouton X (mode suppression)
@@ -1911,8 +1885,8 @@ func (h *HUD) buildHelpSections() []helpSection {
 		{
 			title: i18n.T("help.nav_actions"),
 			entries: []helpKeyEntry{
-				{key: i18n.T("help.key_wasd"), desc: i18n.T("help.desc_move")},
 				{key: i18n.T("help.key_left_click"), desc: i18n.T("help.desc_open")},
+				{key: i18n.T("help.key_wasd"), desc: i18n.T("help.desc_move")},
 				{key: i18n.T("help.key_space"), desc: i18n.T("help.desc_end_turn")},
 				{key: i18n.T("help.key_f11"), desc: i18n.T("help.desc_fullscreen")},
 			},
@@ -1925,6 +1899,7 @@ func (h *HUD) buildHelpSections() []helpSection {
 				{key: i18n.T("help.key_l"), desc: i18n.T("help.desc_inventory")},
 				{key: i18n.T("help.key_t"), desc: i18n.T("help.desc_atlas")},
 				{key: i18n.T("help.key_f12"), desc: i18n.T("help.desc_options")},
+				{key: i18n.T("help.key_welcome"), desc: i18n.T("help.desc_welcome")},
 				{key: i18n.T("help.key_esc"), desc: i18n.T("help.desc_menu")},
 			},
 		},
@@ -1932,21 +1907,19 @@ func (h *HUD) buildHelpSections() []helpSection {
 			title: i18n.T("help.effect_tests"),
 			entries: []helpKeyEntry{
 				{key: i18n.T("help.key_rotate"), desc: i18n.T("help.desc_rotate")},
+				{key: i18n.T("help.key_reset_rot"), desc: i18n.T("help.desc_reset_rot")},
 			},
 		},
 		{
 			title: i18n.T("help.special_commands"),
 			entries: []helpKeyEntry{
 				{key: i18n.T("help.key_zone_change"), desc: i18n.T("help.desc_zone_change"), isCheat: true},
-				{key: i18n.T("help.key_reset_rot"), desc: i18n.T("help.desc_reset_rot"), isCheat: true},
 				{key: i18n.T("help.key_fill_inv"), desc: i18n.T("help.desc_fill_inv"), isCheat: true},
 				{key: i18n.T("help.key_difficulty"), desc: i18n.T("help.desc_difficulty"), isCheat: true},
 				{key: i18n.T("help.key_reveal_all"), desc: i18n.T("help.desc_reveal_all"), isCheat: true},
 				{key: i18n.T("help.key_unseal"), desc: i18n.T("help.desc_unseal"), isCheat: true},
-				{key: i18n.T("help.key_toggle_blocked"), desc: i18n.T("help.desc_toggle_blocked"), isCheat: true},
 				{key: i18n.T("help.key_spawn_random"), desc: i18n.T("help.desc_spawn_random"), isCheat: true},
 				{key: i18n.T("help.key_increment_combo"), desc: i18n.T("help.desc_increment_combo"), isCheat: true},
-				{key: i18n.T("help.key_spawn_all"), desc: i18n.T("help.desc_spawn_all"), isCheat: true},
 				{key: i18n.T("help.key_clear_board"), desc: i18n.T("help.desc_clear_board"), isCheat: true},
 			},
 		},
@@ -2025,6 +1998,30 @@ func (h *HUD) renderHelpWindow(screen *ebiten.Image) {
 			dy += 10
 		}
 	}
+}
+
+func (h *HUD) welcomeModalGeometry() (winW, winH, winX, winY int) {
+	return computeModalGeometry(modalSpec{
+		minW:              420,
+		minH:              180,
+		padX:              30,
+		padY:              70,
+		lines:             []string{i18n.T("welcome.title"), i18n.T("welcome.message")},
+		lineHeights:       []int{26, 24},
+		defaultLineHeight: 22,
+	})
+}
+
+func (h *HUD) renderWelcomeWindow(screen *ebiten.Image) {
+	winW, winH, winX, winY := h.welcomeModalGeometry()
+
+	h.fillRect(screen, float32(winX), float32(winY), float32(winW), float32(winH), color.RGBA{20, 25, 45, 235})
+	h.strokeRect(screen, float32(winX), float32(winY), float32(winW), float32(winH), 2, color.RGBA{100, 200, 255, 255})
+
+	textutil.Draw(screen, i18n.T("welcome.title"), winX+20, winY+30, color.RGBA{255, 220, 100, 255})
+	textutil.Draw(screen, i18n.T("welcome.message"), winX+30, winY+80, color.White)
+	textutil.Draw(screen, i18n.T("help.key_welcome")+" / X", winX+30, winY+winH-20, color.RGBA{150, 150, 180, 255})
+	h.drawCloseButton(screen, winW, winH)
 }
 
 func (h *HUD) renderInventoryWindow(screen *ebiten.Image) {
@@ -2106,7 +2103,7 @@ func (h *HUD) HandleClick(x, y int) bool {
 
 	// Interception par l'Atlas des Assets
 	if h.showAssetsDetails {
-		winW, winH := 800, 500
+		winW, winH := atlasWinW, atlasWinH
 		wx := (ui.ScreenWidth - winW) / 2
 		wy := (ui.ScreenHeight - winH) / 2
 		fx, fy := float32(x), float32(y)
@@ -2117,60 +2114,9 @@ func (h *HUD) HandleClick(x, y int) bool {
 			return true
 		}
 
-		// Définition des stades par ressource (pour navigation dans l'atlas)
-		resourceStages := map[string][]string{
-			"resource_dreamberry":      {"bourgeon", "fleur", "fruit", "gâté"},
-			"resource_whispering_herb": {"graine", "pousse", "mature"},
-			"resource_void_bloom":      {"graine", "éclosion", "pleine"},
-			"resource_moss_truffle":    {"bourgeon", "pousse", "mature"},
-			"resource_echo_crystal":    {"vibrant", "résonnant"},
-			"resource_sand_core":       {"instable", "stable"},
-		}
-
-		// Liste des assets à montrer
-		allAssets := []struct {
-			name string
-			key  string
-		}{
-			{"Std Tile Back", "tile_hidden"},
-			{"Revealed Tile", "tile_revealed"},
-			{"Merge Tile Lv.1", "tile_cumul_1"},
-			{"Merge Tile Lv.2", "tile_cumul_2"},
-			{"Matched Tile", "tile_matched"},
-			{"Trap Tile", "tile_trap"},
-			{"Blocked Tile", "tile_blocked"},
-			{"Sealed Tile", "tile_sealed"},
-			{"Portal", "tile_portal"},
-			{"Exit", "tile_exit"},
-			{"Empty Tile", "square_empty"},
-			{"Mud Trail", "mud"},
-			{"Claw Mark", "claws"},
-			{"Broken Grass", "broken_grass"},
-			{"Footprints", "footprints"},
-			{"Attack Beam", "intent_beam"},
-			{"Lumifly", "creature_lumifly"},
-			{"Shadowstalker", "creature_shadowstalker"},
-			{"Burrower", "creature_burrower"},
-			{"Flutterwing", "creature_flutterwing"},
-			{"Fleeing Sprite", "creature_fleeing_sprite"},
-			{"Specter", "creature_specter"},
-			{"Echo Hound", "creature_echo_hound"},
-			{"Moss Monkey", "creature_moss_monkey"},
-			{"Stonewarden", "creature_stonewarden"},
-			{"Dreamberry", "resource_dreamberry"},
-			{"Moonstone", "resource_moonstone"},
-			{"Whisper Herb", "resource_whispering_herb"},
-			{"Shard", "resource_crystal_shard"},
-			{"Moss Truffle", "resource_moss_truffle"},
-			{"Void Bloom", "resource_void_bloom"},
-			{"Echo Crystal", "resource_echo_crystal"},
-			{"Sand Core", "resource_sand_core"},
-			{"Shadow Essence", "resource_shadow_essence"},
-		}
-
-		// Boutons Pagination
-		itemsPerPage := 15
-		maxPage := (len(allAssets) - 1) / itemsPerPage
+		// Définition unique de l'atlas (rendu + clics)
+		allAssets := atlasAssets()
+		maxPage := (len(allAssets) - 1) / atlasItemsPerPage
 
 		// Bouton Précédent
 		if h.assetPage > 0 {
@@ -2188,58 +2134,56 @@ func (h *HUD) HandleClick(x, y int) bool {
 			}
 		}
 
-		colWidth := 150
-		rowHeight := 140
-		itemsPerRow := 5
-
-		startIdx := h.assetPage * itemsPerPage
-		endIdx := startIdx + itemsPerPage
+		startIdx := h.assetPage * atlasItemsPerPage
+		endIdx := startIdx + atlasItemsPerPage
 		if endIdx > len(allAssets) {
 			endIdx = len(allAssets)
 		}
 
 		for i := startIdx; i < endIdx; i++ {
 			asset := allAssets[i]
-			stages, hasStages := resourceStages[asset.key]
-			if !hasStages {
-				continue
+			ax, ay := atlasItemRect(wx, wy, i-startIdx)
+			imgKey, stages := atlasImageKey(asset, h.resourceStageIndex)
+
+			// Flèches de stade : prioritaire sur le cadre de l'asset.
+			if len(stages) > 0 {
+				prev, next := atlasArrowHit(int(fx), int(fy), ax, ay)
+				if prev || next {
+					idx := h.resourceStageIndex[asset.Key]
+					if prev {
+						idx--
+						if idx < 0 {
+							idx = len(stages) - 1
+						}
+					} else {
+						idx++
+						if idx >= len(stages) {
+							idx = 0
+						}
+					}
+					h.resourceStageIndex[asset.Key] = idx
+					return true
+				}
 			}
 
-			localIdx := i - startIdx
-			row := localIdx / itemsPerRow
-			col := localIdx % itemsPerRow
-
-			ax := wx + 30 + col*colWidth
-			ay := wy + 60 + row*rowHeight
-
-			// Zone de la flèche gauche
-			leftArrowX := ax + 2
-			leftArrowY := ay + 78
-			if int(fx) >= leftArrowX && int(fx) <= leftArrowX+10 && int(fy) >= leftArrowY-10 && int(fy) <= leftArrowY+5 {
-				idx := h.resourceStageIndex[asset.key]
-				idx--
-				if idx < 0 {
-					idx = len(stages) - 1
+			// Clic dans le cadre d'une icône d'entité : Recto ↔ AltSide.
+			if asset.HasAltSide && atlasFrameHit(int(fx), int(fy), ax, ay) {
+				if h.atlasAltSide == nil {
+					h.atlasAltSide = make(map[string]bool)
 				}
-				h.resourceStageIndex[asset.key] = idx
-				return true
-			}
-
-			// Zone de la flèche droite
-			rightArrowX := ax + 78
-			rightArrowY := ay + 78
-			if int(fx) >= rightArrowX && int(fx) <= rightArrowX+10 && int(fy) >= rightArrowY-10 && int(fy) <= rightArrowY+5 {
-				idx := h.resourceStageIndex[asset.key]
-				idx++
-				if idx >= len(stages) {
-					idx = 0
-				}
-				h.resourceStageIndex[asset.key] = idx
+				h.atlasAltSide[imgKey] = !h.atlasAltSide[imgKey]
 				return true
 			}
 		}
 
 		return true // Consomme tout clic dans la fenêtre
+	}
+
+	if h.showWelcome {
+		winW, winH, _, _ := h.welcomeModalGeometry()
+		return h.handleModalCloseOrOutside(x, y, winW, winH, func() {
+			h.showWelcome = false
+		})
 	}
 
 	if h.showHelp {
@@ -2291,11 +2235,11 @@ func (h *HUD) HandleClick(x, y int) bool {
 	if float64(x) >= ui.InventoryX && float64(x) <= ui.InventoryX+ui.InventoryW &&
 		float64(y) >= ui.InventoryY && float64(y) <= ui.InventoryY+ui.InventoryH {
 
-		// Détection clic sur les slots (Zone slots commence à InventoryY + 40)
-		slotZoneY := float64(ui.InventoryY + 40)
-		if float64(y) >= slotZoneY && float64(y) <= slotZoneY+331 {
+		// Détection clic sur les slots (Zone slots commence à InventoryY + LootSlotBaseY)
+		slotZoneY := float64(ui.InventoryY + ui.LootSlotBaseY)
+		if float64(y) >= slotZoneY && float64(y) <= slotZoneY+ui.LootViewportHeight {
 			localY := float64(y) - slotZoneY + h.world.Player.Inventory.ScrollOffset
-			localX := float64(x) - float64(ui.InventoryX) - 5
+			localX := float64(x) - float64(ui.InventoryX) - ui.LootSlotBaseX
 
 			rowH := ui.LootSlotSize + ui.LootSlotPadding
 			row := int(localY / rowH)
@@ -2340,17 +2284,8 @@ func (h *HUD) HandleScroll(x, y int) {
 			// Défilement de 20 pixels par cran de molette
 			inv.ScrollOffset -= dy * 20
 
-			// Calcul de la hauteur totale du contenu
-			totalRows := float64((inv.MaxSize + ui.LootSlotsPerRow - 1) / ui.LootSlotsPerRow)
-			rowH := ui.LootSlotSize + ui.LootSlotPadding
-			totalHeight := totalRows * rowH
-			viewportHeight := 331.0
-
-			// Clamp scroll
-			maxScroll := totalHeight - viewportHeight
-			if maxScroll < 0 {
-				maxScroll = 0
-			}
+			// Clamp scroll (emplacements + padding de fin de liste)
+			maxScroll := ui.LootMaxScroll(inv.MaxSize)
 			if inv.ScrollOffset < 0 {
 				inv.ScrollOffset = 0
 			}
@@ -2476,11 +2411,11 @@ func (h *HUD) InventorySlotAt(x, y int) int {
 		return -1
 	}
 	if float64(x) < ui.InventoryX || float64(x) > ui.InventoryX+ui.InventoryW ||
-		float64(y) < ui.InventoryY+40 || float64(y) > ui.InventoryY+40+331 {
+		float64(y) < ui.InventoryY+ui.LootSlotBaseY || float64(y) > ui.InventoryY+ui.LootSlotBaseY+ui.LootViewportHeight {
 		return -1
 	}
-	localY := float64(y) - (ui.InventoryY + 40) + h.world.Player.Inventory.ScrollOffset
-	localX := float64(x) - ui.InventoryX - 5
+	localY := float64(y) - (ui.InventoryY + ui.LootSlotBaseY) + h.world.Player.Inventory.ScrollOffset
+	localX := float64(x) - ui.InventoryX - ui.LootSlotBaseX
 	rowH := ui.LootSlotSize + ui.LootSlotPadding
 	row := int(localY / rowH)
 	col := int(localX / rowH)

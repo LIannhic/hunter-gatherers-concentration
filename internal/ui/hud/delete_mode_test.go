@@ -27,8 +27,8 @@ func lootSlotCenter(idx int) (int, int) {
 	rowH := ui.LootSlotSize + ui.LootSlotPadding
 	col := idx % ui.LootSlotsPerRow
 	row := idx / ui.LootSlotsPerRow
-	x := int(ui.InventoryX) + 5 + int(float64(col)*rowH+20)
-	y := int(ui.InventoryY) + 40 + int(float64(row)*rowH+20)
+	x := int(ui.InventoryX) + ui.LootSlotBaseX + int(float64(col)*rowH+20)
+	y := int(ui.InventoryY) + ui.LootSlotBaseY + int(float64(row)*rowH+20)
 	return x, y
 }
 

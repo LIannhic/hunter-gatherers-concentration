@@ -34,6 +34,8 @@ func (p *Provider) Build(t Target, ctx Context) Content {
 		return p.loot(t, ctx)
 	case KindMenuButton:
 		return p.menuButton(t.ID)
+	case KindExit:
+		return p.navigationExit(t.ID, ctx)
 	default:
 		return Content{Empty: true}
 	}
@@ -43,6 +45,47 @@ func (p *Provider) menuButton(key string) Content {
 	return Content{
 		Title: i18n.T("tooltip.menu." + key + ".title"),
 		Lines: []Line{VisibleLine(i18n.T("tooltip.menu." + key + ".desc"))},
+	}
+}
+
+// navigationExit construit l'infobulle d'un plateau de navigation.
+// Aucune info n'est donnée pour une direction non reliée à une autre zone.
+func (p *Provider) navigationExit(dirKey string, ctx Context) Content {
+	var dir board.Direction
+	switch dirKey {
+	case "north":
+		dir = board.North
+	case "east":
+		dir = board.East
+	case "south":
+		dir = board.South
+	case "west":
+		dir = board.West
+	default:
+		return Content{Empty: true}
+	}
+
+	w := ctx.World
+	if w == nil || w.IsArcade || w.DreamPlane == nil {
+		return Content{Empty: true}
+	}
+	if _, connected := w.DreamPlane.GetConnectedZone(w.CurrentGridID, dir); !connected {
+		return Content{Empty: true}
+	}
+
+	stateKey := "locked"
+	if w.IsNavigationOpen(w.CurrentGridID) {
+		stateKey = "closed"
+		if grid, ok := w.GetGrid(w.CurrentGridID); ok {
+			states := grid.ExitsState[dir]
+			if states[0]&entity.Matched != 0 && states[1]&entity.Matched != 0 {
+				stateKey = "open"
+			}
+		}
+	}
+	return Content{
+		Title: i18n.T("tooltip.exit.title", i18n.T("tooltip.exit."+dirKey)),
+		Lines: []Line{VisibleLine(i18n.T("tooltip.exit." + stateKey))},
 	}
 }
 

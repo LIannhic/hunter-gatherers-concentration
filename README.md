@@ -324,7 +324,7 @@ Le portail portable permet au joueur de s'extraire rapidement du plan actif.
 
 ### Boutons d'action réactifs du Playmat
 
-Trois à quatre boutons fixes occupent les coins du Playmat (`MERGE` n'est pas affiché tant que son déblocage par victoires n'est pas atteint). Leur accessibilité est purement réactive ; tous les **boutons actifs** du jeu (y compris `M`, `F/W` et les boutons de fermeture) conservent leurs couleurs au repos et prennent la même palette au survol (fond `{60,60,90}`, bordure or `{255,220,100}`) ; un bouton inactif ne change jamais de couleur. Le bouton `F/W`, replacé **en haut à droite**, et la touche **F11** sont disponibles sur tous les écrans (titre, profils, tutoriel, jeu), avec infobulles pour `M` et `F/W`. Les touches `H`, `I`, `L`, `T` et `F12` ouvrent/ferment leur fenêtre et permettent de passer d'une fenêtre à l'autre ; ces fenêtres ont le même fond sombre que `T`, mettent le temps en pause et bloquent toute interaction avec le plateau (pas de survol ni de liseré sur les tuiles, pas de survol sur `M`/`F/W`, pas de sélection de tuile ; un clic à l'extérieur ferme seulement la fenêtre, sans déclencher d'interaction avec la tuile située dessous) :
+Trois à quatre boutons fixes occupent les coins du Playmat (`MERGE` n'est pas affiché tant que son déblocage par victoires n'est pas atteint). Leur accessibilité est purement réactive ; tous les **boutons actifs** du jeu (y compris `M`, `F/W` et les boutons de fermeture) conservent leurs couleurs au repos et prennent la même palette au survol (fond `{60,60,90}`, bordure or `{255,220,100}`) ; un bouton inactif ne change jamais de couleur. Le bouton `F/W`, replacé **en haut à droite**, et la touche **F11** sont disponibles sur tous les écrans (titre, profils, tutoriel, jeu), avec infobulles pour `M`, `F/W` et les plateaux de navigation (« Aller à l'Est/au Sud/à l'Ouest/au Nord » + état ouvert/fermé/verrouillé) ; la fenêtre de changement de langue masque les infobulles de l'écran titre. Les touches `H`, `I`, `L`, `T` et `F12` ouvrent/ferment leur fenêtre et permettent de passer d'une fenêtre à l'autre ; ces fenêtres ont le même fond sombre que `T`, mettent le temps et la prévisualisation en pause et bloquent toute interaction avec le plateau (pas de survol ni de liseré sur les tuiles, pas de survol sur `M`/`F/W`, pas de sélection de tuile ; un clic à l'extérieur ferme seulement la fenêtre, sans déclencher d'interaction avec la tuile située dessous) :
 
 | Bouton | Position | Comportement |
 |--------|----------|--------------|
@@ -440,7 +440,7 @@ Les associations consécutives déclenchent un système de combo qui récompense
 
 #### Synergie d'orientation des tuiles (N, S, E, O)
 
-Les orientations `entity.GetOrientation()` et la **parité « dos / envers »** `entity.IsMirrored()` (booléen `BaseEntity.Mirrored`, basculé uniquement par les flips sur parcelle plate) des deux tuiles sont capturées **avant** `RemoveEntity()` (créatures et ressources) et transportées dans `TileMatched` / `TileMerged` (`orientation`, `other_orientation`, `mirrored`, `other_mirrored`). `entity.ClassifyOrientations` applique une priorité déterministe :
+Les orientations `entity.Facing.Orientation()` et la **parité « dos / envers » effective** `entity.Facing.IsMirrored()` des deux tuiles sont capturées **avant** `RemoveEntity()` (créatures et ressources) sous forme de snapshots immuables `entity.FacingSnapshot` (`facing`, `other_facing`, avec les clés historiques `orientation`/`other_orientation`/`mirrored`/`other_mirrored` conservées pour compatibilité) et transportées dans `TileMatched` / `TileMerged`. `entity.ClassifyOrientations` applique une priorité déterministe :
 1. **Opposée** (`N/S`, `S/N`, `E/O`, `O/E`) ;
 2. **Identique** (toutes égales et dans `{N,S,E,O}`) ;
 3. **Perpendiculaire** (axes croisés) ;
@@ -454,7 +454,7 @@ Les orientations `entity.GetOrientation()` et la **parité « dos / envers »** 
 
 `comboCount` reste un entier avec plancher strict `max(0, comboCount + delta)` ; l'XP gagnée vaut ensuite `base × comboCount`. Pour `Identique` et `Opposée`, un événement `OrientationSynergy` est émis **avant** la mise à jour du combo et le calcul de l'XP : le libellé s'affiche de façon **éphémère** (~60 frames) à la **même hauteur** que la zone combo, puis s'efface seul. Le message de combo (mot juicy et `xN` espacés, ex. `EXCELLENT!  x6`) reste **persistant** tant que le combo est actif et réapparaît dès l'expiration de la synergie ; `Perpendiculaire` / `Autre` n'affichent rien. Le tout est rendu dans un tampon clippé strictement aux bornes de `ComboZone`.
 
-**Parité / miroir (affichage uniquement)** : l'axe de référence est le cap de la **première tuile A** (`N/S` vertical, `E/O` horizontal) ; `BaseEntity.Mirrored` est **basculé à chaque retournement sur parcelle plate (`SlopeFlat`)** (caché↔révélé, joueur ou système) — l'orientation est conservée mais la tuile passe sous un dos, ce qui produit les libellés `REFLET` / `REFLET OPPOSÉ` aux transformations suivantes. Les flips sur parcelles pentues ne modifient pas ce booléen (`entity.IsMirrored(Transform)` reste un simple helper passif de parité géométrique D4).
+**Parité / miroir (affichage uniquement)** : l'axe de référence est le cap de la **première tuile A** (`N/S` vertical, `E/O` horizontal). Le composant ECS `component.Facing` (`Type() == "facing"`) stocke les **données pures** `{Transform, FlatFlipParity, AltSide}` ; la logique d'invariant est portée par le Value Object immuable `entity.Facing` : `IsMirrored() == AltSide`, avec `AltSide = AltSide_précédent || flatFlipParity != entity.IsMirrored(Transform)` et activation forcée lors d'une transition `Revealed → Hidden` sur `SlopeFlat`. **AltSide est collant / irréversible au clic** : une fois activé, ni `RevealTile` ni un changement de géométrie D4 (ex. `Rot90 → MirrorD1`) ne l'éteignent, ce qui supprime tout clignotement. `flatFlipParity` n'est basculée **que** lors de `Revealed → Hidden` sur `SlopeFlat` ; ni `RevealTile`, ni `Hidden → Revealed`, ni les mouvements de créatures ne la modifient. Les flips directionnels portent la réflexion dans `Transform`. `FacingSystem` (`world.Facing()`) est l'unique chemin d'écriture : il synchronise composant ECS et façade `BaseEntity.Facing` à partir du même VO (`ApplyFlip`, `Set`, `Register`) ; `FlipTile`, `RevealTile`, la rotation de grille, la séquence de structures et la fin d'animation de flip y passent exclusivement. La parité effective alimente les libellés `REFLET` / `REFLET OPPOSÉ` et la sélection d'icône `AltSide` (distincte de la tuile cachée), sans effet sur l'association ni sur le delta d'XP.
 
 | Parité `(aFlipped, bFlipped)` | Relation | Axe `N/S` | Axe `E/O` |
 |---|---|---|---|
@@ -558,7 +558,7 @@ L'état est calculé par `computeTileActionState()` dans `handler.go` en croisan
 Pour maintenir l'immersion tout en informant le joueur, le HUD intègre deux zones de messages dynamiques :
 - **Zone Gauche (Portrait/Inventaire)** : Messages narratifs et effets d'objets (ex: "Vous vous sentez évanescent", "Vous êtes déboussolé.", "Vous toussez du sang.", "La mémoire revient...", "NIVEAU X ATTEINT !").
 - **Zone Droite (Jauges/Minimap)** : Événements de combat et erreurs (ex: "CONFRONTATION ! -5 HP", "TOXICITÉ ! -X HP", "AMNÉSIE ! X tours.", "MATCH INVALIDE !", "MATCH IGNORE !").
-- **Comportement** : Les messages utilisent une file d'attente pour éviter les chevauchements et défilent de droite à gauche deux fois avant de disparaître. La vitesse de défilement est contrôlable via `MessageSpeed` dans la console de debug (F12).
+- **Comportement** : Les messages utilisent une file d'attente pour éviter les chevauchements et défilent de droite à gauche une seule fois avant de disparaître. La vitesse de défilement est contrôlable via `MessageSpeed` dans la console de debug (F12).
 
 ### Troubles cognitifs (Status Effects)
 
@@ -840,12 +840,13 @@ Distincte des parties jouées, la configuration générale conserve les préfér
 | Fin de tour forcée | Espace (sans match en cours) ou Bouton TURN |
 | Naviguer entre les zones | Flèches ou ZQSD / WASD / Clic Sortie |
 | Rotation plateau (Visuel) | + (Horaire) / - (Anti-horaire) — déclenche un effet de séisme visuel (ghost shader 90°) |
-| Reset rotation | R [TRICHE] — réinitialise la rotation avec l'angle correspondant (1, 2 ou 3 × 90°) |
+| Reset rotation | R — réinitialise la rotation avec l'angle correspondant (1, 2 ou 3 × 90°) |
 | Basculer Plein Écran | F11 ou Bouton F/W (Portrait) |
 
 Le bas du cadre **Portrait** affiche l'objectif courant : **`Objectif : Changer de zone`** dans la zone de commencement et dans toute zone vide (aucune créature/ressource appairable), **`Objectif : Partir du plan`** dans la zone de fin, et sinon l'objectif de paires (`Objectif : Fais X paires (d/X)`) calculé depuis `NavThreshold` via `World.RequiredPairsForNavigation()`. Une paire = 2 tuiles appairées ou fusionnées (`+1` dans `MatchedTargetsCount`, somme des matchs et des fusions, pièges exclus) ; le seuil est **calculé une seule fois à l'entrée de la zone** en Aventure (propagation et changement de difficulté ne le modifient plus) et le compteur peut le dépasser (`4/3`, `5/3`) ; la navigation s'ouvre dès que `MatchedTargetsCount >= Objectif` (`5/5` avec des fusions uniquement, sans paire supplémentaire) ; en **Arcade**, l'objectif et les paires faites sont **réinitialisés à chaque `SpawnPairs`** (`0/X`, avec `X` = paires de créatures/ressources actuellement disponibles ; les pièges n'entrent ni dans `X` ni dans `d`, la propagation seule ne modifie rien). Le mode Arcade étant une grille unique sans changement de zone, il n'a ni navigation forcée ni plateau de sortie ouvert. Les rappels « WASD/ZQSD: Navigate » et « SPACE: End » ont été retirés du portrait.
 L'infobulle de la **Minimap** compte les **plateaux de navigation reliés et révélés** (1 par voie réelle, pas 1 par tuile du domino) : la zone de commencement, pourtant ouverte sur 4 plateaux, n'affiche ainsi que sa seule voie de sortie.
 | Aide | H |
+| Réafficher le message de bienvenue | F8 (fenêtre affichée automatiquement à la première partie) |
 
 #### Gestion et Inventaire
 
@@ -869,6 +870,7 @@ L'infobulle de la **Minimap** compte les **plateaux de navigation reliés et ré
 | Détails Inventaire | L |
 | Atlas des Assets (Toggle) | T |
 | Pagination Atlas | Boutons [PRECEDENT] / [SUIVANT] |
+| Bascule Recto ↔ AltSide | Clic sur le cadre d'une icône de créature/ressource (badge `ALT`, cadre orange ; flèches de stade prioritaires) |
 | Fermer Atlas | Bouton [X] ou T |
 
 #### Paramètres et Debug
@@ -886,9 +888,8 @@ L'infobulle de la **Minimap** compte les **plateaux de navigation reliés et ré
 | Révéler tout (Cheat) | F5 |
 | Cacher tout (Cheat) | F6 |
 | Débloquer Navigation (Cheat) | F7 |
-| Retirer état Bloqué (Cheat) | F8 |
 | Changer de grille active | 1 à 9 |
-| Retour menu / Abandon | \ ou Échap |
+| Retour menu / Abandon | Échap |
 | Remplir Inventaire (Debug) | B |
 
 > **Règle des paires** : tous les spawns debug créent des paires (2 entités identiques sur 2 cases distinctes), jamais une apparition partielle s'il reste moins de 2 cases libres ou pas assez pour toutes les espèces autorisées. La touche **S** est désormais réservée à la navigation Sud ; les spawns qui lui étaient attribués sont accessibles via les boutons de la console **F12** (placés sous la liste des filtres, le panneau « MEMORY / LOOT » étant décalé vers la droite). La liste de filtres F12 ne contient que les **18 entités apparaissables** (9 créatures, 8 ressources, piège) : les structures et portails, dépourvus de `MatchID` et non spawnables, en ont été retirés ; la tuile orpheline documentée plus haut est conservée.
@@ -899,5 +900,5 @@ L'infobulle de la **Minimap** compte les **plateaux de navigation reliés et ré
 |--------|-------|
 | Choisir l'orientation | Clic sur la tuile, dans le secteur du sens de bascule souhaité |
 | Sélectionner un niveau | Boutons latéraux `N1` à `N10` (niveaux débloqués) |
-| Retour à l'écran du tutoriel | Bouton « Retour au menu » en bas de l'écran |
+| Retour à l'écran du tutoriel | Bouton « `< RETOUR` » en haut à gauche (comme sur les écrans Profils et Tutoriel) |
 
