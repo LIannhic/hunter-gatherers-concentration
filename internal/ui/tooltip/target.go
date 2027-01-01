@@ -18,6 +18,7 @@ const (
 	KindMinimap
 	KindLoot
 	KindMenuButton
+	KindExit
 )
 
 // Target décrit la cible survolée. ID est selon le cas : niveau de difficulté,

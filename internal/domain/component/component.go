@@ -196,14 +196,14 @@ type Matchable struct {
 
 func (m Matchable) Type() string { return "matchable" }
 
-func (m Matchable) GetMatchID() string      { return m.MatchID }
-func (m Matchable) GetLogicKey() string     { return m.LogicKey }
-func (m Matchable) GetElement() string      { return m.Element }
-func (m Matchable) GetNarrativeTag() string { return m.NarrativeTag }
-func (m Matchable) GetMatchTypes() []string { return m.MatchTypes }
-func (m Matchable) GetCumulationLevel() int { return 0 }
-func (m Matchable) IsCumulated() bool       { return false }
-func (m Matchable) GetCategory() string            { return "resource" }
+func (m Matchable) GetMatchID() string               { return m.MatchID }
+func (m Matchable) GetLogicKey() string              { return m.LogicKey }
+func (m Matchable) GetElement() string               { return m.Element }
+func (m Matchable) GetNarrativeTag() string          { return m.NarrativeTag }
+func (m Matchable) GetMatchTypes() []string          { return m.MatchTypes }
+func (m Matchable) GetCumulationLevel() int          { return 0 }
+func (m Matchable) IsCumulated() bool                { return false }
+func (m Matchable) GetCategory() string              { return "resource" }
 func (m Matchable) GetOrientation() entity.Direction { return entity.DirNorth }
 
 // Mobility pour créatures
@@ -382,3 +382,15 @@ type RotationAnimation struct {
 }
 
 func (r RotationAnimation) Type() string { return "rotation_animation" }
+
+// Facing est le composant ECS de données pures portant l'état D4 d'une tuile :
+// la transformation diédrique, la parité des retournements sur parcelle plate
+// et l'état AltSide. La logique de bascule, les synergies d'orientation et le
+// rendu appartiennent au Value Object entity.Facing et aux systèmes du domaine.
+type Facing struct {
+	Transform      entity.Transformation
+	FlatFlipParity bool
+	AltSide        bool
+}
+
+func (f Facing) Type() string { return "facing" }

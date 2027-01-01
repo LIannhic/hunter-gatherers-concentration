@@ -437,3 +437,40 @@ func TestPropagationDoesNotTriggerPreview(t *testing.T) {
 		t.Error("la propagation ne doit pas activer la prévisualisation")
 	}
 }
+
+func TestPreviewSystemPausesWhenModalOpen(t *testing.T) {
+	w := NewWorld()
+	w.CreateGrid("g", 4, 4, board.BiomeDefault)
+	w.Difficulty = meta.GetSettings(meta.LevelInsane)
+	for i, pos := range previewTestPositions[:4] {
+		if _, err := w.SpawnResource("g", "dreamberry", entity.Position(pos)); err != nil {
+			t.Fatalf("spawn %d: %v", i, err)
+		}
+	}
+	engine := NewEngine(w)
+	engine.PreviewSpawnedTiles("g", []board.Position{previewTestPositions[0], previewTestPositions[1]})
+	if !engine.IsPreviewActive("g") {
+		t.Fatal("prévisualisation attendue")
+	}
+
+	before := engine.PreviewProgress("g")
+	engine.SetPreviewPaused(true)
+	if !engine.IsPreviewPaused() {
+		t.Error("SetPreviewPaused(true) doit mettre en pause")
+	}
+	for i := 0; i < 120; i++ {
+		engine.UpdateFrame(1.0 / 60.0)
+	}
+	if !engine.IsPreviewActive("g") || engine.PreviewProgress("g") != before {
+		t.Errorf("la prévisualisation doit rester figée sous modale : active=%v progress=%v (avant %v)",
+			engine.IsPreviewActive("g"), engine.PreviewProgress("g"), before)
+	}
+
+	engine.SetPreviewPaused(false)
+	for i := 0; i < 120; i++ {
+		engine.UpdateFrame(1.0 / 60.0)
+	}
+	if engine.IsPreviewActive("g") {
+		t.Error("la prévisualisation doit reprendre et se terminer après la fermeture")
+	}
+}

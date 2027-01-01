@@ -21,6 +21,10 @@ type UserConfig struct {
 	// SelectedSlot stocke l'emplacement de profil sélectionné (1 à 3).
 	// Il est restauré au démarrage et mis à jour lors de l'activation d'un profil.
 	SelectedSlot int `json:"selected_slot"`
+
+	// WelcomeShown indique que la fenêtre de bienvenue a déjà été affichée
+	// lors de la première partie (F8 permet de la réafficher).
+	WelcomeShown bool `json:"welcome_shown"`
 }
 
 // ConfigStore définit les opérations de persistance de la configuration

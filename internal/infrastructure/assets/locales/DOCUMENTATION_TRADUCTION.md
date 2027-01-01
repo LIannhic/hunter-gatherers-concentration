@@ -113,7 +113,7 @@ Voici la liste des catégories de clés et leur usage :
 | `help.*` | Fenêtre d'aide (contrôles, catégories) | `help.title`, `help.key_wasd` |
 | `stats.*` | Statistiques de zone | `stats.title` |
 | `inventory.*` | Inventaire | `inventory.title`, `inventory.empty` |
-| `atlas.*` | Atlas des assets | `atlas.title`, `atlas.prev`, `atlas.next` |
+| `atlas.*` | Atlas des assets | `atlas.title`, `atlas.prev`, `atlas.next`, `atlas.altside` |
 | `btn.*` | Labels des boutons d'interface | `btn.match`, `btn.skip`, `btn.close` |
 | `label.*` | Labels courts (jauges, tour, score) | `label.hp`, `label.turn`, `label.score` |
 | `msg.*` | Messages système | `msg.spawn_entities`, `msg.game_over` |

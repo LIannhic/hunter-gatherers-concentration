@@ -66,6 +66,20 @@ const (
 	LootSlotPadding = 1.875
 	LootSlotsPerRow = 3
 
+	// Décalage des emplacements des butins (pas du cadre de l'inventaire) pour
+	// laisser apparaître quelques pixels de marge à gauche et en haut.
+	LootGridOffsetX = -4
+	LootGridOffsetY = 0
+	LootSlotBaseX   = 5 + LootGridOffsetX
+	LootSlotBaseY   = 40 + LootGridOffsetY
+	// Épaisseur du cadre d'inventaire réservée en bas pour le rendre visible.
+	InventoryFrameThickness = 2
+	// Viewport des butins réduit de l'épaisseur du cadre ; le défilement gagne
+	// un padding de fin de liste (aucune bande dessinée) pour rendre la dernière
+	// ligne entièrement visible au-dessus du compteur / bouton X.
+	LootViewportHeight      = 331 - InventoryFrameThickness
+	LootScrollBottomPadding = 53 - InventoryFrameThickness
+
 	LootCounterRelativeX = 5
 	LootCounterRelativeY = 321
 	LootCounterSize      = 43.75
@@ -74,6 +88,23 @@ const (
 	DeleteLootRelativeY = 321
 	DeleteLootSize      = 43.75
 )
+
+// LootContentHeight retourne la hauteur des lignes d'emplacements d'inventaire.
+func LootContentHeight(itemCount int) float64 {
+	rows := (itemCount + LootSlotsPerRow - 1) / LootSlotsPerRow
+	return float64(rows) * (LootSlotSize + LootSlotPadding)
+}
+
+// LootMaxScroll retourne le défilement maximal : le padding de fin de liste
+// (sans bande dessinée) permet à la dernière ligne de remonter entièrement
+// au-dessus du compteur / bouton X, en laissant l'épaisseur du cadre visible.
+func LootMaxScroll(itemCount int) float64 {
+	maxScroll := LootContentHeight(itemCount) + LootScrollBottomPadding - float64(LootViewportHeight)
+	if maxScroll < 0 {
+		return 0
+	}
+	return maxScroll
+}
 
 // DeleteLootButtonRect retourne la zone tactile du bouton X de suppression
 // dans le repère logique de l'écran (1280x720).

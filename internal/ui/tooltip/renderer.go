@@ -222,7 +222,7 @@ func (r *Renderer) Draw(screen *ebiten.Image, flags Flags) {
 
 	x := clampInt(r.x+14, 8, w-boxW-8)
 	y := clampInt(r.y+14, 8, h-boxH-8)
-	if r.target.Kind == KindActionButton {
+	if r.target.Kind == KindActionButton || r.target.Kind == KindExit {
 		var ok bool
 		x, y, ok = solvePosition(r.x, r.y, boxW, boxH, w, h, r.blocked)
 		if !ok {

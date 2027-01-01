@@ -499,7 +499,7 @@ func TestCreatureFreeMovePreservesD4Orientation(t *testing.T) {
 		t.Fatalf("SpawnCreature failed: %v", err)
 	}
 	// État visuel D4 initial : miroir horizontal pointant au Nord.
-	c.SetTransformation(entity.TransMirrorH)
+	c.SetFacing(entity.NewFacing(entity.TransMirrorH, true))
 
 	// Déplace la créature librement vers l'Est (cible dreamberry mature à droite).
 	r, err := w.SpawnResource("test", "dreamberry", entity.Position{X: 4, Y: 2})
@@ -516,8 +516,8 @@ func TestCreatureFreeMovePreservesD4Orientation(t *testing.T) {
 	if c.GetPosition() != (entity.Position{X: 3, Y: 2}) {
 		t.Fatalf("Expected creature to move East to (3,2), got %v", c.GetPosition())
 	}
-	if c.GetTransformation() != entity.TransMirrorH {
-		t.Errorf("Free move must preserve BaseEntity.Transform (TransMirrorH), got %v", c.GetTransformation())
+	if c.GetFacing().Transform() != entity.TransMirrorH || !c.GetFacing().FlatFlipParity() {
+		t.Errorf("Free move must preserve Facing (TransMirrorH, plate=true), got %v", c.GetFacing())
 	}
 	if c.GetOrientation() != entity.DirNorth {
 		t.Errorf("Free move must preserve visual D4 orientation (DirNorth), got %v", c.GetOrientation())

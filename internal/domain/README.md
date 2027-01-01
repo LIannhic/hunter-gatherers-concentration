@@ -97,6 +97,7 @@ func (s *LifecycleSystem) Update(world *World) {
   - `ThreatZone` : (Creature) Liste de directions attaquées localement.
   - `Behavior` : Composant IA enrichi — `AggressionBase`, `Aggression`, `AggressionFactors` et `RevealCount`. Selon la variante, l'agressivité est calculée soit par `RevealAttackSystem` à partir des révélations par tuile, soit par `AggressionSystem` à partir de la base et des facteurs modulaires.
 - **`component/`** : Stockage et définition des composants (`Store`)
+  - `Facing` : données pures `{Transform entity.Transformation, FlatFlipParity bool, AltSide bool}` (`Type() == "facing"`), enregistré à chaque `Spawn*` / `AddLootItem` et retiré dans `RemoveEntity`. `AltSide` bascule à chaque `Revealed -> Hidden` en `SlopeFlat`, tandis que `RevealTile` et les changements D4 le conservent. `system.FacingSystem` (`world.Facing()`) synchronise le composant avec la façade `BaseEntity.Facing` comme unique chemin d'écriture.
 - **`world.go`** : Agrégateur de l'état global (Grids, Entities, Player).
 - **`engine.go`** : Orchestrateur des systèmes. Sépare la logique en trois cycles :
   - `Reset()` : Réinitialise l'état interne de tous les systèmes (Previews, Mouvements, Combos) lors du démarrage d'une nouvelle session. Garantit un état propre (ex: effacement des "révélations récentes" qui pourraient déclencher les Stonewardens).

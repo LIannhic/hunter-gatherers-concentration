@@ -261,12 +261,10 @@ func (c *MatchTilesCommand) Execute() error {
 	pos1 := entity1.GetPosition()
 	pos2 := entity2.GetPosition()
 	level := entity1.GetCumulationLevel()
-	// Orientation et parité miroir capturées avant RemoveEntity (les entités ne
-	// sont plus disponibles dans le manager au moment du traitement de l'événement).
-	orient1 := entity1.GetOrientation()
-	orient2 := entity2.GetOrientation()
-	mirrored1 := entity1.IsMirrored()
-	mirrored2 := entity2.IsMirrored()
+	// Snapshots d'orientation et de parité effective capturés avant RemoveEntity
+	// (les entités ne sont plus disponibles dans le manager au traitement de l'événement).
+	facing1 := entity.CaptureFacing(entity1)
+	facing2 := entity.CaptureFacing(entity2)
 
 	c.World.Player.ConsumeMana(c.World.Difficulty.PairManaCost)
 
@@ -301,24 +299,22 @@ func (c *MatchTilesCommand) Execute() error {
 			assocTypeStrings[i] = t.String()
 		}
 
+		payload := map[string]interface{}{
+			"position":    pos1,
+			"entity_id":   string(entity1.GetID()),
+			"other_id":    string(entity2.GetID()),
+			"grid_id":     gridID1,
+			"grid_id_2":   gridID2,
+			"name":        typeName,
+			"entity_type": entity1.GetType(),
+			"assoc_types": assocTypeStrings,
+			"level":       level,
+		}
+		event.AttachFacingPayload(payload, facing1, facing2)
 		c.World.EventBus.Publish(event.Event{
 			Type:     event.TileMatched,
 			SourceID: string(entity1.GetID()),
-			Payload: map[string]interface{}{
-				"position":    pos1,
-				"entity_id":   string(entity1.GetID()),
-				"other_id":    string(entity2.GetID()),
-				"grid_id":     gridID1,
-				"grid_id_2":   gridID2,
-				"name":        typeName,
-				"entity_type": entity1.GetType(),
-				"assoc_types":       assocTypeStrings,
-				"level":             level,
-				"orientation":       orient1,
-				"other_orientation": orient2,
-				"mirrored":          mirrored1,
-				"other_mirrored":    mirrored2,
-			},
+			Payload:  payload,
 		})
 
 		c.World.RemoveEntity(entity1.GetID())
@@ -524,11 +520,9 @@ func (c *MergeTilesCommand) Execute() error {
 
 	pos1 := e1.GetPosition()
 	level := e1.GetCumulationLevel()
-	// Capture avant RemoveEntity(e2) : e1 survit mais e2 est retiré avant publication.
-	orient1 := e1.GetOrientation()
-	orient2 := e2.GetOrientation()
-	mirrored1 := e1.IsMirrored()
-	mirrored2 := e2.IsMirrored()
+	// Snapshots capturés avant RemoveEntity(e2) : e1 survit mais e2 est retiré avant publication.
+	facing1 := entity.CaptureFacing(e1)
+	facing2 := entity.CaptureFacing(e2)
 	cost := 3 * (level + 1)
 	c.World.Player.ConsumeMana(cost)
 	c.World.Player.ConsumeSanity(1)
@@ -563,11 +557,10 @@ func (c *MergeTilesCommand) Execute() error {
 			e1.GetType(),
 			level+1,
 			c.GridID,
-			orient1,
-			orient2,
+			facing1.Orientation,
+			facing2.Orientation,
 		)
-		mergeEv.Payload["mirrored"] = mirrored1
-		mergeEv.Payload["other_mirrored"] = mirrored2
+		event.AttachFacingPayload(mergeEv.Payload, facing1, facing2)
 		c.World.EventBus.Publish(mergeEv)
 
 		// Animation visuelle de retournement (fermeture)

@@ -528,10 +528,12 @@ type Entity interface {
 	Deactivate()
 	GetState() TileState
 	SetState(TileState)
+	GetFacing() Facing // Value Object D4 : orientation + AltSide
+	SetFacing(Facing)
 	GetTransformation() Transformation
 	SetTransformation(Transformation)
-	IsMirrored() bool   // Parité « dos / envers » activée uniquement par les parcelles plates
-	ToggleMirrored()    // Inverse la parité « dos / envers »
+	IsMirrored() bool          // État « dos / envers » AltSide
+	ToggleMirrored()           // Inverse la parité des flips sur parcelle plate
 	GetOrientation() Direction // Orientation cardinale
 	SetOrientation(Direction)
 	GetCumulationLevel() int
@@ -591,21 +593,24 @@ func Compose(base, apply Transformation) Transformation {
 }
 
 // IsMirrored indique si une transformation D4 comporte une réflexion (parité géométrique impaire).
-// Helper passif sur la transformation : la parité « dos / envers » utilisée par
-// le combo est portée par BaseEntity.Mirrored (IsMirrored() / ToggleMirrored()).
+// Helper passif sur la transformation : indique uniquement si la transformation
+// géométrique contient une réflexion.
 func IsMirrored(t Transformation) bool {
 	return t >= TransMirrorH && t <= TransMirrorD2
 }
 
-// IsMirrored retourne la parité « dos / envers » de l'entité, activée uniquement
-// lors d'un retournement sur une parcelle plate (SlopeFlat).
-func (e *BaseEntity) IsMirrored() bool { return e.Mirrored }
+// IsMirrored retourne l'état AltSide explicite de l'entité.
+func (e *BaseEntity) IsMirrored() bool { return e.Facing.IsMirrored() }
 
-// ToggleMirrored inverse la parité « dos / envers » (face <-> dos).
-func (e *BaseEntity) ToggleMirrored() { e.Mirrored = !e.Mirrored }
+// ToggleMirrored inverse la parité des flips sur parcelle plate (face <-> dos neutre).
+func (e *BaseEntity) ToggleMirrored() {
+	e.Facing = NewFacingWithAltSide(e.Facing.Transform(), !e.Facing.FlatFlipParity(), e.Facing.AltSide())
+}
 
-// SetMirrored fixe explicitement la parité « dos / envers ».
-func (e *BaseEntity) SetMirrored(v bool) { e.Mirrored = v }
+// SetMirrored fixe explicitement la parité des flips sur parcelle plate.
+func (e *BaseEntity) SetMirrored(v bool) {
+	e.Facing = NewFacingWithAltSide(e.Facing.Transform(), v, e.Facing.AltSide())
+}
 
 // InverseTransformation retourne la transformation inverse dans D4 telle que Compose(t, InverseTransformation(t)) == TransIdentity.
 func InverseTransformation(t Transformation) Transformation {
@@ -639,42 +644,41 @@ func (f FlipDirection) ToTransformation() Transformation {
 
 // BaseEntity implémentation commune
 type BaseEntity struct {
-	ID        ID
-	EType     Type
-	Pos       Position
-	GridID    string // ID du grid sur lequel se trouve l'entité
-	Active    bool
-	State     TileState // L'état appartient maintenant à l'entité
-	Transform Transformation
-	Mirrored  bool // Parité « dos / envers » (toggle sur parcelle plate SlopeFlat)
+	ID              ID
+	EType           Type
+	Pos             Position
+	GridID          string // ID du grid sur lequel se trouve l'entité
+	Active          bool
+	State           TileState // L'état appartient maintenant à l'entité
+	Facing          Facing    // Value Object D4 : transformation + AltSide
 	CumulationLevel int
-	Tags      []string
-	Metadata  map[string]interface{}
+	Tags            []string
+	Metadata        map[string]interface{}
 }
 
 func NewTrap(pos Position) *BaseEntity {
 	return &BaseEntity{
-		ID:        NewID(),
-		EType:     TypeTrap,
-		Pos:       pos,
-		Active:    true,
-		State:     Hidden,
-		Transform: TransIdentity,
-		Tags:      []string{"trap"},
-		Metadata:  make(map[string]interface{}),
+		ID:       NewID(),
+		EType:    TypeTrap,
+		Pos:      pos,
+		Active:   true,
+		State:    Hidden,
+		Facing:   NewFacing(TransIdentity, false),
+		Tags:     []string{"trap"},
+		Metadata: make(map[string]interface{}),
 	}
 }
 
 func NewBaseEntity(etype Type) BaseEntity {
 	return BaseEntity{
-		ID:        NewID(),
-		EType:     etype,
-		GridID:    "", // Doit être défini après création
-		Active:    true,
-		State:     Hidden, // Par défaut caché
-		Transform: TransIdentity,
-		Tags:      make([]string, 0),
-		Metadata:  make(map[string]interface{}),
+		ID:       NewID(),
+		EType:    etype,
+		GridID:   "", // Doit être défini après création
+		Active:   true,
+		State:    Hidden, // Par défaut caché
+		Facing:   NewFacing(TransIdentity, false),
+		Tags:     make([]string, 0),
+		Metadata: make(map[string]interface{}),
 	}
 }
 
@@ -697,57 +701,24 @@ func (e *BaseEntity) Deactivate()            { e.Active = false }
 func (e *BaseEntity) GetState() TileState    { return e.State }
 func (e *BaseEntity) SetState(s TileState)   { e.State = s }
 
-func (e *BaseEntity) GetTransformation() Transformation  { return e.Transform }
-func (e *BaseEntity) SetTransformation(t Transformation) { e.Transform = t }
+func (e *BaseEntity) GetFacing() Facing  { return e.Facing }
+func (e *BaseEntity) SetFacing(f Facing) { e.Facing = f }
 
-func (e *BaseEntity) GetCumulationLevel() int { return e.CumulationLevel }
+func (e *BaseEntity) GetTransformation() Transformation  { return e.Facing.Transform() }
+func (e *BaseEntity) SetTransformation(t Transformation) { e.Facing = e.Facing.WithTransform(t) }
+
+func (e *BaseEntity) GetCumulationLevel() int  { return e.CumulationLevel }
 func (e *BaseEntity) SetCumulationLevel(l int) { e.CumulationLevel = l }
 
-func (e *BaseEntity) GetOrientation() Direction {
-	// Déduit une direction cardinale vers laquelle pointe le "Haut" de l'objet
-	// après application de la transformation D4.
-	// On transforme DirNorth (0, -1) pour voir où il finit.
-	return TransformDirection(DirNorth, e.Transform)
-}
+func (e *BaseEntity) GetOrientation() Direction { return e.Facing.Orientation() }
 
-// SetOrientation réinitialise Transform vers une rotation pure pointant vers o (sans miroir résiduel).
-func (e *BaseEntity) SetOrientation(o Direction) {
-	switch o {
-	case DirNorth:
-		e.Transform = TransIdentity
-	case DirEast:
-		e.Transform = TransRot90
-	case DirSouth:
-		e.Transform = TransRot180
-	case DirWest:
-		e.Transform = TransRot270
-	}
-}
+// SetOrientation réinitialise la transformation vers une rotation pure pointant vers o
+// (sans réflexion D4 résiduelle), en conservant la parité des flips sur parcelle plate.
+func (e *BaseEntity) SetOrientation(o Direction) { e.Facing = e.Facing.WithOrientation(o) }
 
 // RotateToOrientation ajuste l'orientation cardinale de l'entité vers o via une rotation pure,
-// en préservant la parité miroir éventuelle de BaseEntity.Transform.
-func (e *BaseEntity) RotateToOrientation(o Direction) {
-	if !IsCardinalDirection(o) {
-		return
-	}
-	current := e.GetOrientation()
-	if !IsCardinalDirection(current) || current == o {
-		return
-	}
-	steps := (orientationStep(o) - orientationStep(current) + 4) % 4
-	var rot Transformation
-	switch steps {
-	case 1:
-		rot = TransRot90
-	case 2:
-		rot = TransRot180
-	case 3:
-		rot = TransRot270
-	default:
-		return
-	}
-	e.Transform = Compose(e.Transform, rot)
-}
+// en conservant AltSide et flatFlipParity.
+func (e *BaseEntity) RotateToOrientation(o Direction) { e.Facing = e.Facing.RotateToOrientation(o) }
 
 func orientationStep(d Direction) int {
 	switch d {
@@ -810,9 +781,9 @@ func (e *BaseEntity) GetMatchID() string {
 	}
 	return ""
 }
-func (e *BaseEntity) GetLogicKey() string      { return "" }
-func (e *BaseEntity) GetElement() string       { return "" }
-func (e *BaseEntity) GetNarrativeTag() string  { return "" }
+func (e *BaseEntity) GetLogicKey() string     { return "" }
+func (e *BaseEntity) GetElement() string      { return "" }
+func (e *BaseEntity) GetNarrativeTag() string { return "" }
 func (e *BaseEntity) GetMatchTypes() []string { return []string{"identical"} }
 
 func (e *BaseEntity) GetCategory() string {

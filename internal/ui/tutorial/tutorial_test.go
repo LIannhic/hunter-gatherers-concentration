@@ -602,3 +602,13 @@ func TestTutorialScreenCallbacks(t *testing.T) {
 	screen := ebiten.NewImage(ui.ScreenWidth, ui.ScreenHeight)
 	s.Render(screen)
 }
+
+func TestExerciseBackButtonMatchesOtherBackButtons(t *testing.T) {
+	am := assets.NewManager()
+	r := renderer.NewBoardRenderer(am)
+	ex := NewExercise(r, NewTutorialManager(), am)
+	s := NewTutorialScreen()
+	if ex.backBtn != s.backBtn {
+		t.Errorf("bouton back de l'exercice %+v différent de l'écran tutoriel %+v", ex.backBtn, s.backBtn)
+	}
+}

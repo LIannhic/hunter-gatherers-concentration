@@ -91,7 +91,7 @@ func TestCreatureOrientationRespectsTransformation(t *testing.T) {
 	creature.SetMovementProfile(&MovementProfile{
 		Orientation: Orientation{Direction: DirNorth},
 	})
-	creature.SetTransformation(entity.TransRot90)
+	creature.SetFacing(entity.NewFacing(entity.TransRot90, false))
 
 	if creature.GetOrientation() != DirEast {
 		t.Errorf("Expected transformed orientation to be East, got %v", creature.GetOrientation())
@@ -132,7 +132,7 @@ func TestNavigationRelativeUsesTransformedOrientation(t *testing.T) {
 			PatrolIndex: 0,
 		},
 	})
-	creature.SetTransformation(entity.TransRot90)
+	creature.SetFacing(entity.NewFacing(entity.TransRot90, false))
 
 	nav := creature.MovementProfile.Navigation
 	dir := nav.relative(&mockWorldQuery{}, creature)
@@ -518,14 +518,14 @@ func TestCreatureD4DecoupledFromMoveDirection(t *testing.T) {
 		t.Errorf("Expected stonewarden move direction DirNorthEast, got %v", sw.GetMoveDirection())
 	}
 
-	// SetMoveDirection ne doit pas altérer BaseEntity.Transform ni sa parité miroir.
-	sw.SetTransformation(entity.TransMirrorH)
+	// SetMoveDirection ne doit pas altérer le Facing D4 ni sa parité miroir.
+	sw.SetFacing(entity.NewFacing(entity.TransMirrorH, false))
 	sw.SetMoveDirection(entity.DirSouthWest)
 	if sw.GetOrientation() != DirNorth {
 		t.Errorf("Expected visual orientation preserved at DirNorth, got %v", sw.GetOrientation())
 	}
-	if sw.GetTransformation() != entity.TransMirrorH {
-		t.Errorf("Expected Transform TransMirrorH preserved, got %v", sw.GetTransformation())
+	if sw.GetFacing().Transform() != entity.TransMirrorH {
+		t.Errorf("Expected Facing transform TransMirrorH preserved, got %v", sw.GetFacing().Transform())
 	}
 	if sw.GetMoveDirection() != entity.DirSouthWest {
 		t.Errorf("Expected move direction DirSouthWest after SetMoveDirection, got %v", sw.GetMoveDirection())

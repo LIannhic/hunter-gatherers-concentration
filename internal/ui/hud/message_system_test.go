@@ -25,24 +25,12 @@ func TestMessageQueue(t *testing.T) {
 		t.Errorf("Expected 'Test Message', got %s", h.activeLeft.Text)
 	}
 
-	// 3. Simuler le défilement
-	// On force X à être très négatif pour simuler la fin du premier passage
+	// 3. Simuler la fin du passage unique : le message disparaît sans répétition.
 	h.activeLeft.X = -1000
-	h.Update() // Devrait réinitialiser X et incrémenter RepeatCount
-
-	if h.activeLeft.RepeatCount != 1 {
-		t.Errorf("Expected RepeatCount 1, got %d", h.activeLeft.RepeatCount)
-	}
-	if h.activeLeft.X < 0 {
-		t.Error("X should be reset to BoxWidth after repeat")
-	}
-
-	// 4. Deuxième passage
-	h.activeLeft.X = -1000
-	h.Update() // Devrait passer active à nil
+	h.Update()
 
 	if h.activeLeft != nil {
-		t.Error("Message should be finished after 2 passes")
+		t.Error("Message should be finished after a single pass")
 	}
 }
 

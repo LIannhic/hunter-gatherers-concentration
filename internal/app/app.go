@@ -502,6 +502,11 @@ func (app *Application) resolveTooltip(x, y int) (tooltip.Target, tooltip.Conten
 		ctx.PreviewProgress = app.Engine.PreviewProgress(app.World.CurrentGridID)
 	}
 
+	// La fenêtre de changement de langue masque toutes les infobulles du titre.
+	if app.TitleScreen != nil && app.TitleScreen.LanguageWindowOpen() {
+		return tooltip.Target{}, tooltip.Content{Empty: true}
+	}
+
 	// Une modale bloque les infobulles de l'écran situé derrière elle.
 	if app.HUD.IsModalOpen() || app.World.Debug.Visible {
 		return tooltip.Target{}, tooltip.Content{Empty: true}
@@ -514,6 +519,13 @@ func (app *Application) resolveTooltip(x, y int) (tooltip.Target, tooltip.Conten
 		}
 		return tooltip.Target{}, tooltip.Content{Empty: true}
 	}
+
+	// Bouton F/W présent sur les écrans titre, profils, tutoriel et jeu.
+	if app.State != domain.StateGameOver && ui.IsFullscreenButtonAt(x, y) {
+		t := tooltip.Target{Kind: tooltip.KindMenuButton, ID: "fullscreen"}
+		return t, app.TooltipProvider.Build(t, ctx)
+	}
+
 	if app.SaveMenu.IsVisible() {
 		return tooltip.Target{}, tooltip.Content{Empty: true}
 	}
@@ -544,6 +556,15 @@ func (app *Application) resolveTooltip(x, y int) (tooltip.Target, tooltip.Conten
 			effectiveID := app.Renderer.ActionButtons.EffectiveButtonID(id, states)
 			ctx.CostMana, ctx.CostHealth, ctx.CostSanity = actionbuttons.EstimateActionCost(effectiveID, ctx.RevealedCount, ctx.CumulationLevel, app.World.Difficulty.PairManaCost)
 			t := tooltip.Target{Kind: tooltip.KindActionButton, ID: effectiveID.Key()}
+			return t, app.TooltipProvider.Build(t, ctx)
+		}
+	}
+
+	// Plateaux de navigation (Nord/Est/Sud/Ouest) : les deux tuiles de chaque
+	// plateau partagent le même libellé et le même état d'ouverture.
+	if app.Renderer != nil {
+		if _, gridID, ok := app.Renderer.ScreenToGrid(x, y, app.World); ok && strings.HasPrefix(gridID, "exit_") {
+			t := tooltip.Target{Kind: tooltip.KindExit, ID: strings.TrimPrefix(gridID, "exit_")}
 			return t, app.TooltipProvider.Build(t, ctx)
 		}
 	}
@@ -809,13 +830,16 @@ type runStartStats struct {
 	level, experience, totalExperience, maxHealth, maxMana, maxSanity int
 }
 
-// syncModalPause suspend le timer de tour tant qu'une fenêtre modale est
-// ouverte et le reprend à son état initial à la fermeture.
+// syncModalPause suspend le timer de tour et la prévisualisation tant qu'une
+// fenêtre modale est ouverte, et les reprend à leur état initial à la fermeture.
 func (app *Application) syncModalPause(modalOpen bool) {
 	if modalOpen == app.modalWasOpen {
 		return
 	}
 	app.modalWasOpen = modalOpen
+	if app.Engine != nil {
+		app.Engine.SetPreviewPaused(modalOpen)
+	}
 	if modalOpen {
 		app.timerRunningBeforeModal = app.World.TurnTimer != nil && app.World.TurnTimer.Running
 		if app.World.TurnTimer != nil {
@@ -956,7 +980,7 @@ func (app *Application) setupEventSubscriptions() {
 
 			if ent, ok := app.World.Entities.Get(entity.ID(entityID)); ok {
 				entState = ent.GetState()
-				endTrans = ent.GetTransformation()
+				endTrans = ent.GetFacing().Transform()
 				applyTrans := flipDir.ToTransformation()
 				startTrans = entity.Compose(endTrans, applyTrans)
 			} else if strings.HasPrefix(entityID, "exit_") {
@@ -1227,6 +1251,7 @@ func (app *Application) updatePlaying() error {
 		{"T", ebiten.KeyT},
 		{"H", ebiten.KeyH},
 		{"F12", ebiten.KeyF12},
+		{"WELCOME", ebiten.KeyF8},
 	} {
 		if inpututil.IsKeyJustPressed(k.code) {
 			app.HUD.ToggleModal(k.key)
@@ -1666,6 +1691,18 @@ func (app *Application) StartGame() {
 
 	if app.World.CurrentGridID != "" {
 		app.World.SetCurrentGrid(app.World.CurrentGridID)
+	}
+
+	// Première partie : fenêtre de bienvenue affichée une seule fois
+	// (F8 permet de la réafficher à tout moment).
+	if app.UserConfig != nil && !app.UserConfig.WelcomeShown {
+		app.HUD.ShowWelcome()
+		app.UserConfig.WelcomeShown = true
+		if app.ConfigStore != nil {
+			if err := app.ConfigStore.Save(app.UserConfig); err != nil {
+				fmt.Printf("[CONFIG] Échec de sauvegarde de la config : %v\n", err)
+			}
+		}
 	}
 }
 
@@ -2290,6 +2327,13 @@ func (app *Application) returnToMenuFromTutorial() {
 func (app *Application) updateTutorial() error {
 	mx, my := ebiten.CursorPosition()
 
+	// Infobulle du bouton F/W (commun à l'écran de sélection et à l'exercice).
+	if app.TooltipRenderer != nil && app.Input != nil && app.Input.HasMouseHoverAllowStatic() {
+		px, py := app.Input.GetInteractionPosition()
+		target, content := app.resolveTooltip(px, py)
+		app.TooltipRenderer.Update(1.0/60.0, target, content, px, py)
+	}
+
 	if !app.TutorialManager.InExercise {
 		// Écran de sélection d'exercices.
 		app.TutorialScreen.Update(mx, my)
@@ -2320,7 +2364,10 @@ func (app *Application) updateTutorial() error {
 func (app *Application) drawTutorial(screen *ebiten.Image) {
 	if !app.TutorialManager.InExercise {
 		app.TutorialScreen.Render(screen)
-		return
+	} else {
+		app.TutorialExercise.Render(screen, app.Assets)
 	}
-	app.TutorialExercise.Render(screen, app.Assets)
+	if app.TooltipRenderer != nil {
+		app.TooltipRenderer.Draw(screen, app.tooltipFlags())
+	}
 }

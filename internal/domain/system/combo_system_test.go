@@ -287,12 +287,19 @@ func TestComboDeltaByDifficulty(t *testing.T) {
 	}
 }
 
-func orientationPayload(o1, o2 entity.Direction) map[string]interface{} {
-	return map[string]interface{}{
-		"assoc_types":       []string{"identical"},
-		"orientation":       o1,
-		"other_orientation": o2,
+func facingPayload(a, b entity.FacingSnapshot) map[string]interface{} {
+	payload := map[string]interface{}{
+		"assoc_types": []string{"identical"},
 	}
+	event.AttachFacingPayload(payload, a, b)
+	return payload
+}
+
+func orientationPayload(o1, o2 entity.Direction) map[string]interface{} {
+	return facingPayload(
+		entity.FacingSnapshot{Orientation: o1},
+		entity.FacingSnapshot{Orientation: o2},
+	)
 }
 
 func TestComboOrientationDeltasAndFloor(t *testing.T) {
@@ -476,24 +483,24 @@ func TestComboSystemMirroredPayloadLabels(t *testing.T) {
 	})
 
 	// Identique + XOR + axe Nord/Sud -> REFLET ; delta +2 -> combo 2 -> XP 4.
-	ev := orientationPayload(entity.DirNorth, entity.DirNorth)
-	ev["mirrored"] = false
-	ev["other_mirrored"] = true
+	ev := facingPayload(
+		entity.FacingSnapshot{Orientation: entity.DirNorth, Mirrored: false},
+		entity.FacingSnapshot{Orientation: entity.DirNorth, Mirrored: true})
 	comboSys.onMatch(event.Event{Type: event.TileMatched, Payload: ev})
 	if comboSys.comboCount != 2 || world.Player.Stats.RunExperience != 4 {
 		t.Errorf("delta/XP inchangés attendus (2/4), eu %d/%d", comboSys.comboCount, world.Player.Stats.RunExperience)
 	}
 
 	// Opposé + XOR + axe Est/Ouest -> REFLET ; delta +1 -> combo 3 -> XP 6.
-	ev = orientationPayload(entity.DirEast, entity.DirWest)
-	ev["mirrored"] = true
-	ev["other_mirrored"] = false
+	ev = facingPayload(
+		entity.FacingSnapshot{Orientation: entity.DirEast, Mirrored: true},
+		entity.FacingSnapshot{Orientation: entity.DirWest, Mirrored: false})
 	comboSys.onMerge(event.Event{Type: event.TileMerged, Payload: ev})
 
 	// Opposé + XOR + axe Nord/Sud -> REFLET OPPOSÉ ; delta +1 -> combo 4 -> XP 8.
-	ev = orientationPayload(entity.DirSouth, entity.DirNorth)
-	ev["mirrored"] = false
-	ev["other_mirrored"] = true
+	ev = facingPayload(
+		entity.FacingSnapshot{Orientation: entity.DirSouth, Mirrored: false},
+		entity.FacingSnapshot{Orientation: entity.DirNorth, Mirrored: true})
 	comboSys.onMatch(event.Event{Type: event.TileMatched, Payload: ev})
 
 	want := []string{orientationLabelReflection, orientationLabelReflection, orientationLabelReflectionOpposite}
@@ -559,12 +566,65 @@ func TestComboOrientationTrapCheatAndSynergy(t *testing.T) {
 	}
 
 	// SYNERGY! sans +50 XP : assoc_types multiples + Identique (+2).
-	comboSys.onMatch(event.Event{Type: event.TileMatched, Payload: map[string]interface{}{
-		"assoc_types":       []string{"identical", "elemental"},
-		"orientation":       entity.DirEast,
-		"other_orientation": entity.DirEast,
-	}})
+	synergyPayload := facingPayload(
+		entity.FacingSnapshot{Orientation: entity.DirEast},
+		entity.FacingSnapshot{Orientation: entity.DirEast})
+	synergyPayload["assoc_types"] = []string{"identical", "elemental"}
+	comboSys.onMatch(event.Event{Type: event.TileMatched, Payload: synergyPayload})
 	if comboSys.comboCount != 3 || world.Player.Stats.RunExperience != 3+9 {
 		t.Errorf("synergie : combo=%d XP=%d, attendu 3/12 (sans +50)", comboSys.comboCount, world.Player.Stats.RunExperience)
+	}
+}
+
+// TestComboSystemRefletOpposeRot90MirrorD2 rejoue la paire du log : Rot90 (cap E,
+// parité false) vs MirrorD2 (cap E, parité true) -> Identique, delta +2, combo 3,
+// libellé REFLET OPPOSÉ, sans modifier l'XP ni l'association. Les snapshots sont
+// fournis directement à ComboSystem (indépendamment du chemin de reveal).
+func TestComboSystemRefletOpposeRot90MirrorD2(t *testing.T) {
+	world := NewWorld()
+	world.Difficulty = meta.GetSettings(meta.LevelEasy) // base 1
+	comboSys := NewComboSystem(world)
+
+	var labels []string
+	world.EventBus.SubscribeFunc(event.OrientationSynergy, func(e event.Event) {
+		labels = append(labels, e.Payload["label"].(string))
+	})
+
+	// Paire précédente : O / S -> Perpendiculaire, +1 => combo 1, XP 1.
+	first := map[string]interface{}{}
+	event.AttachFacingPayload(first,
+		entity.FacingSnapshot{Orientation: entity.DirWest, Mirrored: false},
+		entity.FacingSnapshot{Orientation: entity.DirSouth, Mirrored: false})
+	comboSys.onMatch(event.Event{Type: event.TileMatched, Payload: first})
+
+	// Paire cible : Rot90 (E, false) vs MirrorD2 (E, true).
+	second := map[string]interface{}{}
+	event.AttachFacingPayload(second,
+		entity.FacingSnapshot{Orientation: entity.DirEast, Mirrored: false},
+		entity.FacingSnapshot{Orientation: entity.DirEast, Mirrored: true})
+
+	orig := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = w
+	comboSys.onMatch(event.Event{Type: event.TileMatched, Payload: second})
+	_ = w.Close()
+	os.Stdout = orig
+	out, _ := io.ReadAll(r)
+	_ = r.Close()
+
+	if got := comboSys.comboCount; got != 3 {
+		t.Errorf("combo = %d, attendu 3", got)
+	}
+	if got := world.Player.Stats.RunExperience; got != 4 {
+		t.Errorf("XP = %d, attendu 4 (1 + 3, sans bonus de parité)", got)
+	}
+	if len(labels) != 1 || labels[0] != orientationLabelReflectionOpposite {
+		t.Errorf("libellés = %v, attendu [%s]", labels, orientationLabelReflectionOpposite)
+	}
+	if !strings.Contains(string(out), "E / E -> Identique (delta +2, combo 3) | parité miroir false/true") {
+		t.Errorf("log attendu (E/E, delta +2, combo 3, parité false/true), eu : %q", string(out))
 	}
 }

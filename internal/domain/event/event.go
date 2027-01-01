@@ -429,6 +429,21 @@ func NewLevelUpEvent(newLevel int) Event {
 	}
 }
 
+// AttachFacingPayload transporte les snapshots immuables d'orientation/parité
+// dans un événement de tuile. Les clés historiques ("orientation",
+// "other_orientation", "mirrored", "other_mirrored") ne sont conservées que
+// pour compatibilité transitoire des tests/consommateurs et seront retirées
+// lors de la migration complète de ces derniers (ComboSystem ne les lit plus).
+// Les snapshots sont la source de vérité consommée par ComboSystem.
+func AttachFacingPayload(payload map[string]interface{}, first, second entity.FacingSnapshot) {
+	payload["facing"] = first
+	payload["other_facing"] = second
+	payload["orientation"] = first.Orientation
+	payload["other_orientation"] = second.Orientation
+	payload["mirrored"] = first.Mirrored
+	payload["other_mirrored"] = second.Mirrored
+}
+
 // NewOrientationSynergyEvent porte le libellé court d'orientation publié avant
 // l'actualisation du combo (uniquement pour Identique et Opposée).
 func NewOrientationSynergyEvent(label, class string) Event {

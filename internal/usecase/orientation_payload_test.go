@@ -146,17 +146,27 @@ func TestMatchTilesCapturesMirroredParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Un flip sur parcelle plate bascule Mirrored (false -> true) pour r1.
-	if _, err := w.FlipTile("g", p1, entity.FlipTop, "player_action"); err != nil {
+	// Une transition Revealed -> Hidden sur parcelle plate (FlipCenter) bascule
+	// FlatFlipParity de r1 (false -> true) sans réflexion géométrique.
+	r1.SetState(entity.Revealed)
+	r1.SetOrientation(entity.DirNorth)
+	if _, err := w.FlipTile("g", p1, entity.FlipCenter, "system_hide"); err != nil {
 		t.Fatal(err)
 	}
-	r2.SetState(entity.Revealed) // pas de flip : Mirrored reste false
+	// RevealTile sur SlopeFlat conserve FlatFlipParity=true tout en révélant r1.
+	if _, err := w.RevealTile("g", p1, entity.FlipCenter, "player_action"); err != nil {
+		t.Fatal(err)
+	}
+	r2.SetState(entity.Revealed) // pas de flip : parité effective false
 	r2.SetOrientation(entity.DirNorth)
 
 	var m1, m2 bool
+	var s1, s2 entity.FacingSnapshot
 	w.EventBus.SubscribeFunc(event.TileMatched, func(e event.Event) {
 		m1, _ = e.Payload["mirrored"].(bool)
 		m2, _ = e.Payload["other_mirrored"].(bool)
+		s1, _ = e.Payload["facing"].(entity.FacingSnapshot)
+		s2, _ = e.Payload["other_facing"].(entity.FacingSnapshot)
 	})
 
 	cmd := &MatchTilesCommand{
@@ -173,6 +183,9 @@ func TestMatchTilesCapturesMirroredParity(t *testing.T) {
 	}
 	if !m1 || m2 {
 		t.Errorf("parités miroir = (%t,%t), attendu (true,false)", m1, m2)
+	}
+	if !s1.Mirrored || s2.Mirrored || s1.Orientation != entity.DirNorth || s2.Orientation != entity.DirNorth {
+		t.Errorf("snapshots = (%+v,%+v), attendu parités (true,false) et caps North/North", s1, s2)
 	}
 }
 
