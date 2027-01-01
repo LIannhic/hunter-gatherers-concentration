@@ -70,25 +70,17 @@ func (w *World) FlipTile(gridID string, pos board.Position, flipDir entity.FlipD
 	fmt.Printf("[FLIP-TILE] ent=%s pos=%v grid=%s état %s→%s flipDir=%s raison=%s\n",
 		topEntityID, pos, gridID, currentState, newState, flipDir, reason)
 
-	// 6. Transformation diédrique persistante (Composition globale)
-	currentTrans := ent.GetTransformation()
-	beforeOrient := ent.GetOrientation()
-	applyTrans := flipDir.ToTransformation()
+	// 6. Retournement D4 via FacingSystem :
+	// FlatFlipParity et AltSide basculent uniquement sur Revealed -> Hidden
+	// d'une parcelle SlopeFlat. Les révélations et RevealTile les conservent.
+	hiddenTransition := currentState&entity.Revealed != 0 && newState == entity.Hidden
+	flatPlot := hiddenTransition && plot.Tilt == board.SlopeFlat
+	beforeFacing, newFacing := w.Facing().ApplyFlip(ent, flipDir, flatPlot)
 
-	// aux axes de l'écran (le curseur du joueur), peu importe l'état de la tuile.
-	newTrans := entity.Compose(currentTrans, applyTrans)
-	ent.SetTransformation(newTrans)
-	afterOrient := ent.GetOrientation()
-
-	// Seule une parcelle plate (SlopeFlat) inverse la parité « dos / envers » :
-	// l'orientation est conservée mais la tuile passe sous un dos.
-	if plot.Tilt == board.SlopeFlat {
-		ent.ToggleMirrored()
-	}
-
-	fmt.Printf("[D4] Tuile %s : %s -> %s (via clic %s) | orientation %s -> %s | miroir %t\n",
-		topEntityID, currentTrans.String(), newTrans.String(), flipDir.String(),
-		beforeOrient.String(), afterOrient.String(), ent.IsMirrored())
+	fmt.Printf("[D4] Tuile %s : %s -> %s (via clic %s) | orientation %s -> %s | miroir %t altSide=%t (plate=%t geom=%t)\n",
+		topEntityID, beforeFacing.Transform().String(), newFacing.Transform().String(), flipDir.String(),
+		beforeFacing.Orientation().String(), newFacing.Orientation().String(),
+		newFacing.IsMirrored(), newFacing.AltSide(), newFacing.FlatFlipParity(), newFacing.GeometricParity())
 
 	// 7. Notification IMMÉDIATE pour l'UI
 	// On utilise PublishImmediate car le Renderer doit capter l'état exact au moment du clic
@@ -172,21 +164,14 @@ func (w *World) RevealTile(gridID string, pos board.Position, flipDir entity.Fli
 			w.RevealedBySpecies[c.Species]++
 		}
 
-		// 2. Applique la transformation géométrique du flip
-		currentTrans := ent.GetTransformation()
-		beforeOrient := ent.GetOrientation()
-		applyTrans := flipDir.ToTransformation()
-		newTrans := entity.Compose(currentTrans, applyTrans)
-		ent.SetTransformation(newTrans)
-		afterOrient := ent.GetOrientation()
+		// 2. Applique le flip D4 via FacingSystem : RevealTile ne bascule jamais
+		// FlatFlipParity ni AltSide.
+		beforeFacing, newFacing := w.Facing().ApplyFlip(ent, flipDir, false)
 
-		if plot.Tilt == board.SlopeFlat {
-			ent.ToggleMirrored()
-		}
-
-		fmt.Printf("[D4] Reveal %s : %s -> %s (via clic %s) | orientation %s -> %s | miroir %t\n",
-			topEntityID, currentTrans.String(), newTrans.String(), flipDir.String(),
-			beforeOrient.String(), afterOrient.String(), ent.IsMirrored())
+		fmt.Printf("[D4] Reveal %s : %s -> %s (via clic %s) | orientation %s -> %s | miroir %t altSide=%t (plate=%t geom=%t)\n",
+			topEntityID, beforeFacing.Transform().String(), newFacing.Transform().String(), flipDir.String(),
+			beforeFacing.Orientation().String(), newFacing.Orientation().String(),
+			newFacing.IsMirrored(), newFacing.AltSide(), newFacing.FlatFlipParity(), newFacing.GeometricParity())
 
 		// 3. Publie l'événement pour déclencher l'animation visuelle dans l'UI
 		w.EventBus.Publish(event.NewEntityRevealedEvent(
