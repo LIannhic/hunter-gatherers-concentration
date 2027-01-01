@@ -135,7 +135,7 @@ func (s *StructureFlipSystem) UpdateFrame(world *World, dt float64) {
 
 	// Réinitialiser la transformation pour éviter que le tilt du biome
 	// ne parasitte le sens de basculement spécifié dans la séquence.
-	ent.SetTransformation(entity.TransIdentity)
+	world.Facing().Set(ent, world.Facing().Get(ent).WithTransform(entity.TransIdentity))
 
 	_, _ = world.FlipTile(world.CurrentGridID, step.Position, step.FlipDir, "structure_sequence")
 	fmt.Printf("[STRUCTURE-FLIP] Dolmen basculé en %v (sens %s) - étape %d/%d\n",

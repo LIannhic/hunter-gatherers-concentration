@@ -336,6 +336,7 @@ func (w *World) AddLootItem(item *player.LootItem) error {
 	}
 
 	w.Entities.Register(item)
+	w.Facing().Register(item)
 	item.SetState(entity.Revealed) // Toujours visible en inventaire
 	w.SyncInventoryGrid()
 	return nil
@@ -577,11 +578,9 @@ func (w *World) RotateGrid(gridID string) error {
 			// Met à jour la position dans l'interface et l'index du manager
 			_ = w.Entities.UpdatePosition(e.GetID(), newPos)
 
-			// Met à jour la transformation diédrique (Rotation du plateau : +90°)
-			// On compose la transformation actuelle avec une rotation de 90°.
-			currentTrans := e.GetTransformation()
-			newTrans := entity.Compose(currentTrans, entity.TransRot90)
-			e.SetTransformation(newTrans)
+			// Met à jour le facing via FacingSystem (rotation du plateau : +90°),
+			// en préservant flatFlipParity et l'invariant XOR.
+			w.Facing().Set(e, w.Facing().Get(e).WithRotation(entity.TransRot90))
 		}
 	}
 

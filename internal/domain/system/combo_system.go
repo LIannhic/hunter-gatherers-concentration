@@ -20,9 +20,9 @@ const (
 )
 
 const (
-	orientationLabelSame              = "MÊME CAP"
-	orientationLabelOpposite          = "OPPOSÉ"
-	orientationLabelReflection        = "REFLET"
+	orientationLabelSame               = "MÊME CAP"
+	orientationLabelOpposite           = "OPPOSÉ"
+	orientationLabelReflection         = "REFLET"
 	orientationLabelReflectionOpposite = "REFLET OPPOSÉ"
 )
 
@@ -90,31 +90,22 @@ func ComboDelta(level meta.DifficultyLevel, class OrientationClass) int {
 	return 1
 }
 
-// payloadOrientations extrait les orientations transportées par l'événement.
-// Un payload absent ou incomplet retourne nil -> classé Autre.
-func payloadOrientations(payload map[string]interface{}) []entity.Direction {
-	o1, ok1 := payload["orientation"].(entity.Direction)
-	o2, ok2 := payload["other_orientation"].(entity.Direction)
-	if !ok1 || !ok2 {
-		return nil
-	}
-	return []entity.Direction{o1, o2}
-}
-
-// payloadMirrors extrait les parités miroir D4 transportées par l'événement.
-// Un payload absent retourne (false, false) : comportement historique préservé.
-func payloadMirrors(payload map[string]interface{}) (bool, bool) {
-	m1, _ := payload["mirrored"].(bool)
-	m2, _ := payload["other_mirrored"].(bool)
-	return m1, m2
+// payloadFacings extrait les snapshots typés d'orientation/AltSide
+// transportés par l'événement. Les clés legacy ne sont plus lues ici :
+// ComboSystem ne consomme que entity.FacingSnapshot.
+// Un payload sans snapshots retourne ok=false -> classé Autre.
+func payloadFacings(payload map[string]interface{}) (entity.FacingSnapshot, entity.FacingSnapshot, bool) {
+	a, okA := payload["facing"].(entity.FacingSnapshot)
+	b, okB := payload["other_facing"].(entity.FacingSnapshot)
+	return a, b, okA && okB
 }
 
 // ComboSystem gère la progression des combos et les récompenses associées.
 type ComboSystem struct {
-	world          *World
-	comboCount     int
-	lastMatchTurn  int
-	matchThisTurn  bool
+	world         *World
+	comboCount    int
+	lastMatchTurn int
+	matchThisTurn bool
 }
 
 func NewComboSystem(world *World) *ComboSystem {
@@ -176,23 +167,23 @@ func IsTrapMatchEvent(e event.Event) bool {
 // applyComboStep applique la synergie d'orientation, le delta de combo, l'XP
 // et l'événement ComboTriggered dans l'ordre imposé pour onMatch et onMerge.
 func (s *ComboSystem) applyComboStep(e event.Event, isSynergy bool) {
-	orients := payloadOrientations(e.Payload)
-	m1, m2 := payloadMirrors(e.Payload)
+	a, b, ok := payloadFacings(e.Payload)
+	var orients []entity.Direction
+	if ok {
+		orients = []entity.Direction{a.Orientation, b.Orientation}
+	}
 	class := ClassifyOrientations(orients)
 	delta := ComboDelta(s.world.Difficulty.Level, class)
-	if len(orients) >= 2 {
+	if ok {
 		fmt.Printf("[COMBO] Orientations des tuiles : %s / %s -> %s (delta %+d, combo %d) | parité miroir %t/%t\n",
-			orientationShort(orients[0]), orientationShort(orients[1]), class, delta, max(0, s.comboCount+delta), m1, m2)
+			orientationShort(a.Orientation), orientationShort(b.Orientation), class, delta,
+			max(0, s.comboCount+delta), a.Mirrored, b.Mirrored)
 	}
 
 	// 1. Affichage d'orientation AVANT toute actualisation du combo ou de l'XP.
-	// La parité miroir D4 n'influe que sur le libellé ; Perpendiculaire et Autre
-	// restent silencieux dans la ComboZone.
-	refDir := entity.DirNorth
-	if len(orients) > 0 {
-		refDir = orients[0] // cap de la première tuile A
-	}
-	if label := comboOrientationLabel(class, refDir, m1, m2); label != "" {
+	// La parité miroir effective (snapshot) n'influe que sur le libellé ;
+	// Perpendiculaire et Autre restent silencieux dans la ComboZone.
+	if label := comboOrientationLabel(class, a.Orientation, a.Mirrored, b.Mirrored); label != "" {
 		s.world.EventBus.PublishImmediate(event.NewOrientationSynergyEvent(label, string(class)))
 	}
 

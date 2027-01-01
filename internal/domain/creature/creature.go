@@ -62,7 +62,7 @@ func (c *Creature) SetMovementProfile(m *MovementProfile) {
 	c.MovementProfile = m
 }
 
-// GetOrientation retourne l'orientation cardinale visuelle {N, E, S, O} dérivée de BaseEntity.Transform.
+// GetOrientation retourne l'orientation cardinale visuelle {N, E, S, O} dérivée du Facing D4.
 func (c *Creature) GetOrientation() entity.Direction {
 	return c.BaseEntity.GetOrientation()
 }
@@ -73,22 +73,22 @@ func (c *Creature) SetOrientation(o entity.Direction) {
 }
 
 // GetMoveDirection retourne la direction de déplacement IA de la créature
-// (direction locale du MovementProfile transformée par BaseEntity.Transform).
+// (direction locale du MovementProfile transformée par le Facing D4).
 func (c *Creature) GetMoveDirection() entity.Direction {
 	if c.MovementProfile != nil {
-		return entity.TransformDirection(c.MovementProfile.Orientation.Direction, c.BaseEntity.GetTransformation())
+		return entity.TransformDirection(c.MovementProfile.Orientation.Direction, c.BaseEntity.GetFacing().Transform())
 	}
 	return c.BaseEntity.GetOrientation()
 }
 
 // SetMoveDirection met à jour la direction de déplacement IA dans MovementProfile
-// sans modifier BaseEntity.Transform (l'orientation visuelle D4 reste découplée).
+// sans modifier le Facing (l'orientation visuelle D4 reste découplée).
 func (c *Creature) SetMoveDirection(dir entity.Direction) {
 	if c.MovementProfile == nil {
 		c.BaseEntity.SetOrientation(dir)
 		return
 	}
-	inv := entity.InverseTransformation(c.BaseEntity.GetTransformation())
+	inv := entity.InverseTransformation(c.BaseEntity.GetFacing().Transform())
 	c.MovementProfile.Orientation.Direction = entity.TransformDirection(dir, inv)
 }
 
@@ -587,7 +587,7 @@ func (f *Factory) SetAI(ai AI) { f.ai = ai }
 
 // GetActiveThreatDirections retourne les directions menacées réelles après transformation D4
 func (c *Creature) GetActiveThreatDirections() []entity.Direction {
-	transform := c.GetTransformation()
+	transform := c.GetFacing().Transform()
 	activeThreats := make([]entity.Direction, len(c.ThreatZone))
 
 	for i, localDir := range c.ThreatZone {
@@ -606,7 +606,7 @@ func (c *Creature) GetLungeDirectionVector() (dx, dy float64) {
 
 	// Pour ThreatCone, ThreatZone[0] est DirNorth (le centre).
 	// On transforme cette direction locale par la transformation actuelle de l'entité.
-	targetDir := entity.TransformDirection(c.ThreatZone[0], c.GetTransformation())
+	targetDir := entity.TransformDirection(c.ThreatZone[0], c.GetFacing().Transform())
 	v := targetDir.ToVector()
 	return float64(v.X), float64(v.Y)
 }

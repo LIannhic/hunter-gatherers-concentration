@@ -57,6 +57,7 @@ func (w *World) SpawnResource(gridID string, rtype string, pos entity.Position) 
 
 	idStr := string(r.GetID())
 	w.Entities.Register(r)
+	w.Facing().Register(r)
 	w.Components.Add(idStr, &r.Lifecycle)
 	w.Components.Add(idStr, &r.Value)
 	w.Components.Add(idStr, &r.Matchable)
@@ -93,6 +94,7 @@ func (w *World) SpawnResourceLevel(gridID string, rtype string, pos entity.Posit
 
 	idStr := string(r.GetID())
 	w.Entities.Register(r)
+	w.Facing().Register(r)
 	w.Components.Add(idStr, &r.Lifecycle)
 	w.Components.Add(idStr, &r.Value)
 	w.Components.Add(idStr, &r.Matchable)
@@ -129,6 +131,7 @@ func (w *World) SpawnCreature(gridID string, species string, pos entity.Position
 	idStr := string(c.GetID())
 
 	w.Entities.Register(c)
+	w.Facing().Register(c)
 	w.Components.Add(idStr, &c.Behavior)
 	w.Components.Add(idStr, &c.Mobility)
 	w.Components.Add(idStr, &c.Visual)
@@ -150,6 +153,7 @@ func (w *World) SpawnTrap(gridID string, pos entity.Position) (entity.Entity, er
 	trap.SetGridID(gridID)
 
 	w.Entities.Register(trap)
+	w.Facing().Register(trap)
 
 	grid, _ := w.GetGrid(gridID)
 	grid.InitialMatchableCount++
@@ -176,6 +180,7 @@ func (w *World) SpawnStructure(gridID string, stype string, pos entity.Position)
 	s.SetGridID(gridID)
 
 	w.Entities.Register(s)
+	w.Facing().Register(s)
 	plot.PushEntity(string(s.GetID()))
 
 	// Les dolmens et obélisques sont physiquement bloquants
