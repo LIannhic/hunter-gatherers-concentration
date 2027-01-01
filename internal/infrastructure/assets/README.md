@@ -136,6 +136,7 @@ Le jeu inclut un outil de visualisation intégré pour les développeurs, access
 - **Visualisation** : Affiche les icônes de toutes les tuiles, créatures, ressources et traces.
 - **Pagination** : Navigation fluide via des boutons **[PRECEDENT]** et **[SUIVANT]** (15 assets par page).
 - **Labels** : Affiche le nom de l'asset et sa clé technique nettoyée (ex: `LUMIFLY` au lieu de `creature_lumifly`).
+- **Bascule Recto ↔ AltSide** : un clic sur le cadre d'une icône de créature ou de ressource affiche son `AltSide` (envers distinct, sans yeux / ordre de tracé inversé pour les créatures, couture d'envers pour les ressources) ; un second clic revient au recto. Le cadre passe à l'orange avec le badge `ALT`. Les tuiles (dont `tile_hidden`) et traces ne basculent pas — l'AltSide n'est jamais la tuile cachée. Les flèches de stade restent prioritaires sur le cadre.
 - **Style** : Interface cohérente avec les autres fenêtres modales (bouton de fermeture [X], bordures thématiques).
 
 ## 🎮 Utilisation dans le Code

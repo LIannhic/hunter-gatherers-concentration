@@ -193,6 +193,26 @@ func (r *BoardRenderer) renderFlippingTile(screen *ebiten.Image, x, y float64, a
 	}
 }
 
+// resolveAltSideIcon sélectionne l'envers (AltSide) de l'icône d'entité quand
+// l'état AltSide est vrai. L'AltSide est un asset distinct : ni la tuile
+// cachée (generateTileHidden), ni un FlipX/FlipY du recto. La géométrie D4
+// n'est appliquée qu'une seule fois, via GetTransformationGeometry(trans).
+func (r *BoardRenderer) resolveAltSideIcon(recto *ebiten.Image, e entity.Entity, key, stage string, isCreature bool) *ebiten.Image {
+	if recto == nil || e == nil || !e.IsMirrored() {
+		return recto
+	}
+	var alt *ebiten.Image
+	if isCreature {
+		alt = r.assets.GetCreatureAltIcon(key)
+	} else {
+		alt = r.assets.GetResourceAltIcon(key, stage)
+	}
+	if alt != nil {
+		return alt
+	}
+	return recto
+}
+
 func (r *BoardRenderer) renderFlippingEntityTriangles(screen *ebiten.Image, vFace []ebiten.Vertex, e entity.Entity, trans entity.Transformation) {
 	// 1. Calcul du centre de la face (sommets 0-3 fournis)
 	var cx, cy float32
@@ -220,22 +240,22 @@ func (r *BoardRenderer) renderFlippingEntityTriangles(screen *ebiten.Image, vFac
 
 	switch ent := e.(type) {
 	case *domain.Creature:
-		icon = r.assets.GetCreatureIcon(ent.Species)
+		icon = r.resolveAltSideIcon(r.assets.GetCreatureIcon(ent.Species), e, ent.Species, "", true)
 		silhouette = r.assets.GetCreatureSilhouette(ent.Species)
 		bg = assets.GetCreatureBackground(ent.Species)
 	case *domain.Resource:
 		stageName := ent.Lifecycle.GetCurrentStageName()
-		icon = r.assets.GetResourceIcon(ent.ResourceType, stageName)
+		icon = r.resolveAltSideIcon(r.assets.GetResourceIcon(ent.ResourceType, stageName), e, ent.ResourceType, stageName, false)
 		silhouette = r.assets.GetResourceSilhouette(ent.ResourceType, stageName)
 		bg = assets.GetResourceBackground(ent.ResourceType)
 	case *player.LootItem:
 		// On tente de récupérer l'icône appropriée selon le type d'origine ou le SourceID
 		if ent.OriginalType == entity.TypeCreature {
-			icon = r.assets.GetCreatureIcon(ent.SourceID)
+			icon = r.resolveAltSideIcon(r.assets.GetCreatureIcon(ent.SourceID), e, ent.SourceID, "", true)
 			silhouette = r.assets.GetCreatureSilhouette(ent.SourceID)
 			bg = assets.GetCreatureBackground(ent.SourceID)
 		} else if ent.OriginalType == entity.TypeResource {
-			icon = r.assets.GetResourceIcon(ent.SourceID, "")
+			icon = r.resolveAltSideIcon(r.assets.GetResourceIcon(ent.SourceID, ""), e, ent.SourceID, "", false)
 			silhouette = r.assets.GetResourceSilhouette(ent.SourceID, "")
 			bg = assets.GetResourceBackground(ent.SourceID)
 		} else {

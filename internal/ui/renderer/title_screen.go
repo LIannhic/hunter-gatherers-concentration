@@ -946,8 +946,9 @@ func (t *TitleScreen) drawButton(screen *ebiten.Image) {
 }
 
 // ButtonAt retourne la clé du bouton de l'écran titre sous le curseur.
+// Aucun bouton (ni son infobulle) n'est actif pendant la fenêtre de langue.
 func (t *TitleScreen) ButtonAt(x, y int) string {
-	if !t.buttonsInteractive() {
+	if !t.buttonsInteractive() || t.languageWindowOpen {
 		return ""
 	}
 	switch {

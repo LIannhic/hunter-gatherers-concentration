@@ -301,7 +301,9 @@ func (r *BoardRenderer) UpdateAnimations(world *domain.World) {
 		if anim.Progress >= 1.0 {
 			anim.Progress = 1.0
 			if ent, ok := world.Entities.Get(entity.ID(anim.EntityID)); ok {
-				ent.SetTransformation(anim.EndTransform)
+				// Unique chemin d'écriture : FacingSystem synchronise composant ECS
+				// et façade BaseEntity sans altérer flatFlipParity (pas de double XOR).
+				world.Facing().Set(ent, world.Facing().Get(ent).WithTransform(anim.EndTransform))
 			}
 			r.bounceStates[anim.EntityID] = &BounceState{ImpactT: 0, Dir: anim.FlipDirection}
 			delete(r.flipAnimations, key)
@@ -1046,7 +1048,7 @@ func (r *BoardRenderer) renderButtonIcon(screen *ebiten.Image, x, y float64, ent
 	op.GeoM.Translate(-float64(w)/2, -float64(h)/2)
 
 	// 2. Appliquer la transformation de l'entité (orientation)
-	r.ApplyTransformation(&op.GeoM, ent.GetTransformation())
+	r.ApplyTransformation(&op.GeoM, ent.GetFacing().Transform())
 
 	// 3. Scale
 	op.GeoM.Scale(iconSize/float64(w), iconSize/float64(h))
@@ -1126,7 +1128,7 @@ func (r *BoardRenderer) renderAnimatedIcon(screen *ebiten.Image, posX, posY, alp
 	op.GeoM.Translate(-float64(w)/2, -float64(h)/2)
 
 	// 2. Appliquer la transformation de l'entité (orientation)
-	r.ApplyTransformation(&op.GeoM, ent.GetTransformation())
+	r.ApplyTransformation(&op.GeoM, ent.GetFacing().Transform())
 
 	// 3. Scale avec facteur d'animation
 	finalScale := (iconSize / float64(w)) * scale
@@ -1629,7 +1631,7 @@ func (r *BoardRenderer) renderSingleTileIDAt(screen *ebiten.Image, x, y float64,
 	if ent != nil {
 		backW, backH := backImg.Size()
 		bw, bh := float32(backW), float32(backH)
-		backUv := GetTransformationGeometry(ent.GetTransformation())
+		backUv := GetTransformationGeometry(ent.GetFacing().Transform())
 		for i := 0; i < 4; i++ {
 			geo.V[4+i].SrcX = (1.0 - backUv[i][0]) * bw
 			geo.V[4+i].SrcY = backUv[i][1] * bh
@@ -1645,7 +1647,7 @@ func (r *BoardRenderer) renderSingleTileIDAt(screen *ebiten.Image, x, y float64,
 	// 3. Dessin de la Face (UVs D4 pour toutes les entités)
 	w, h := faceImg.Size()
 	fw, fh := float32(w), float32(h)
-	uvCoords := GetTransformationGeometry(ent.GetTransformation())
+	uvCoords := GetTransformationGeometry(ent.GetFacing().Transform())
 	for i := 0; i < 4; i++ {
 		geo.V[i].SrcX = uvCoords[i][0] * fw
 		geo.V[i].SrcY = uvCoords[i][1] * fh
@@ -1674,7 +1676,7 @@ func (r *BoardRenderer) renderSingleTileIDAt(screen *ebiten.Image, x, y float64,
 	shouldShowContent := visualState&entity.Revealed != 0 || visualState&entity.Matched != 0
 	if shouldShowContent {
 		// On applique la transformation de l'entité (qui inclut déjà la rotation de la grille via RotateGrid)
-		r.renderFlippingEntityTriangles(screen, geo.V[:4], ent, ent.GetTransformation())
+		r.renderFlippingEntityTriangles(screen, geo.V[:4], ent, ent.GetFacing().Transform())
 	}
 
 	// 2b. Liseré de fusion pré-rendu par-dessus le fond polygonal et la silhouette
@@ -1723,11 +1725,16 @@ func (r *BoardRenderer) ScreenToGrid(screenX, screenY int, world *domain.World) 
 			return board.Position{X: -1, Y: -1}, board.InventoryGridID, false
 		}
 
-		// Zone des slots (commence à InventoryY + 40, s'arrête avant les boutons à InventoryY + 321)
-		slotZoneY := ui.InventoryY + 40
-		if float64(screenY) >= float64(slotZoneY) && float64(screenY) <= float64(ui.InventoryY+321) {
+		// Zone des slots (commence à InventoryY + LootSlotBaseY, s'arrête avant les boutons)
+		slotZoneY := ui.InventoryY + ui.LootSlotBaseY
+		if float64(screenY) >= float64(slotZoneY) && float64(screenY) <= float64(slotZoneY+ui.LootViewportHeight) {
 			localY := float64(screenY) - float64(slotZoneY) + float64(world.Player.Inventory.ScrollOffset)
-			localX := float64(screenX) - ui.InventoryX - 5
+			localX := float64(screenX) - ui.InventoryX - ui.LootSlotBaseX
+
+			// Le padding de fin de liste ne correspond à aucun emplacement.
+			if localY >= ui.LootContentHeight(world.Player.Inventory.MaxSize) {
+				return board.Position{X: -1, Y: -1}, board.InventoryGridID, true
+			}
 
 			rowH := ui.LootSlotSize + ui.LootSlotPadding
 			row := int(localY / rowH)
@@ -1812,9 +1819,9 @@ func (r *BoardRenderer) ScreenToLocalTile(screenX, screenY int, world *domain.Wo
 
 	// Cas de l'inventaire
 	if gID == board.InventoryGridID {
-		slotZoneY := float64(ui.InventoryY + 40)
+		slotZoneY := float64(ui.InventoryY + ui.LootSlotBaseY)
 		rowH := float64(ui.LootSlotSize + ui.LootSlotPadding)
-		tileScreenX := ui.InventoryX + 5 + float64(pos.X)*rowH
+		tileScreenX := ui.InventoryX + ui.LootSlotBaseX + float64(pos.X)*rowH
 		tileScreenY := slotZoneY + float64(pos.Y)*rowH - float64(world.Player.Inventory.ScrollOffset)
 		return int(float64(screenX) - tileScreenX), int(float64(screenY) - tileScreenY), gID, true
 	}
@@ -1864,13 +1871,15 @@ func (r *BoardRenderer) RenderSelectionHighlight(screen *ebiten.Image, pos board
 	var x, y float64
 	if gridID == board.InventoryGridID {
 		// Gestion spécifique pour la grille d'inventaire
-		slotZoneY := float64(ui.InventoryY + 40)
+		slotZoneY := float64(ui.InventoryY + ui.LootSlotBaseY)
 		rowH := ui.LootSlotSize + ui.LootSlotPadding
-		x = ui.InventoryX + 5 + float64(pos.X)*rowH
+		x = ui.InventoryX + ui.LootSlotBaseX + float64(pos.X)*rowH
 		y = slotZoneY + float64(pos.Y)*rowH - world.Player.Inventory.ScrollOffset
 
-		// Ne dessine pas si en dehors de la zone visible de l'inventaire
-		if y+ui.LootSlotSize <= slotZoneY || y >= slotZoneY+331 {
+		// Ne dessine pas si en dehors de la zone visible ou au-delà du dernier
+		// emplacement réel (pas de liseré dans le padding de fin de liste).
+		contentEnd := slotZoneY + ui.LootContentHeight(world.Player.Inventory.MaxSize) - world.Player.Inventory.ScrollOffset
+		if y+ui.LootSlotSize <= slotZoneY || y >= slotZoneY+ui.LootViewportHeight || y+r.tileSize > contentEnd {
 			return
 		}
 	} else {
@@ -2302,7 +2311,7 @@ func (r *BoardRenderer) renderEntityIconOnly(screen *ebiten.Image, x, y float64,
 	op.GeoM.Translate(-float64(w)/2, -float64(h)/2)
 
 	// 2. Appliquer la transformation de l'entité
-	r.ApplyTransformation(&op.GeoM, ent.GetTransformation())
+	r.ApplyTransformation(&op.GeoM, ent.GetFacing().Transform())
 
 	// 3. Scale
 	op.GeoM.Scale(iconSize/float64(w), iconSize/float64(h))
@@ -2361,7 +2370,7 @@ func (r *BoardRenderer) renderSilhouetteOnBack(screen *ebiten.Image, geo thickGe
 	// UV coords : transformation de l'entité + miroir horizontal
 	sw, sh := silhouette.Size()
 	sfw, sfh := float32(sw), float32(sh)
-	silUvCoords := GetTransformationGeometry(ent.GetTransformation())
+	silUvCoords := GetTransformationGeometry(ent.GetFacing().Transform())
 	for i := 0; i < 4; i++ {
 		// Miroir horizontal : inverse l'axe U (1.0 - u)
 		vSil[i].SrcX = (1.0 - silUvCoords[i][0]) * sfw
@@ -2453,11 +2462,11 @@ func (r *BoardRenderer) RenderInventoryLoot(target *ebiten.Image, world *domain.
 		row := i / ui.LootSlotsPerRow
 		col := i % ui.LootSlotsPerRow
 
-		sx := float64(col)*rowH + 5
-		sy := float64(row)*rowH - inv.ScrollOffset
+		sx := float64(col)*rowH + ui.LootSlotBaseX
+		sy := float64(row)*rowH - inv.ScrollOffset + ui.LootGridOffsetY
 
 		// On saute ce qui est hors du viewport du buffer (331px de haut)
-		if sy+ui.LootSlotSize < 0 || sy > 331 {
+		if sy+ui.LootSlotSize < 0 || sy > ui.LootViewportHeight {
 			continue
 		}
 

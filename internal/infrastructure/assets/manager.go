@@ -355,6 +355,73 @@ func (m *Manager) generateAllAssets() {
 
 	// === INDICATIONS TUTORIEL (8 directions autour de la tuile centrale) ===
 	m.generateTutorialDirectionIndicators(size)
+
+	// === ENVERS (AltSide) DES ICÔNES D'ENTITÉS ===
+	m.generateAltSideAssets(size)
+}
+
+// generateAltSideAssets peuple le cache avec les variantes « envers » (AltSide)
+// des icônes de créatures et de ressources. Distinctes de generateTileHidden et
+// du recto, elles sont sélectionnées par IsMirrored() sans double XOR.
+func (m *Manager) generateAltSideAssets(size int) {
+	creatures := []struct {
+		species string
+		palette CreaturePalette
+	}{
+		{"lumifly", LumiflyPalette},
+		{"shadowstalker", ShadowstalkerPalette},
+		{"burrower", BurrowerPalette},
+		{"flutterwing", FlutterwingPalette},
+		{"specter", SpecterPalette},
+		{"echo_hound", EchoHoundPalette},
+		{"moss_monkey", MossMonkeyPalette},
+		{"stonewarden", StonewardenPalette},
+		{"fleeing_sprite", FleeingSpritePalette},
+	}
+	for _, c := range creatures {
+		m.images["creature_alt_"+c.species] = generateCreatureAltSide(size, c.species, c.palette)
+	}
+
+	resources := []struct {
+		resourceType string
+		stage        string
+		palette      ResourcePalette
+	}{
+		{"dreamberry", "bourgeon", DreamberryPalette},
+		{"dreamberry", "fleur", DreamberryPalette},
+		{"dreamberry", "fruit", DreamberryPalette},
+		{"dreamberry", "gâté", DreamberryPalette},
+		{"moonstone", "", MoonstonePalette},
+		{"whispering_herb", "graine", WhisperingHerbPalette},
+		{"whispering_herb", "pousse", WhisperingHerbPalette},
+		{"whispering_herb", "mature", WhisperingHerbPalette},
+		{"void_bloom", "graine", VoidBloomPalette},
+		{"void_bloom", "éclosion", VoidBloomPalette},
+		{"void_bloom", "pleine", VoidBloomPalette},
+		{"moss_truffle", "bourgeon", MossTrufflePalette},
+		{"moss_truffle", "pousse", MossTrufflePalette},
+		{"moss_truffle", "mature", MossTrufflePalette},
+		{"echo_crystal", "vibrant", EchoCrystalPalette},
+		{"echo_crystal", "résonnant", EchoCrystalPalette},
+		{"sand_core", "instable", SandCorePalette},
+		{"sand_core", "stable", SandCorePalette},
+		{"shadow_essence", "", ShadowEssencePalette},
+		{"crystal_shard", "", CrystalShardPalette},
+	}
+	for _, r := range resources {
+		key := "resource_alt_" + r.resourceType
+		if r.stage != "" {
+			key += "_" + r.stage
+		}
+		m.images[key] = generateResourceAltSide(size, r.resourceType, r.stage, r.palette)
+	}
+	// Raccourcis par défaut alignés sur les clés recto.
+	m.images["resource_alt_dreamberry"] = m.images["resource_alt_dreamberry_fruit"]
+	m.images["resource_alt_whispering_herb"] = m.images["resource_alt_whispering_herb_mature"]
+	m.images["resource_alt_void_bloom"] = m.images["resource_alt_void_bloom_pleine"]
+	m.images["resource_alt_moss_truffle"] = m.images["resource_alt_moss_truffle_mature"]
+	m.images["resource_alt_echo_crystal"] = m.images["resource_alt_echo_crystal_résonnant"]
+	m.images["resource_alt_sand_core"] = m.images["resource_alt_sand_core_stable"]
 }
 
 // generateBehaviorIcons crée les icônes pour les états de comportement des créatures
@@ -477,6 +544,24 @@ func (m *Manager) GetCreatureIcon(species string) *ebiten.Image {
 		Eye:       color.RGBA{50, 50, 50, 255},
 		Bg:        color.RGBA{60, 60, 60, 255},
 	})
+}
+
+// GetCreatureAltIcon retourne l'envers (AltSide) de l'icône d'une créature,
+// ou nil si l'asset n'est pas présent (repli sur le recto par l'appelant).
+func (m *Manager) GetCreatureAltIcon(species string) *ebiten.Image {
+	return m.images["creature_alt_"+species]
+}
+
+// GetResourceAltIcon retourne l'envers (AltSide) de l'icône d'une ressource,
+// ou nil si l'asset n'est pas présent (repli sur le recto par l'appelant).
+func (m *Manager) GetResourceAltIcon(resourceType string, stage string) *ebiten.Image {
+	key := "resource_alt_" + resourceType
+	if stage != "" {
+		if img, ok := m.images[key+"_"+stage]; ok {
+			return img
+		}
+	}
+	return m.images[key]
 }
 
 // GetTileImage retourne l'image de tuile avec le thème spécifié
